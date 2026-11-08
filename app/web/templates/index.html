@@ -240,6 +240,10 @@
 <script>
 const state = { selected: null, cameras: [] };
 
+// Welcher Stream ist aktuell in der Live-View sichtbar?
+// (Auto-Play entscheidet daran, ob ein erneuter Klick neu starten muss.)
+let viewStream = null;
+
 setInterval(kiRefresh, 5000);
 
 // --- Unter-Panels als Modus-Fenster --------------------------------------
@@ -434,7 +438,13 @@ function escapeHtml(s) {
 
 async function select(camId) {
   state.selected = camId;
-  stopView();
+  // Auto-Play: WIRD dieselbe Kamera mit laufendem, FRISCHEM View nochmal
+  // geklickt, NICHT stoppen — sonst flackert der Stream bei jedem zweiten
+  // Klick. Älter als 3 s = neu starten (Stream könnte inzwischen tot sein).
+  const keep = viewStream && viewStream.cam === camId
+            && $("mjpeg").naturalWidth > 0
+            && Date.now() - viewStream.at < 3000;
+  if (!keep) stopView();
   const cam = state.cameras.find(c => c.id === camId);
   if (cam) $("viewer-title").textContent = cam.name;
   renderList(state.cameras);
@@ -444,6 +454,7 @@ async function select(camId) {
 
 function stopView() {
   // hls.js-Instanz mit wegwerfen — sonst streamt die alte Kamera weiter
+  viewStream = null;
   if (window._hls) {
     try { window._hls.destroy(); } catch {}
     window._hls = null;
@@ -466,6 +477,7 @@ async function playMjpeg() {
   $("placeholder").style.display = "none";
   img.style.display = "block";
   img.src = `/api/cameras/${state.selected}/mjpeg?t=${Date.now()}`;
+  viewStream = { cam: state.selected, kind: "mjpeg", at: Date.now() };
 }
 
 async function playHls() {
@@ -476,6 +488,7 @@ async function playHls() {
   $("placeholder").style.display = "none";
   vid.style.display = "block";
   const src = `/api/cameras/${state.selected}/hls/index.m3u8?t=${Date.now()}`;
+  viewStream = { cam: state.selected, kind: "hls", at: Date.now() };
 
   if (window.Hls && window.Hls.isSupported()) {
     // hls.js hat Vorrang: Chromium meldet canPlayType('application/vnd.apple.mpegurl')
@@ -1454,6 +1467,113 @@ const _selectPtz = select;
 select = async function(camId) {
   await _selectPtz(camId);
   if (camId) ptzCheck();
+};
+
+// --- Auto-Probe + Auto-Play bei Kamerawechsel ---------------------------
+// Mikes Wunsch: Klick auf eine Kamera ⇒ Live-View startet sofort.
+//
+// Design-Entscheidungen (damit es nicht nur im Happy Path funktioniert):
+//  * Äußerster select()-Wrapper (nach B3/Motion/KI/PTZ) — die Panels sind
+//    dann schon aktualisiert, wenn der Stream startet.
+//  * Generation-Zähler statt bool: bei schnellen Klicks (A→B→A) darf nur die
+//    LETZTE Auswahl starten, sonst streamt am Ende die falsche Kamera.
+//  * Play ZUERST, Probe danach (non-blocking): ffprobe auf eine tote Kamera
+//    dauert bis zu ~11 s — der Nutzer soll in ~8 s ein ehrliches "Kein Bild"
+//    sehen statt minutenlang einen Platzhalter zu lesen.
+//  * Pro Kamera höchstens EIN Probe-Lauf (Set, Markierung VOR dem await).
+//  * Kamera im serverseitigen Fehlerzustand wird gar nicht erst gestartet —
+//    start_mjpeg gibt trotzdem ok:true zurück, das Bild bliebe nur schwarz.
+const autoPlay = { gen: 0, probed: new Set() };
+
+function metaHtml(cam, info) {
+  if (!cam) return "";
+  const i = info || cam.info || {};
+  const res = i.resolution ||
+    (i.width && i.height ? `${i.width}x${i.height}` : "unbekannt");
+  return `
+    <span><strong>${escapeHtml(cam.name)}</strong></span>
+    <span>Codec: ${i.codec || "?"}</span>
+    <span>Auflösung: ${res}</span>
+    <span>FPS: ${i.fps || "?"}</span>
+    <span>Audio: ${i.has_audio ? "ja" : "?"}</span>
+    ${cam.error ? `<span class="error">${escapeHtml(cam.error)}</span>` : ""}`;
+}
+
+async function autoSelectStream(camId) {
+  if (!camId) return;
+  const myGen = ++autoPlay.gen;
+  const cam = state.cameras.find(c => c.id === camId);
+  const img = $("mjpeg"), ph = $("placeholder");
+
+  // Läuft schon? (frisch + Bild da) → nichts tun. Siehe select().
+  if (viewStream && viewStream.cam === camId && img.naturalWidth > 0
+      && Date.now() - viewStream.at < 3000) {
+    return;
+  }
+
+  // Serverseitiger Fehlerzustand: nicht starten, sondern sagen warum.
+  if (cam && cam.state === "error") {
+    stopView();
+    ph.style.display = "block";
+    ph.textContent = `Kamera im Fehlerzustand — ${cam.error || "Start verweigert"}`;
+    return;
+  }
+
+  // 1) Stream starten (gleicher Weg wie der Play-Button)
+  stopView();
+  ph.style.display = "block";
+  ph.textContent = `${cam ? cam.name : camId} — Stream wird gestartet…`;
+  try {
+    await api("POST", `/api/cameras/${camId}/mjpeg/start`);
+  } catch (err) {
+    if (myGen !== autoPlay.gen) return;
+    ph.textContent = `Stream startet nicht: ${err.message}`;
+    return;
+  }
+  if (myGen !== autoPlay.gen) return;      // Nutzer hat weitergeklickt
+
+  ph.style.display = "none";
+  img.style.display = "block";
+  viewStream = { cam: camId, kind: "mjpeg", at: Date.now() };
+  img.src = `/api/cameras/${camId}/mjpeg?t=${Date.now()}`;
+
+  // 2) Ehrlicher Check: kommt wirklich ein Bild? (kein stilles Schwarzbild)
+  setTimeout(() => {
+    if (myGen !== autoPlay.gen) return;
+    if (viewStream && viewStream.cam === camId && !img.naturalWidth) {
+      ph.style.display = "block";
+      ph.textContent = "Kein Bild — Kamera liefert keinen Stream " +
+        "(offline, falsche URL oder falsches Passwort?)";
+      img.style.display = "none";
+      viewStream = null;
+    }
+  }, 8000);
+
+  // 3) Auto-Probe im Hintergrund (blockiert den Stream nicht)
+  const needProbe = cam &&
+    (!cam.info || !cam.info.resolution || cam.info.resolution === "unbekannt")
+    && !autoPlay.probed.has(camId);
+  if (!needProbe) return;
+  autoPlay.probed.add(camId);              // VOR dem await gegen Doppel-ffprobe
+  let info = null;
+  try {
+    info = await api("POST", `/api/cameras/${camId}/probe`);
+  } catch {
+    autoPlay.probed.delete(camId);         // tote Kamera: später neu versuchen
+    return;
+  }
+  if (myGen !== autoPlay.gen) return;
+  $("meta").innerHTML = metaHtml(cam, info);
+}
+
+// Kette weiterreichen: _selectPtz ist NUR der Vorgänger — der PTZ-Check
+// (ptzCheck()) steckt im Körper der Funktion, die hier gerade select ist.
+// Wer _selectPtz aufruft, überspringt ptzCheck() — genau dieser Fehler lag
+// hier zuerst drin (der PTZ-Wrapper war danach unerreichbarer toter Code).
+const _selectAutoPlay = select;
+select = async function(camId) {
+  await _selectAutoPlay(camId);
+  autoSelectStream(camId);
 };
 
 kiInit();
