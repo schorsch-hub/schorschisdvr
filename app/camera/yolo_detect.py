@@ -1,0 +1,373 @@
+"""KI-Objekterkennung fuer SchorschisDVR (YOLO11 via onnxruntime).
+
+Lädt YOLO11n (Opset 21, fuer onnxruntime 1.19 konvertiert), fuehrt
+Inferenz auf Frames aus und liefert erkannte Objekte mit Klasse,
+Bounding-Box und Confidence. Dient als Alarm-Ausloeser und fuer
+Live-Annotation.
+"""
+
+import asyncio
+import logging
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+import cv2
+import numpy as np
+
+try:
+    import onnxruntime as ort
+    HAS_ORT = True
+except ImportError:
+    HAS_ORT = False
+
+logger = logging.getLogger("yolo")
+
+# COCO-Klassen (YOLO11 trainiert auf COCO)
+COCO_CLASSES = [
+    "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train",
+    "truck", "boat", "traffic light", "fire hydrant", "stop sign",
+    "parking meter", "bench", "bird", "cat", "dog", "horse", "sheep",
+    "cow", "elephant", "bear", "zebra", "giraffe", "backpack", "umbrella",
+    "handbag", "tie", "suitcase", "frisbee", "skis", "snowboard",
+    "sports ball", "kite", "baseball bat", "baseball glove", "skateboard",
+    "surfboard", "tennis racket", "bottle", "wine glass", "cup", "fork",
+    "knife", "spoon", "bowl", "banana", "apple", "sandwich", "orange",
+    "broccoli", "carrot", "hot dog", "pizza", "donut", "cake", "chair",
+    "couch", "potted plant", "bed", "dining table", "toilet", "tv",
+    "laptop", "mouse", "remote", "keyboard", "cell phone", "microwave",
+    "oven", "toaster", "sink", "refrigerator", "book", "clock", "vase",
+    "scissors", "teddy bear", "hair drier", "toothbrush",
+]
+
+
+@dataclass
+class Detection:
+    cls_id: int
+    cls_name: str
+    confidence: float
+    x: int
+    y: int
+    w: int
+    h: int
+
+    def to_dict(self) -> dict:
+        return {
+            "class": self.cls_name,
+            "confidence": round(self.confidence, 3),
+            "box": [self.x, self.y, self.w, self.h],
+        }
+
+
+class YoloDetector:
+    """Thread-sicherer YOLO11-Detector (onnxruntime, CPU)."""
+
+    def __init__(
+        self,
+        model_path: str,
+        input_size: int = 640,
+        conf_threshold: float = 0.4,
+        nms_threshold: float = 0.45,
+        threads: int = 4,
+    ):
+        if not HAS_ORT:
+            raise RuntimeError("onnxruntime nicht installiert")
+        self.model_path = model_path
+        self.input_size = input_size
+        self.conf_threshold = conf_threshold
+        self.nms_threshold = nms_threshold
+        self._sessions: Dict[int, ort.InferenceSession] = {}
+        self._lock = threading.Lock()
+        so = ort.SessionOptions()
+        so.intra_op_num_threads = threads
+        so.log_severity_level = 3
+        self._so = so
+        self._input_name = ort.InferenceSession(
+            model_path, so, providers=["CPUExecutionProvider"]
+        ).get_inputs()[0].name
+        logger.info("YOLO11 bereit: %s (input %s)", model_path, self._input_name)
+
+    def _session(self) -> ort.InferenceSession:
+        tid = threading.get_ident()
+        if tid not in self._sessions:
+            with self._lock:
+                if tid not in self._sessions:
+                    self._sessions[tid] = ort.InferenceSession(
+                        self.model_path, self._so,
+                        providers=["CPUExecutionProvider"])
+        return self._sessions[tid]
+
+    def detect(self, frame_bgr: np.ndarray,
+               classes: Optional[set] = None) -> Tuple[List[Detection], float]:
+        """Objekterkennung auf einem Frame. Gibt (Detections, Inferenz-ms)."""
+        if frame_bgr is None or frame_bgr.size == 0:
+            return [], 0.0
+        t0 = time.time()
+
+        h0, w0 = frame_bgr.shape[:2]
+        blob, ratio, pad = self._preprocess(frame_bgr)
+        sess = self._session()
+        out = sess.run(None, {self._input_name: blob})[0]  # (1, 84, N)
+        ms = (time.time() - t0) * 1000
+
+        preds = out[0].T  # (N, 84)
+        boxes_xywh = preds[:, :4]
+        scores = preds[:, 4:]
+
+        klass_ids = np.argmax(scores, axis=1)
+        confs = np.max(scores, axis=1)
+
+        keep = confs >= self.conf_threshold
+        if classes:
+            allowed = np.array([COCO_CLASSES.index(c) if c in COCO_CLASSES else -1
+                                for c in classes])
+            klass_ok = np.isin(klass_ids, allowed)
+            keep = keep & klass_ok
+
+        if not np.any(keep):
+            return [], ms
+
+        boxes_xywh = boxes_xywh[keep]
+        klass_ids = klass_ids[keep]
+        confs = confs[keep]
+
+        boxes = self._postprocess(boxes_xywh, ratio, pad, w0, h0)
+
+        idxs = cv2.dnn.NMSBoxes(
+            boxes.tolist(), confs.tolist(),
+            self.conf_threshold, self.nms_threshold)
+        results = []
+        if len(idxs):
+            for i in np.array(idxs).flatten():
+                x, y, w, h = boxes[i]
+                results.append(Detection(
+                    cls_id=int(klass_ids[i]),
+                    cls_name=COCO_CLASSES[int(klass_ids[i])],
+                    confidence=float(confs[i]),
+                    x=int(x), y=int(y), w=int(w), h=int(h),
+                ))
+        return results, ms
+
+    def _preprocess(self, img: np.ndarray) -> Tuple[np.ndarray, float, Tuple[float, float]]:
+        h0, w0 = img.shape[:2]
+        r = self.input_size / max(h0, w0)
+        nw, nh = int(round(w0 * r)), int(round(h0 * r))
+        resized = cv2.resize(img, (nw, nh), interpolation=cv2.INTER_LINEAR)
+        pad_w = (self.input_size - nw) / 2
+        pad_h = (self.input_size - nh) / 2
+        top, bottom = int(round(pad_h - 0.1)), int(round(pad_h + 0.1))
+        left, right = int(round(pad_w - 0.1)), int(round(pad_w + 0.1))
+        padded = cv2.copyMakeBorder(
+            resized, top, bottom, left, right,
+            cv2.BORDER_CONSTANT, value=(114, 114, 114))
+        blob = cv2.cvtColor(padded, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
+        blob = blob.transpose(2, 0, 1)[None]
+        return np.ascontiguousarray(blob), r, (pad_w, pad_h)
+
+    def _postprocess(self, boxes: np.ndarray, r: float, pad: Tuple[float, float],
+                     w0: int, h0: int) -> np.ndarray:
+        out = boxes.copy()
+        out[:, 0] = (boxes[:, 0] - pad[0]) / r
+        out[:, 1] = (boxes[:, 1] - pad[1]) / r
+        out[:, 2] = boxes[:, 2] / r
+        out[:, 3] = boxes[:, 3] / r
+        out[:, 0] -= out[:, 2] / 2
+        out[:, 1] -= out[:, 3] / 2
+        out[:, 0] = np.clip(out[:, 0], 0, w0 - 1)
+        out[:, 1] = np.clip(out[:, 1], 0, h0 - 1)
+        out[:, 2] = np.clip(out[:, 2], 1, w0 - out[:, 0])
+        out[:, 3] = np.clip(out[:, 3], 1, h0 - out[:, 1])
+        return out
+
+
+class YoloManager:
+    """Verwaltet YOLO-Detektoren pro Kamera + Event-Puffer (asyncio)."""
+
+    def __init__(self, models_dir: Path, detector_width: int = 640):
+        self.models_dir = Path(models_dir)
+        self.detector_width = detector_width
+        self.detectors: Dict[str, YoloDetector] = {}
+        self.tasks: Dict[str, asyncio.Task] = {}
+        self.processes: Dict[str, object] = {}
+        self.events: Dict[str, List[dict]] = {}
+        self.configs: Dict[str, dict] = {}
+        self.max_events = 100
+        # Alarm-Callback: on_event(cam_id, objects) — wie im Motion-Modul
+        self.on_event: Optional[object] = None
+        # Letzte Erkennung je Kamera (für Overlay-Polling ohne Cooldown)
+        self.last_results: Dict[str, dict] = {}
+        self.model_path = self.models_dir / "yolo11n_opset21.onnx"
+
+    def is_running(self, cam_id: str) -> bool:
+        t = self.tasks.get(cam_id)
+        return bool(t and not t.done())
+
+    def configure(self, cam_id: str, conf: float = 0.4,
+                  classes: Optional[List[str]] = None,
+                  cooldown_s: float = 5.0,
+                  auto_record: bool = False,
+                  trigger_classes: Optional[List[str]] = None) -> dict:
+        cfg = {
+            "conf": float(conf),
+            "classes": list(classes) if classes else None,
+            "cooldown_s": float(cooldown_s),
+            "auto_record": bool(auto_record),
+            "trigger_classes": list(trigger_classes) if trigger_classes else None,
+        }
+        self.configs[cam_id] = cfg
+        return cfg
+
+    def event_count(self, cam_id: str) -> int:
+        return len(self.events.get(cam_id, []))
+
+    def recent_events(self, cam_id: Optional[str] = None, limit: int = 30) -> List[dict]:
+        items = []
+        if cam_id:
+            items.extend(self.events.get(cam_id, []))
+        else:
+            for evs in self.events.values():
+                items.extend(evs)
+        items.sort(key=lambda e: e["ts"], reverse=True)
+        return items[:limit]
+
+    async def start(self, cam_id: str, rtsp_url: str, config: dict) -> bool:
+        if self.is_running(cam_id):
+            return False
+        cfg = self.configure(
+            cam_id,
+            conf=float(config.get("conf", 0.4)),
+            classes=config.get("classes"),
+            cooldown_s=float(config.get("cooldown_s", 5.0)),
+            auto_record=bool(config.get("auto_record", False)),
+            trigger_classes=config.get("trigger_classes"),
+        )
+        if not self.model_path.exists():
+            logger.error("KI-Modell fehlt: %s", self.model_path)
+            return False
+        try:
+            det = YoloDetector(
+                str(self.model_path), input_size=640,
+                conf_threshold=cfg["conf"],
+                nms_threshold=0.45,
+            )
+            self.detectors[cam_id] = det
+        except Exception as exc:
+            logger.error("Detector-Init fehlgeschlagen %s: %s", cam_id, exc)
+            return False
+        self.events.setdefault(cam_id, [])
+
+        cmd = [
+            "ffmpeg", "-hide_banner", "-loglevel", "error",
+            "-rtsp_transport", "tcp", "-i", rtsp_url,
+            "-vf", f"scale={self.detector_width}:-2",
+            "-q:v", "5", "-f", "mpjpeg", "-",
+        ]
+        proc = await asyncio.create_subprocess_exec(
+            *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        self.processes[cam_id] = proc
+
+        # asyncio-Task wie im Motion-Modul
+        self.tasks[cam_id] = asyncio.create_task(self._loop(cam_id, cfg))
+        logger.info("KI-Detektion gestartet: %s", cam_id)
+        return True
+
+    async def stop(self, cam_id: str) -> None:
+        t = self.tasks.pop(cam_id, None)
+        if t:
+            t.cancel()
+            try:
+                await t
+            except asyncio.CancelledError:
+                pass
+        proc = self.processes.pop(cam_id, None)
+        if proc and proc.returncode is None:
+            try:
+                proc.kill()
+                await proc.wait()
+            except Exception:
+                pass
+        self.detectors.pop(cam_id, None)
+        logger.info("KI-Detektion gestoppt: %s", cam_id)
+
+    async def stop_all(self) -> None:
+        for cam_id in list(self.tasks.keys()):
+            await self.stop(cam_id)
+
+    async def _loop(self, cam_id: str, cfg: dict) -> None:
+        proc = self.processes[cam_id]
+        det = self.detectors[cam_id]
+        classes = set(cfg["classes"]) if cfg["classes"] else None
+        buffer = b""
+        last_event = 0.0
+        frame_count = 0
+        try:
+            while proc.returncode is None:
+                chunk = await proc.stdout.read(8192)
+                if not chunk:
+                    break
+                buffer += chunk
+                while True:
+                    start = buffer.find(b"\xff\xd8")
+                    end = buffer.find(b"\xff\xd9", start + 2) if start >= 0 else -1
+                    if start < 0 or end < 0:
+                        break
+                    frame_bytes = buffer[start:end + 2]
+                    buffer = buffer[end + 2:]
+                    if len(frame_bytes) < 100:
+                        continue
+                    frame = cv2.imdecode(
+                        np.frombuffer(frame_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
+                    if frame is None:
+                        continue
+
+                    frame_count += 1
+                    if frame_count % 5:
+                        continue
+
+                    # Inferenz in Executor: blockiert den Event-Loop nicht
+                    loop = asyncio.get_running_loop()
+                    dets, ms = await loop.run_in_executor(
+                        None, det.detect, frame, classes)
+                    now = time.time()
+                    # Letzte Erkennung IMMER speichern (Overlay ohne Cooldown)
+                    fh, fw = frame.shape[:2]
+                    self.last_results[cam_id] = {
+                        "ts": now,
+                        "inference_ms": round(ms, 1),
+                        "frame_w": fw,
+                        "frame_h": fh,
+                        "objects": [d.to_dict() for d in dets],
+                    }
+                    if dets and now - last_event >= cfg["cooldown_s"]:
+                        last_event = now
+                        event = {
+                            "ts": now,
+                            "time": time.strftime("%H:%M:%S"),
+                            "cam_id": cam_id,
+                            "inference_ms": round(ms, 1),
+                            "objects": [d.to_dict() for d in dets],
+                        }
+                        self.events[cam_id].append(event)
+                        logger.info(
+                            "KI-Event %s: %s (%.0f ms)", cam_id,
+                            [(d.cls_name, round(d.confidence, 2)) for d in dets], ms)
+
+                    # Alarm-Aufnahme auslösen (wie Motion-Auto-Trigger)
+                    tc = cfg.get("trigger_classes")
+                    triggers = (not tc or any(
+                        o["class"] in tc for o in event["objects"]))
+                    if cfg.get("auto_record") and triggers and self.on_event:
+                        try:
+                            asyncio.get_running_loop().create_task(
+                                self.on_event(cam_id, event["objects"]))
+                        except Exception as exc:
+                            logger.warning(
+                                "KI-Alarm-Callback fehlgeschlagen %s: %s", cam_id, exc)
+                if len(buffer) > 2_000_000:
+                    buffer = b""
+        except asyncio.CancelledError:
+            logger.info("KI-Loop beendet: %s", cam_id)
+        except Exception as exc:
+            logger.warning("KI-Loop Fehler %s: %s", cam_id, exc)

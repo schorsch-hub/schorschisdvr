@@ -1,0 +1,36 @@
+# SchorschisDVR — Git-Ignore
+# Laufzeit-Zustand bleibt raus, Quellcode + Doku + Belege rein.
+
+# --- Python ---------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# --- Laufzeit-Zustand (wird von der App geschrieben) ----------------
+# Kamera-Liste wird per API gepflegt (save_config) — keine Quelle.
+app/config.json
+
+# Aufnahmen, Ringpuffer, HLS-Segmente
+recordings/
+buffer/
+hls/
+events/
+*.ts
+*.mp4
+
+# Logs
+*.log
+
+# Motion-Snapshots (Laufzeit-Artefakte, nirgends referenziert)
+app/motion-snapshot-erkennung.jpg
+
+# --- Editor-Müll ----------------------------------------------------
+*.swp
+*.swo
+*~
+.DS_Store
+
+# --- Container/OS ---------------------------------------------------
+.docker/

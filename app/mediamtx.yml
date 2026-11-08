@@ -1,0 +1,11 @@
+# MediaMTX — minimaler Test-RTSP-Server für den Nachbau
+logLevel: info
+logDestinations: [stdout]
+rtspAddress: :8554
+rtspTransports: [tcp]
+protocols: [tcp]
+paths:
+  test:
+    source: publisher
+  test2:
+    source: publisher

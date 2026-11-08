@@ -1,0 +1,1020 @@
+"""SchorschisDVR — Baustein 1: RTSP-Streaming (FastAPI-App).
+
+Startet Kamera-Manager, Web-UI, MJPEG-Relay und HLS-Auslieferung.
+"""
+
+import asyncio
+import json
+import logging
+import os
+import time
+from dataclasses import asdict
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Optional
+
+import cv2
+import numpy as np
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import (
+    HTMLResponse,
+    JSONResponse,
+    Response,
+    StreamingResponse,
+    FileResponse,
+)
+from fastapi.staticfiles import StaticFiles
+
+from camera.rtsp import CameraManager, probe_stream, StreamState
+from camera.motion import MotionManager, MotionConfig
+from camera.record import RecordingManager, RecordConfig
+from camera.timeline import TimelineIndex, paginate, slot_nav
+from camera.zones import Zone, ZoneStore
+from camera.storage import StorageManager, StoragePolicy
+from camera.yolo_detect import YoloManager, YoloDetector, COCO_CLASSES
+from camera.ptz import PtzController, parse_rtsp_url
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+logger = logging.getLogger("app")
+
+BASE_DIR = Path(__file__).resolve().parent
+CONFIG_PATH = Path(os.environ.get("CONFIG_PATH", BASE_DIR / "config.json"))
+RECORDINGS_DIR = Path(os.environ.get("RECORDINGS_DIR", BASE_DIR.parent / "recordings"))
+MAX_WIDTH = int(os.environ.get("STREAM_MAX_WIDTH", "1280"))
+
+
+def load_config() -> list:
+    if CONFIG_PATH.exists():
+        try:
+            data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data.get("cameras", [])
+            if isinstance(data, list):
+                return data
+        except Exception as exc:
+            logger.error("Config nicht lesbar (%s): %s", CONFIG_PATH, exc)
+    return []
+
+
+def save_config(cameras: list) -> None:
+    CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp = CONFIG_PATH.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"cameras": cameras}, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(CONFIG_PATH)
+
+
+manager = CameraManager(recordings_dir=RECORDINGS_DIR, max_width=MAX_WIDTH)
+zone_store = ZoneStore(zones_dir=RECORDINGS_DIR / "zones")
+motion = MotionManager(recordings_dir=RECORDINGS_DIR, detector_width=640,
+                      zone_store=zone_store)
+recorder = RecordingManager(recordings_dir=RECORDINGS_DIR)
+yolo_mgr = YoloManager(models_dir=BASE_DIR.parent / "models", detector_width=640)
+
+
+async def on_motion_event(cam_id: str, coverage: float) -> None:
+    """Auto-Trigger: Alarm-Aufzeichnung bei Bewegungserkennung."""
+    cam = manager.get_camera(cam_id)
+    if not cam:
+        return
+    # Ringpuffer sicherstellen (Pre-Buffer sonst leer)
+    if not recorder.rolling_active(cam_id):
+        await recorder.start_rolling(cam_id, cam.rtsp_url)
+    result = await recorder.trigger(cam_id, cam.rtsp_url, reason="motion")
+    if result.get("ok"):
+        logger.info("Auto-Aufnahme ausgelöst: %s (coverage=%.2f%%)",
+                    result["event_id"], coverage * 100)
+
+
+# Motion-Auto-Trigger verdrahten
+motion.on_event = on_motion_event
+
+
+# --- KI→Alarm-Auto-Trigger -------------------------------------------
+
+async def on_ki_event(cam_id: str, objects: list) -> None:
+    """Auto-Trigger: Alarm-Aufzeichnung bei KI-Erkennung."""
+    cam = manager.get_camera(cam_id)
+    if not cam:
+        return
+    # Ringpuffer sicherstellen (Pre-Buffer sonst leer)
+    if not recorder.rolling_active(cam_id):
+        await recorder.start_rolling(cam_id, cam.rtsp_url)
+    result = await recorder.trigger(cam_id, cam.rtsp_url, reason="ki")
+    if result.get("ok"):
+        klassen = ", ".join(o["class"] for o in objects)
+        logger.info("KI-Alarm ausgelöst: %s (%s)", result["event_id"], klassen)
+
+
+# KI-Alarm-Callback verdrahten
+yolo_mgr.on_event = on_ki_event
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    for entry in load_config():
+        manager.add_camera(entry["id"], entry.get("name", entry["id"]), entry["rtsp_url"])
+        logger.info("Kamera geladen: %s", entry.get("name", entry["id"]))
+    storage_mgr.start()  # Auto-Cleanup mit Retention-Policy
+    yield
+    await manager.stop_all()
+    await motion.stop_all()
+    await recorder.stop_all()
+    await storage_mgr.stop()
+
+
+app = FastAPI(title="SchorschisDVR (Baustein 2: RTSP-Streaming + Motion)", lifespan=lifespan)
+
+app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
+
+
+@app.middleware("http")
+async def _no_cache_static(request, call_next):
+    """Statische Assets ohne Cache-Header ausliefern.
+
+    Verhindert, dass ein Browser nach einem UI-Update das alte CSS/JS
+    aus dem Cache holt und die Änderung "nicht ankommt" (die Panels
+    bleiben dann sichtbar statt versteckt). Cache-Buster-Parameter im
+    HTML ("/static/style.css?v=...") ergänzt das.
+    """
+    response = await call_next(request)
+    if request.url.path.startswith("/static/"):
+        hdrs = getattr(response, "headers", None)
+        if hdrs is not None:
+            try:
+                hdrs["Cache-Control"] = "no-cache, no-store, must-revalidate"
+                hdrs["Pragma"] = "no-cache"
+                hdrs.pop("ETag", None)
+                hdrs.pop("Last-Modified", None)
+            except (TypeError, AttributeError):
+                pass
+    return response
+
+
+@app.get("/", response_class=HTMLResponse)
+async def index():
+    """SPA-Index ausliefern (kein Server-Side-Rendering nötig)."""
+    return FileResponse(BASE_DIR / "templates" / "index.html")
+
+
+@app.get("/api/health")
+async def health():
+    return {"status": "ok", "cameras": len(manager.cameras), "time": time.time()}
+
+
+@app.get("/api/cameras")
+async def list_cameras():
+    return manager.health_snapshot()
+
+
+@app.post("/api/cameras")
+async def add_camera(payload: dict):
+    cam_id = str(payload.get("id", "")).strip()
+    name = str(payload.get("name", cam_id)).strip()
+    rtsp_url = str(payload.get("rtsp_url", "")).strip()
+    if not cam_id or not rtsp_url:
+        raise HTTPException(400, "id und rtsp_url sind Pflicht")
+    if not rtsp_url.startswith(("rtsp://", "rtsps://", "rtmp://")):
+        raise HTTPException(400, "URL muss mit rtsp://, rtsps:// oder rtmp:// beginnen")
+    manager.add_camera(cam_id, name, rtsp_url)
+    save_config([
+        {"id": c.id, "name": c.name, "rtsp_url": c.rtsp_url}
+        for c in manager.list_cameras()
+    ])
+    return {"ok": True, "id": cam_id}
+
+
+@app.delete("/api/cameras/{cam_id}")
+async def remove_camera(cam_id: str):
+    cam = manager.get_camera(cam_id)
+    if not cam:
+        raise HTTPException(404, "Kamera nicht gefunden")
+    await manager.stop_mjpeg(cam_id)
+    await manager.stop_hls(cam_id)
+    manager.remove_camera(cam_id)   # entsorgt auch den Watchdog
+    save_config([
+        {"id": c.id, "name": c.name, "rtsp_url": c.rtsp_url}
+        for c in manager.list_cameras()
+    ])
+    return {"ok": True}
+
+
+@app.post("/api/cameras/{cam_id}/probe")
+async def probe_camera(cam_id: str):
+    cam = manager.get_camera(cam_id)
+    if not cam:
+        raise HTTPException(404, "Kamera nicht gefunden")
+    info = await probe_stream(cam.rtsp_url)
+    cam.info = info
+    return {
+        "id": cam_id,
+        "codec": info.codec,
+        "width": info.width,
+        "height": info.height,
+        "fps": info.fps,
+        "bitrate_kbps": info.bitrate_kbps,
+        "has_audio": info.has_audio,
+    }
+
+
+@app.post("/api/cameras/{cam_id}/mjpeg/start")
+async def start_mjpeg(cam_id: str):
+    if not manager.get_camera(cam_id):
+        raise HTTPException(404, "Kamera nicht gefunden")
+    ok = await manager.start_mjpeg(cam_id)
+    return {"ok": ok, "state": manager.get_camera(cam_id).state.value}
+
+
+@app.post("/api/cameras/{cam_id}/mjpeg/stop")
+async def stop_mjpeg(cam_id: str):
+    if not manager.get_camera(cam_id):
+        raise HTTPException(404, "Kamera nicht gefunden")
+    await manager.stop_mjpeg(cam_id)
+    return {"ok": True, "state": manager.get_camera(cam_id).state.value}
+
+
+@app.get("/api/cameras/{cam_id}/watchdog")
+async def watchdog_status(cam_id: str):
+    """MJPEG-Watchdog-Status: aktiv? Restarts? letzter Fehler?"""
+    if not manager.get_camera(cam_id):
+        raise HTTPException(404, "Kamera nicht gefunden")
+    return manager.watchdog_status(cam_id)
+
+
+@app.get("/api/cameras/{cam_id}/mjpeg")
+async def mjpeg_stream(cam_id: str):
+    cam = manager.get_camera(cam_id)
+    if not cam:
+        raise HTTPException(404, "Kamera nicht gefunden")
+    if not (cam.mjpeg_process and cam.mjpeg_process.returncode is None):
+        started = await manager.start_mjpeg(cam_id)
+        if not started:
+            raise HTTPException(503, f"Stream konnte nicht gestartet werden: {cam.error or cam.state.value}")
+
+    boundary = "frameboundary"
+
+    async def frame_generator():
+        proc = cam.mjpeg_process
+        buffer = b""
+        try:
+            while proc.returncode is None:
+                chunk = await proc.stdout.read(4096)
+                if not chunk:
+                    break
+                buffer += chunk
+                # JPEG-Frames an SOI/EOI-Markern splitten
+                while True:
+                    start = buffer.find(b"\xff\xd8")
+                    end = buffer.find(b"\xff\xd9", start + 2) if start >= 0 else -1
+                    if start < 0 or end < 0:
+                        break
+                    frame = buffer[start:end + 2]
+                    buffer = buffer[end + 2:]
+                    if len(frame) < 100:
+                        continue
+                    yield (
+                        b"--" + boundary.encode() + b"\r\n"
+                        b"Content-Type: image/jpeg\r\n"
+                        b"Content-Length: " + str(len(frame)).encode() + b"\r\n\r\n"
+                        + frame + b"\r\n"
+                    )
+                if len(buffer) > 2_000_000:
+                    buffer = b""
+        except asyncio.CancelledError:
+            logger.info("MJPEG-Client getrennt: %s", cam.name)
+        except Exception as exc:
+            logger.warning("MJPEG-Fehler %s: %s", cam.name, exc)
+
+    return StreamingResponse(
+        frame_generator(),
+        media_type=f"multipart/x-mixed-replace; boundary={boundary}",
+        headers={
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "Pragma": "no-cache",
+            "Connection": "close",
+        },
+    )
+
+
+@app.post("/api/cameras/{cam_id}/hls/start")
+async def start_hls(cam_id: str):
+    if not manager.get_camera(cam_id):
+        raise HTTPException(404, "Kamera nicht gefunden")
+    ok = await manager.start_hls(cam_id)
+    return {"ok": ok}
+
+
+@app.post("/api/cameras/{cam_id}/hls/stop")
+async def stop_hls(cam_id: str):
+    if not manager.get_camera(cam_id):
+        raise HTTPException(404, "Kamera nicht gefunden")
+    await manager.stop_hls(cam_id)
+    return {"ok": True}
+
+
+@app.get("/api/cameras/{cam_id}/hls/index.m3u8")
+async def hls_playlist(cam_id: str):
+    cam = manager.get_camera(cam_id)
+    if not cam:
+        raise HTTPException(404, "Kamera nicht gefunden")
+    playlist = manager.hls_dir / cam_id / "index.m3u8"
+    if not playlist.exists():
+        raise HTTPException(404, "HLS-Stream nicht aktiv (erst /hls/start aufrufen)")
+    return FileResponse(playlist, media_type="application/vnd.apple.mpegurl")
+
+
+@app.get("/api/cameras/{cam_id}/hls/info")
+async def hls_info(cam_id: str):
+    """Multi-Variant-HLS-Details: Varianten + DVR-Fenster."""
+    if not manager.get_camera(cam_id):
+        raise HTTPException(404, "Kamera nicht gefunden")
+    return manager.hls_info(cam_id)
+
+
+@app.get("/api/cameras/{cam_id}/hls/{segment}")
+async def hls_segment(cam_id: str, segment: str):
+    safe_name = Path(segment).name
+    path = manager.hls_dir / cam_id / safe_name
+    if not path.exists():
+        raise HTTPException(404, "Segment nicht gefunden")
+    media = "video/mp2t" if safe_name.endswith(".ts") else "application/vnd.apple.mpegurl"
+    return FileResponse(path, media_type=media)
+
+
+# ------------------------------------------------------------------ Baustein 2
+# Bewegungserkennung
+# ------------------------------------------------------------------
+
+@app.post("/api/cameras/{cam_id}/motion/start")
+async def motion_start(cam_id: str, payload: Optional[dict] = None):
+    cam = manager.get_camera(cam_id)
+    if not cam:
+        raise HTTPException(404, "Kamera nicht gefunden")
+    if motion.is_running(cam_id):
+        return {"ok": True, "status": "already-running"}
+    payload = payload or {}
+    try:
+        cfg = MotionConfig(
+            sensitivity=int(payload.get("sensitivity", 50)),
+            min_area=int(payload.get("min_area", 500)),
+            cooldown_s=float(payload.get("cooldown_s", 2.0)),
+            snapshot=bool(payload.get("snapshot", True)),
+        )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(400, f"Ungültige Parameter: {exc}")
+    if not 1 <= cfg.sensitivity <= 100:
+        raise HTTPException(400, "sensitivity muss 1-100 sein")
+    ok = await motion.start(cam_id, cam.rtsp_url, cfg)
+    return {"ok": ok, "status": "running" if ok else "failed"}
+
+
+@app.post("/api/cameras/{cam_id}/motion/stop")
+async def motion_stop(cam_id: str):
+    await motion.stop(cam_id)
+    return {"ok": True, "status": "stopped"}
+
+
+@app.get("/api/cameras/{cam_id}/motion/status")
+async def motion_status(cam_id: str):
+    if not manager.get_camera(cam_id):
+        raise HTTPException(404, "Kamera nicht gefunden")
+    cfg = motion.configs.get(cam_id)
+    return {
+        "id": cam_id,
+        "running": motion.is_running(cam_id),
+        "event_count": motion.event_count(cam_id),
+        "last_event": (
+            {
+                "ts": ev.ts,
+                "coverage": round(ev.coverage * 100, 2),
+                "bbox": list(ev.bbox),
+                "snapshot": ev.snapshot,
+            }
+            if (ev := motion.last_event(cam_id))
+            else None
+        ),
+        "config": (
+            {
+                "sensitivity": cfg.sensitivity,
+                "min_area": cfg.min_area,
+                "cooldown_s": cfg.cooldown_s,
+                "snapshot": cfg.snapshot,
+            }
+            if cfg
+            else None
+        ),
+    }
+
+
+@app.get("/api/motion/events")
+async def motion_events(cam_id: Optional[str] = None, limit: int = 50):
+    return {"events": motion.recent_events(cam_id=cam_id, limit=limit)}
+
+
+@app.get("/api/motion/events/snapshots/{image}")
+async def motion_snapshot(image: str, cam_id: Optional[str] = None):
+    safe_name = Path(image).name
+    path = None
+    if cam_id:
+        path = motion.motion_dir / cam_id / safe_name
+    else:
+        for sub in motion.motion_dir.glob("*/"):
+            candidate = sub / safe_name
+            if candidate.exists():
+                path = candidate
+                break
+        if path is None:
+            path = motion.motion_dir / safe_name
+    if not path or not path.exists():
+        raise HTTPException(404, "Snapshot nicht gefunden")
+    return FileResponse(path, media_type="image/jpeg")
+
+
+# ------------------------------------------------------------------ Baustein 3
+# Alarm-Aufzeichnung (Ringpuffer + Pre/Post-Buffer)
+# ------------------------------------------------------------------
+
+@app.post("/api/cameras/{cam_id}/record/rolling/start")
+async def record_rolling_start(cam_id: str, payload: Optional[dict] = None):
+    cam = manager.get_camera(cam_id)
+    if not cam:
+        raise HTTPException(404, "Kamera nicht gefunden")
+    recorder.configure(cam_id, RecordConfig())
+    ok = await recorder.start_rolling(cam_id, cam.rtsp_url)
+    return {"ok": ok, "rolling": recorder.rolling_active(cam_id)}
+
+
+@app.post("/api/cameras/{cam_id}/record/rolling/stop")
+async def record_rolling_stop(cam_id: str):
+    await recorder.stop_rolling(cam_id)
+    return {"ok": True, "rolling": recorder.rolling_active(cam_id)}
+
+
+@app.post("/api/cameras/{cam_id}/record/trigger")
+async def record_trigger(cam_id: str, payload: Optional[dict] = None):
+    cam = manager.get_camera(cam_id)
+    if not cam:
+        raise HTTPException(404, "Kamera nicht gefunden")
+    payload = payload or {}
+    return await recorder.trigger(
+        cam_id, cam.rtsp_url,
+        reason=str(payload.get("reason", "manual")),
+        post_buffer_s=payload.get("post_buffer_s"),
+    )
+
+
+@app.get("/api/cameras/{cam_id}/record/events")
+async def record_events(cam_id: str, limit: int = 30):
+    if not manager.get_camera(cam_id):
+        raise HTTPException(404, "Kamera nicht gefunden")
+    return {"cam_id": cam_id, "events": recorder.list_events(cam_id, limit=limit)}
+
+
+@app.get("/api/record/events")
+async def record_events_all(limit: int = 30):
+    return {"events": recorder.list_events(limit=limit)}
+
+
+@app.get("/api/record/events/{cam_id}/{event_id}/{file}")
+async def record_event_file(cam_id: str, event_id: str, file: str):
+    safe_event = Path(event_id).name
+    safe_file = Path(file).name
+    path = recorder.events_dir / cam_id / safe_event / safe_file
+    if not path.is_file():
+        raise HTTPException(404, "Event-Datei nicht gefunden")
+    suffix = path.suffix.lower()
+    media = (
+        "video/mp4" if suffix == ".mp4"
+        else "video/mp2t" if suffix == ".ts"
+        else "image/jpeg" if suffix in (".jpg", ".jpeg")
+        else "application/octet-stream"
+    )
+    return FileResponse(path, media_type=media)
+
+
+# ------------------------------------------------------------------ Baustein 4
+# Timeline-Wiedergabe
+# ------------------------------------------------------------------
+
+timeline_index = TimelineIndex(events_dir=recorder.events_dir)
+
+# Speicherverwaltung (Retention)
+storage_mgr = StorageManager(recordings_dir=RECORDINGS_DIR)
+storage_mgr.load_policy()
+
+# ONVIF-Scan-Cache: cam_id -> Geräte-Infos (für spätere Adoption)
+_onvif_cache: dict = {}
+
+
+@app.get("/api/cameras/{cam_id}/timeline")
+async def timeline(cam_id: str, refresh: bool = False):
+    if not manager.get_camera(cam_id):
+        raise HTTPException(404, "Kamera nicht gefunden")
+    return await timeline_index.build_timeline(cam_id, force=refresh)
+
+
+@app.get("/api/cameras/{cam_id}/timeline/clips")
+async def timeline_clips(cam_id: str, page: int = 1, per_page: int = 20):
+    if not manager.get_camera(cam_id):
+        raise HTTPException(404, "Kamera nicht gefunden")
+    if page < 1 or per_page < 1:
+        raise HTTPException(400, "page und per_page müssen >= 1 sein")
+    data = await timeline_index.build_timeline(cam_id)
+    return paginate(data, page=page, per_page=per_page)
+
+
+@app.get("/api/cameras/{cam_id}/timeline/nav")
+async def timeline_nav(cam_id: str, hour: int = 0):
+    if not manager.get_camera(cam_id):
+        raise HTTPException(404, "Kamera nicht gefunden")
+    if not 0 <= hour <= 23:
+        raise HTTPException(400, "hour muss 0-23 sein")
+    data = await timeline_index.build_timeline(cam_id)
+    return slot_nav(data, hour=hour)
+
+
+# ------------------------------------------------------------------ Baustein 5a
+# Zonen-Editor (Bewegung nur in Maskenbereichen)
+# ------------------------------------------------------------------
+
+@app.get("/api/cameras/{cam_id}/zones")
+async def zones_get(cam_id: str):
+    if not manager.get_camera(cam_id):
+        raise HTTPException(404, "Kamera nicht gefunden")
+    return {"cam_id": cam_id, "zones": [z.to_dict() for z in zone_store.load(cam_id)]}
+
+
+@app.post("/api/cameras/{cam_id}/zones")
+async def zones_set(cam_id: str, payload: dict):
+    if not manager.get_camera(cam_id):
+        raise HTTPException(404, "Kamera nicht gefunden")
+    raw = payload.get("zones", [])
+    if not isinstance(raw, list):
+        raise HTTPException(400, "zones muss eine Liste sein")
+    if len(raw) > 8:
+        raise HTTPException(400, "maximal 8 Zonen erlaubt")
+    for z in raw:
+        pts = z.get("points", [])
+        if not isinstance(pts, list) or len(pts) < 3:
+            raise HTTPException(400, "jede Zone braucht mindestens 3 Punkte")
+        for p in pts:
+            if not (isinstance(p, (list, tuple)) and len(p) == 2):
+                raise HTTPException(400, "Punkte müssen [x, y] sein")
+            x, y = float(p[0]), float(p[1])
+            if not (0.0 <= x <= 1.0 and 0.0 <= y <= 1.0):
+                raise HTTPException(400, "Punkte müssen im Bereich 0..1 liegen")
+    zones = zone_store.replace(cam_id, raw)
+    # Hot-Reload auf laufende Detektion
+    motion.apply_zones(cam_id)
+    return {"ok": True, "count": len(zones),
+            "zones": [z.to_dict() for z in zones]}
+
+
+@app.delete("/api/cameras/{cam_id}/zones/{name}")
+async def zones_delete(cam_id: str, name: str):
+    if not manager.get_camera(cam_id):
+        raise HTTPException(404, "Kamera nicht gefunden")
+    remaining = [z for z in zone_store.load(cam_id) if z.name != name]
+    zone_store.save(cam_id, remaining)
+    motion.apply_zones(cam_id)
+    return {"ok": True, "count": len(remaining)}
+
+
+@app.get("/api/cameras/{cam_id}/zones/overlay.png")
+async def zones_overlay(cam_id: str, width: int = 640, height: int = 360):
+    if not manager.get_camera(cam_id):
+        raise HTTPException(404, "Kamera nicht gefunden")
+    overlay = zone_store.zone_overlay(cam_id, width, height)
+    ok, buf = cv2.imencode(".png", overlay)
+    if not ok:
+        raise HTTPException(500, "Overlay-Rendering fehlgeschlagen")
+    return Response(content=buf.tobytes(), media_type="image/png")
+
+
+@app.get("/api/cameras/{cam_id}/zones/mask.png")
+async def zones_mask(cam_id: str, width: int = 640, height: int = 360):
+    if not manager.get_camera(cam_id):
+        raise HTTPException(404, "Kamera nicht gefunden")
+    mask = zone_store.render_mask(cam_id, width, height)
+    if mask is None:
+        # Leere (schwarze) Maske = kein Zonenfilter aktiv
+        mask = np.zeros((height, width), dtype=np.uint8)
+    ok, buf = cv2.imencode(".png", mask)
+    if not ok:
+        raise HTTPException(500, "Masken-Rendering fehlgeschlagen")
+    return Response(content=buf.tobytes(), media_type="image/png")
+
+
+@app.get("/api/cameras/{cam_id}/snapshot.jpg")
+async def camera_snapshot(cam_id: str):
+    """Einzelnes Standbild per ffmpeg (für Zonen-Editor-Hintergrund)."""
+    cam = manager.get_camera(cam_id)
+    if not cam:
+        raise HTTPException(404, "Kamera nicht gefunden")
+    tmp = Path("/tmp") / f"snap_{cam_id}_{int(time.time())}.jpg"
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "ffmpeg", "-hide_banner", "-loglevel", "error",
+            "-rtsp_transport", "tcp",
+            "-i", cam.rtsp_url,
+            "-frames:v", "1",
+            "-q:v", "3",
+            str(tmp),
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+        )
+        await asyncio.wait_for(proc.wait(), timeout=15)
+        if not tmp.exists() or tmp.stat().st_size < 100:
+            raise HTTPException(503, "Snapshot konnte nicht erfasst werden")
+        return FileResponse(tmp, media_type="image/jpeg")
+    except asyncio.TimeoutError:
+        raise HTTPException(503, "Snapshot-Timeout")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(503, f"Snapshot-Fehler: {exc}")
+
+
+# ------------------------------------------------------------------ ONVIF
+# Kameras im LAN entdecken (Discovery + Port-Scan + Identifikation)
+# ------------------------------------------------------------------
+
+@app.post("/api/onvif/scan")
+async def onvif_scan(payload: Optional[dict] = None):
+    """Scannt ein Subnetz nach ONVIF-Kameras.
+
+    Body (optional): {"subnet": "192.168.178.0/24", "user": "...", "password": "...", "port_scan": true}
+    Ohne Subnetz wird das lokale /24 erraten.
+    """
+    import ipaddress as _ip
+    payload = payload or {}
+    subnet = payload.get("subnet")
+    if not subnet:
+        # Lokale IP ermitteln (ohne externen Aufruf)
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.connect(("8.8.8.8", 80))
+            local_ip = s.getsockname()[0]
+            s.close()
+            subnet = str(_ip.ip_network(f"{local_ip}/24", strict=False))
+        except Exception:
+            raise HTTPException(400, "subnet fehlt und lokale Adresse nicht ermittelbar")
+    try:
+        _ip.ip_network(subnet, strict=False)
+    except ValueError as e:
+        raise HTTPException(400, f"ungültiges Subnetz: {e}")
+
+    from camera.onvif_scan import scan_sync
+    devices = scan_sync(
+        subnet=subnet,
+        multicast=True,
+        user=payload.get("user") or None,
+        passwd=payload.get("password") or None,
+    )
+    return {"subnet": subnet, "found": len(devices), "devices": devices}
+
+
+@app.get("/api/onvif/devices")
+async def onvif_devices():
+    """Zuletzt gefundene Geräte aus dem Cache."""
+    return {"devices": list(_onvif_cache.values()), "found": len(_onvif_cache)}
+
+
+@app.post("/api/onvif/adopt")
+async def onvif_adopt(payload: dict):
+    """Gefundenes Gerät als Kamera in den Nachbau übernehmen.
+
+    Body: {"ip": "...", "port": 8899, "name": "...", "username": "...", "password": "...", "rtsp_url": "..."}
+    Wenn rtsp_url fehlt und Credentials da sind, wird sie per ONVIF geholt.
+    """
+    ip = str(payload.get("ip", "")).strip()
+    if not ip:
+        raise HTTPException(400, "ip fehlt")
+    name = str(payload.get("name") or ip).strip()
+    user = payload.get("username")
+    passwd = payload.get("password")
+    rtsp_url = payload.get("rtsp_url")
+
+    if not rtsp_url and user and passwd:
+        from camera.onvif_scan import identify
+        info = await identify(ip, int(payload.get("port", 8899)), user, passwd)
+        if info.stream_uri:
+            rtsp_url = info.stream_uri
+        elif info.manufacturer or info.model:
+            raise HTTPException(409, "Gerät erkannt, aber Stream-URI nicht abrufbar "
+                                    "(Auth prüfen; Kamera evtl. app-gebunden)")
+    if not rtsp_url:
+        raise HTTPException(400, "rtsp_url fehlt (und konnte nicht per ONVIF geholt werden)")
+
+    cam_id = f"onvif_{ip.replace('.', '_')}"
+    if manager.get_camera(cam_id):
+        raise HTTPException(409, f"Kamera {cam_id} existiert bereits")
+
+    manager.add_camera(cam_id, name, rtsp_url)
+    save_config([{"id": c.id, "name": c.name, "rtsp_url": c.rtsp_url}
+                 for c in manager.list_cameras()])
+    _onvif_cache[cam_id] = {"ip": ip, "name": name, "rtsp_url": rtsp_url,
+                             "adopted_at": time.time()}
+    return {"ok": True, "cam_id": cam_id, "rtsp_url": rtsp_url}
+
+
+# ------------------------------------------------------------------ Storage
+# Speicherverwaltung: Retention-Policy, Auto-Cleanup, Event-Schutz
+# ------------------------------------------------------------------
+
+@app.get("/api/storage/policy")
+async def storage_policy_get():
+    return asdict(storage_mgr.policy)
+
+
+@app.post("/api/storage/policy")
+async def storage_policy_set(payload: dict):
+    try:
+        pol = StoragePolicy(
+            enabled=bool(payload.get("enabled", True)),
+            max_total_gb=float(payload.get("max_total_gb", storage_mgr.policy.max_total_gb)),
+            max_age_days=int(payload.get("max_age_days", storage_mgr.policy.max_age_days)),
+            min_free_gb=float(payload.get("min_free_gb", storage_mgr.policy.min_free_gb)),
+            check_interval_s=int(payload.get("check_interval_s",
+                                             storage_mgr.policy.check_interval_s)),
+        )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(400, f"Ungültige Werte: {exc}")
+    if pol.max_total_gb < 0.05 or pol.max_total_gb > 10000:
+        raise HTTPException(400, "max_total_gb muss 0.05–10000 sein")
+    if pol.max_age_days < 0 or pol.max_age_days > 3650:
+        raise HTTPException(400, "max_age_days muss 0–3650 sein (0 = kein Limit)")
+    if pol.min_free_gb < 0 or pol.min_free_gb > 10000:
+        raise HTTPException(400, "min_free_gb muss 0–10000 sein")
+    if pol.check_interval_s < 30 or pol.check_interval_s > 86400:
+        raise HTTPException(400, "check_interval_s muss 30–86400 sein")
+    storage_mgr.save_policy(pol)
+    return {"ok": True, "policy": asdict(storage_mgr.policy)}
+
+
+@app.get("/api/storage/usage")
+async def storage_usage():
+    return storage_mgr.usage()
+
+
+@app.post("/api/storage/cleanup")
+async def storage_cleanup():
+    return storage_mgr.cleanup(reason="manual")
+
+
+@app.get("/api/storage/events")
+async def storage_events(limit: int = 50):
+    return {"events": storage_mgr.list_events(limit=limit)}
+
+
+@app.post("/api/storage/events/{cam_id}/{event_id}/lock")
+async def storage_event_lock(cam_id: str, event_id: str):
+    ok = storage_mgr.lock_event(cam_id, event_id, lock=True)
+    if not ok:
+        raise HTTPException(404, "Event nicht gefunden")
+    return {"ok": True, "locked": True}
+
+
+@app.delete("/api/storage/events/{cam_id}/{event_id}/lock")
+async def storage_event_unlock(cam_id: str, event_id: str):
+    ok = storage_mgr.lock_event(cam_id, event_id, lock=False)
+    if not ok:
+        raise HTTPException(404, "Event nicht gefunden")
+    return {"ok": True, "locked": False}
+
+
+# ------------------------------------------------------------------ KI
+# Objekterkennung (YOLO11 via onnxruntime)
+# ------------------------------------------------------------------
+
+@app.get("/api/ki/status")
+async def ki_status():
+    has_model = (BASE_DIR.parent / "models" / "yolo11n_opset21.onnx").exists()
+    return {
+        "model": "yolo11n (opset 21, onnxruntime CPU)",
+        "model_available": has_model,
+        "classes": len(COCO_CLASSES),
+        "running_cameras": [c for c in yolo_mgr.tasks if yolo_mgr.is_running(c)],
+    }
+
+
+@app.get("/api/ki/classes")
+async def ki_classes():
+    return {"classes": COCO_CLASSES}
+
+
+@app.post("/api/cameras/{cam_id}/ki/start")
+async def ki_start(cam_id: str, payload: Optional[dict] = None):
+    cam = manager.get_camera(cam_id)
+    if not cam:
+        raise HTTPException(404, "Kamera nicht gefunden")
+    if yolo_mgr.is_running(cam_id):
+        return {"ok": True, "status": "already-running"}
+    payload = payload or {}
+    classes = payload.get("classes")
+    tc = payload.get("trigger_classes")
+    ok = await yolo_mgr.start(cam_id, cam.rtsp_url, {
+        "conf": float(payload.get("conf", 0.4)),
+        "classes": classes if isinstance(classes, list) else None,
+        "cooldown_s": float(payload.get("cooldown_s", 5.0)),
+        "auto_record": bool(payload.get("auto_record", False)),
+        "trigger_classes": tc if isinstance(tc, list) else None,
+    })
+    return {"ok": ok, "status": "running" if ok else "failed"}
+
+
+@app.post("/api/cameras/{cam_id}/ki/stop")
+async def ki_stop(cam_id: str):
+    await yolo_mgr.stop(cam_id)
+    return {"ok": True, "status": "stopped"}
+
+
+@app.get("/api/cameras/{cam_id}/ki/status")
+async def ki_cam_status(cam_id: str):
+    if not manager.get_camera(cam_id):
+        raise HTTPException(404, "Kamera nicht gefunden")
+    cfg = yolo_mgr.configs.get(cam_id, {})
+    return {
+        "id": cam_id,
+        "running": yolo_mgr.is_running(cam_id),
+        "event_count": yolo_mgr.event_count(cam_id),
+        "config": {
+            "conf": cfg.get("conf"),
+            "classes": cfg.get("classes"),
+            "cooldown_s": cfg.get("cooldown_s"),
+            "auto_record": cfg.get("auto_record", False),
+            "trigger_classes": cfg.get("trigger_classes"),
+        },
+    }
+
+
+@app.get("/api/ki/events")
+async def ki_events(cam_id: Optional[str] = None, limit: int = 50):
+    return {"events": yolo_mgr.recent_events(cam_id=cam_id, limit=limit)}
+
+
+@app.get("/api/cameras/{cam_id}/ki/last")
+async def ki_last(cam_id: str):
+    """Letzte Erkennung aus dem KI-Loop (für Overlay-Polling).
+
+    Kein eigenes FFmpeg nötig — der laufende KI-Loop liefert den Stand.
+    404 wenn KI für diese Kamera nicht läuft oder noch nichts erkannt wurde.
+    """
+    if not manager.get_camera(cam_id):
+        raise HTTPException(404, "Kamera nicht gefunden")
+    res = yolo_mgr.last_results.get(cam_id)
+    if not res:
+        raise HTTPException(404, "KI läuft nicht oder noch keine Erkennung")
+    return res
+
+
+@app.post("/api/cameras/{cam_id}/ki/detect")
+async def ki_detect(cam_id: str, payload: Optional[dict] = None):
+    """Einmal-Erkennung auf einem frischen Frame der Kamera."""
+    cam = manager.get_camera(cam_id)
+    if not cam:
+        raise HTTPException(404, "Kamera nicht gefunden")
+    if not (BASE_DIR.parent / "models" / "yolo11n_opset21.onnx").exists():
+        raise HTTPException(503, "KI-Modell nicht vorhanden")
+
+    payload = payload or {}
+    import asyncio as _a
+    import subprocess as _sp
+    tmp = Path("/tmp") / f"ki_{cam_id}_{int(time.time())}.jpg"
+    try:
+        proc = await _a.create_subprocess_exec(
+            "ffmpeg", "-hide_banner", "-loglevel", "error",
+            "-rtsp_transport", "tcp", "-i", cam.rtsp_url,
+            "-frames:v", "1", "-q:v", "3", str(tmp),
+            stdout=_a.subprocess.DEVNULL, stderr=_a.subprocess.PIPE)
+        await _a.wait_for(proc.wait(), timeout=20)
+        if not tmp.exists() or tmp.stat().st_size < 100:
+            raise HTTPException(503, "Frame konnte nicht erfasst werden")
+
+        import cv2 as _cv2
+        import numpy as _np
+        frame = _cv2.imread(str(tmp))
+        det = YoloDetector(
+            str(BASE_DIR.parent / "models" / "yolo11n_opset21.onnx"),
+            input_size=640,
+            conf_threshold=float(payload.get("conf", 0.4)))
+        classes = payload.get("classes")
+        dets, ms = det.detect(frame, classes=set(classes) if isinstance(classes, list) else None)
+        return {
+            "cam_id": cam_id,
+            "inference_ms": round(ms, 1),
+            "objects": [d.to_dict() for d in dets],
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(503, f"Erkennung fehlgeschlagen: {exc}")
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+# ------------------------------------------------------------------ PTZ
+# ONVIF-PTZ-Steuerung (für Kameras mit PTZ-fähigem ONVIF-Profil)
+# ------------------------------------------------------------------
+
+# Cache: cam_id -> (Controller, IP, Port)
+_ptz_controllers: dict = {}
+
+
+def _ptz_for_camera(cam_id: str) -> Optional[PtzController]:
+    """Controller cachen oder neu bauen (inkl. IP aus RTSP-URL)."""
+    cam = manager.get_camera(cam_id)
+    if not cam:
+        return None
+    cached = _ptz_controllers.get(cam_id)
+    if cached:
+        return cached
+    ip = parse_rtsp_url(cam.rtsp_url)
+    if not ip:
+        return None
+    # Credentials aus der RTSP-URL falls vorhanden (rtsp://user:pass@ip/...)
+    import re as _re
+    m = _re.match(r"rtsp://([^:@/]+):([^@/]+)@", cam.rtsp_url)
+    from camera.ptz import PtzCredentials
+    creds = PtzCredentials(m.group(1), m.group(2)) if m else None
+    ctrl = PtzController(ip=ip, port=8899, creds=creds)
+    _ptz_controllers[cam_id] = ctrl
+    return ctrl
+
+
+@app.get("/api/cameras/{cam_id}/ptz/capabilities")
+async def ptz_capabilities(cam_id: str):
+    """PTZ-Fähigkeiten: unterstützt? Node, Presets, Home."""
+    if not manager.get_camera(cam_id):
+        raise HTTPException(404, "Kamera nicht gefunden")
+    ctrl = _ptz_for_camera(cam_id)
+    if not ctrl or not ctrl.detect():
+        return {"cam_id": cam_id, "supported": False,
+                "reason": "kein ONVIF-PTZ erreichbar"}
+    return {"cam_id": cam_id, "supported": True, **ctrl.nodes()}
+
+
+@app.post("/api/cameras/{cam_id}/ptz/move")
+async def ptz_move(cam_id: str, payload: dict):
+    """Dauerbewegung: {pan, tilt, zoom} je -1..1; fehlend = 0."""
+    ctrl = _ptz_for_camera(cam_id)
+    if not ctrl or not ctrl.detect():
+        raise HTTPException(404, "PTZ nicht verfügbar")
+    try:
+        pan = float(payload.get("pan", 0))
+        tilt = float(payload.get("tilt", 0))
+        zoom = float(payload.get("zoom", 0))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "pan/tilt/zoom müssen Zahlen sein")
+    ok = ctrl.continuous_move(pan, tilt, zoom)
+    return {"ok": ok}
+
+
+@app.post("/api/cameras/{cam_id}/ptz/stop")
+async def ptz_stop(cam_id: str, payload: Optional[dict] = None):
+    payload = payload or {}
+    ctrl = _ptz_for_camera(cam_id)
+    if not ctrl or not ctrl.detect():
+        raise HTTPException(404, "PTZ nicht verfügbar")
+    ok = ctrl.stop(pan_tilt=bool(payload.get("pan_tilt", True)),
+                   zoom=bool(payload.get("zoom", False)))
+    return {"ok": ok}
+
+
+@app.post("/api/cameras/{cam_id}/ptz/home")
+async def ptz_home(cam_id: str):
+    ctrl = _ptz_for_camera(cam_id)
+    if not ctrl or not ctrl.detect():
+        raise HTTPException(404, "PTZ nicht verfügbar")
+    return {"ok": ctrl.go_home()}
+
+
+@app.get("/api/cameras/{cam_id}/ptz/presets")
+async def ptz_presets(cam_id: str):
+    ctrl = _ptz_for_camera(cam_id)
+    if not ctrl or not ctrl.detect():
+        raise HTTPException(404, "PTZ nicht verfügbar")
+    return {"cam_id": cam_id, "presets": ctrl.list_presets()}
+
+
+@app.post("/api/cameras/{cam_id}/ptz/goto/{token}")
+async def ptz_goto(cam_id: str, token: str):
+    ctrl = _ptz_for_camera(cam_id)
+    if not ctrl or not ctrl.detect():
+        raise HTTPException(404, "PTZ nicht verfügbar")
+    return {"ok": ctrl.goto_preset(token)}
+
+
+@app.post("/api/cameras/{cam_id}/ptz/set-preset")
+async def ptz_set_preset(cam_id: str, payload: dict):
+    name = str(payload.get("name", "")).strip()
+    if not name:
+        raise HTTPException(400, "name fehlt")
+    ctrl = _ptz_for_camera(cam_id)
+    if not ctrl or not ctrl.detect():
+        raise HTTPException(404, "PTZ nicht verfügbar")
+    token = ctrl.set_preset(name)
+    if not token:
+        raise HTTPException(502, "Kamera hat Preset nicht akzeptiert")
+    return {"ok": True, "token": token, "name": name}

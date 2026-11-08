@@ -1,0 +1,1620 @@
+<!DOCTYPE html>
+<html lang="de" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SchorschisDVR — Streaming · Motion · Aufnahme · Timeline · Zonen · Speicher</title>
+  <link rel="stylesheet" href="/static/style.css?v=20261107">
+  <!-- hls.js lokal: HLS-Wiedergabe für Chrome/Firefox (Safari kann nativ) -->
+  <script src="/static/hls.min.js?v=20261107"></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">📹 SchorschisDVR <span class="badge">Streaming · Motion · Aufnahme · Timeline · Zonen · Speicher</span></div>
+  <div class="health" id="health">verbinde…</div>
+</header>
+
+<main class="layout">
+  <section class="cameras">
+    <h2>Kameras</h2>
+    <div id="camera-list" class="camera-list">Lade…</div>
+
+    <h2>Kamera hinzufügen</h2>
+    <form id="add-form" class="add-form">
+      <input id="new-id" placeholder="ID (z.B. flur)" required>
+      <input id="new-name" placeholder="Anzeigename (optional)">
+      <input id="new-url" placeholder="rtsp://user:pass@ip:554/stream" required>
+      <button type="submit">Hinzufügen</button>
+    </form>
+  </section>
+
+  <section class="viewer">
+    <div class="viewer-header">
+      <h2 id="viewer-title">Live-View</h2>
+      <div class="viewer-actions">
+        <button id="btn-probe" disabled>Probe</button>
+        <button id="btn-play" disabled>Play</button>
+        <button id="btn-hls" disabled>HLS</button>
+        <button id="btn-stop" disabled>Stop</button>
+        <button id="btn-motion" disabled>Motion</button>
+        <button id="btn-motion-stop" disabled class="muted-btn">Motion-Aus</button>
+        <button id="btn-delete" disabled class="danger">Löschen</button>
+      </div>
+    </div>
+    <div class="stage" id="stage">
+      <img id="mjpeg" alt="Kein Stream aktiv" style="display:none">
+      <video id="hls" playsinline muted controls style="display:none; width:100%; height:100%; object-fit:contain"></video>
+      <div class="placeholder" id="placeholder">Keine Kamera ausgewählt</div>
+    </div>
+    <div class="meta" id="meta">—</div>
+
+    <div class="ki-panel">
+      <h3>KI-Objekterkennung <span id="ki-state" class="badge">inaktiv</span> <span id="ki-model-state" class="badge ok">bereit</span></h3>
+      <div class="ki-controls">
+        <label>Confidence <input type="number" id="ki-conf" value="0.4" min="0.05" max="0.95" step="0.05"></label>
+        <label>Cooldown <input type="number" id="ki-cool" value="5" min="1" step="1"> s</label>
+        <button id="ki-start">KI starten</button>
+        <button id="ki-stop" disabled class="muted-btn">KI stoppen</button>
+        <span id="ki-inference" class="muted small"></span>
+      </div>
+      <div class="ki-controls">
+        <label class="ki-alarm-label">
+          <input type="checkbox" id="ki-auto-record"> Alarm-Aufnahme bei Erkennung
+        </label>
+        <label class="ki-alarm-label">
+          Auslöser-Klassen (leer = alle) <input type="text" id="ki-trigger-classes" size="24" placeholder="person, dog, car">
+        </label>
+      </div>
+      <p class="muted small">Erkennt <strong>80 COCO-Klassen</strong> (Person, Auto, Hund …) — Boxen werden live über das Kamerabild gezeichnet.</p>
+      <h4>Events <span id="ki-event-count" class="muted small"></span></h4>
+      <div id="ki-events" class="ki-events">
+        <p class="muted">Lade…</p>
+      </div>
+    </div>
+
+    <div class="ptz-panel">
+      <h3>PTZ-Steuerung <span id="ptz-state" class="badge">prüfe…</span></h3>
+      <div class="ptz-controls">
+        <div class="ptz-pad">
+          <button class="ptz-dir up"    data-pan="0"   data-tilt="1">▲</button>
+          <button class="ptz-dir left"  data-pan="-1"  data-tilt="0">◀</button>
+          <button class="ptz-dir home"  id="ptz-home">⌂</button>
+          <button class="ptz-dir right" data-pan="1"   data-tilt="0">▶</button>
+          <button class="ptz-dir down"  data-pan="0"   data-tilt="-1">▼</button>
+        </div>
+        <div class="ptz-actions">
+          <button id="ptz-zoom-in">Zoom +</button>
+          <button id="ptz-zoom-out">Zoom −</button>
+          <label>Geschwindigkeit
+            <input type="range" id="ptz-speed" min="0.1" max="1" step="0.1" value="0.6">
+            <span id="ptz-speed-v">60%</span>
+          </label>
+        </div>
+      </div>
+      <p class="muted small">Taste halten = Bewegung · loslassen = Stop. PTZ via ONVIF.</p>
+      <h4>Presets <span id="ptz-preset-count" class="muted small"></span></h4>
+      <div id="ptz-presets" class="ptz-presets">
+        <p class="muted">Lade…</p>
+      </div>
+      <div class="ptz-save-preset">
+        <input id="ptz-preset-name" placeholder="Preset-Name (z. B. Flur)">
+        <button id="ptz-preset-save">Position speichern</button>
+      </div>
+    </div>
+
+    <div class="motion-panel">
+      <h3>Bewegungserkennung <span id="motion-state" class="badge">inaktiv</span></h3>
+      <div class="motion-controls">
+        <label>Empfindlichkeit <input type="range" id="m-sens" min="1" max="100" value="50"><span id="m-sens-v">50</span></label>
+        <label>Min. Fläche <input type="number" id="m-area" value="500" min="50" step="50"></label>
+        <label>Cooldown <input type="number" id="m-cool" value="2" min="0.5" step="0.5"> s</label>
+      </div>
+      <div id="motion-events" class="motion-events">
+        <p class="muted">Noch keine Events.</p>
+      </div>
+    </div>
+
+    <div class="record-panel">
+      <h3>Aufnahmen <span id="rec-state" class="badge">inaktiv</span></h3>
+      <div class="record-controls">
+        <button id="btn-record" disabled>Aufnahme starten</button>
+        <button id="btn-record-manual" disabled>Manuell 10s</button>
+        <span class="muted small">Pre-Buffer: 12 Segmente · Post: 10 s</span>
+      </div>
+      <div id="record-events" class="record-events">
+        <p class="muted">Keine Aufnahmen.</p>
+      </div>
+    </div>
+
+    <div class="timeline-panel">
+      <h3>Timeline <span id="tl-total" class="badge">–</span></h3>
+      <div id="tl-strip" class="tl-strip">Lade…</div>
+      <div class="tl-actions">
+        <button id="tl-prev" disabled>« Früher</button>
+        <span id="tl-pos" class="muted small">–</span>
+        <button id="tl-next" disabled>Später »</button>
+      </div>
+      <div class="tl-viewer">
+        <div class="tl-viewer-bar">
+          <span id="tl-mode-label" class="muted small">Clip-Modus</span>
+          <button id="tl-dvr-toggle" class="muted-btn">DVR-Modus</button>
+        </div>
+        <video id="tl-video" controls playsinline preload="metadata"></video>
+      </div>
+      <div id="tl-clips" class="tl-clips"></div>
+      <div class="tl-pager">
+        <button id="tl-page-prev" disabled>← Zurück</button>
+        <span id="tl-page-pos" class="muted small">Seite 1</span>
+        <button id="tl-page-next">Weiter →</button>
+      </div>
+    </div>
+
+    <div class="zones-panel">
+      <h3>Zonen-Editor <span id="zones-count" class="badge">0</span></h3>
+      <div class="zones-canvas-wrap">
+        <canvas id="zones-canvas" width="640" height="360"></canvas>
+      </div>
+      <div class="zones-toolbar">
+        <button id="zones-new">+ Neue Zone</button>
+        <button id="zones-close" disabled>Polygon schließen</button>
+        <button id="zones-clear" class="muted-btn">Alle löschen</button>
+        <span class="muted small">Klick = Punkt · Doppelklick = Zone fertig</span>
+      </div>
+      <div id="zones-list" class="zones-list"></div>
+    </div>
+
+    <div class="grid-panel">
+      <h3>Mehrkamera-Raster</h3>
+      <div id="cam-grid" class="cam-grid">
+        <p class="muted">Keine Kameras.</p>
+      </div>
+      <div class="grid-controls">
+        <button id="grid-start-all">Alle Streams starten</button>
+        <button id="grid-stop-all">Alle stoppen</button>
+        <span class="muted small">MJPEG in allen Kacheln; Klick wählt Kamera</span>
+      </div>
+    </div>
+
+    <div class="storage-panel">
+      <h3>Speicherverwaltung <span id="storage-badge" class="badge">–</span></h3>
+
+      <div class="storage-usage">
+        <div class="usage-item">
+          <span class="muted small">Aufnahmen</span>
+          <strong id="st-events">–</strong>
+        </div>
+        <div class="usage-item">
+          <span class="muted small">Belegt</span>
+          <strong id="st-used">–</strong>
+        </div>
+        <div class="usage-item">
+          <span class="muted small">Limit</span>
+          <strong id="st-limit">–</strong>
+        </div>
+        <div class="usage-item">
+          <span class="muted small">Frei (Platte)</span>
+          <strong id="st-free">–</strong>
+        </div>
+        <div class="usage-item">
+          <span class="muted small">Geschützt</span>
+          <strong id="st-locked">–</strong>
+        </div>
+      </div>
+
+      <div class="storage-bar">
+        <div id="st-bar-fill" class="storage-bar-fill"></div>
+      </div>
+
+      <div class="storage-form">
+        <label>Max. Speicher (GB)
+          <input type="number" id="st-max-gb" min="0.1" step="0.1" value="2.0">
+        </label>
+        <label>Max. Alter (Tage, 0 = nie)
+          <input type="number" id="st-max-age" min="0" max="3650" value="7">
+        </label>
+        <label>Reserve frei (GB)
+          <input type="number" id="st-min-free" min="0" step="0.5" value="5">
+        </label>
+        <label>Prüfung alle (s)
+          <input type="number" id="st-interval" min="30" max="86400" step="30" value="300">
+        </label>
+        <label class="checkbox">
+          <input type="checkbox" id="st-enabled" checked> Auto-Cleanup aktiv
+        </label>
+      </div>
+
+      <div class="storage-actions">
+        <button id="st-save">Policy speichern</button>
+        <button id="st-clean-now">Jetzt aufräumen</button>
+        <span class="muted small">Geschützte Events (🔒) bleiben immer erhalten</span>
+      </div>
+
+      <h4>Aufnahmen <span id="st-event-count" class="muted small"></span></h4>
+      <div id="st-events-list" class="storage-events">
+        <p class="muted">Lade…</p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+const state = { selected: null, cameras: [] };
+
+setInterval(kiRefresh, 5000);
+
+// --- Unter-Panels als Modus-Fenster --------------------------------------
+// Button-Leiste öffnet Panels als Modale Fenster (Overlay + Backdrop).
+// ESC oder Klick auf Backdrop/X schließt. Kein localStorage nötig —
+// Modal ist per Definition geschlossen bis der Nutzer es öffnet.
+const MODAL_PANELS = [
+  { cls: "ptz-panel",      label: "PTZ",        icon: "🎛️" },
+  { cls: "ki-panel",       label: "KI",          icon: "🧠" },
+  { cls: "motion-panel",   label: "Motion",      icon: "🏃" },
+  { cls: "record-panel",   label: "Aufnahme",    icon: "🔴" },
+  { cls: "timeline-panel", label: "Timeline",    icon: "📅" },
+  { cls: "zones-panel",    label: "Zonen",       icon: "🗺️" },
+  { cls: "grid-panel",     label: "Raster",      icon: "🖼️" },
+  { cls: "storage-panel",  label: "Speicher",    icon: "💾" },
+];
+
+// Button-Leiste aufbauen
+const panelBar = document.createElement("div");
+panelBar.className = "panel-bar";
+MODAL_PANELS.forEach((p) => {
+  const btn = document.createElement("button");
+  btn.className = "panel-bar-btn";
+  btn.dataset.panel = p.cls;
+  btn.innerHTML = `<span class="pb-icon">${p.icon}</span>${p.label}`;
+  btn.onclick = () => togglePanelModal(p.cls);
+  panelBar.appendChild(btn);
+});
+
+// Panels vorbereiten: Klasse + Schließen-Button
+MODAL_PANELS.forEach((p) => {
+  const panel = document.querySelector("." + p.cls);
+  if (!panel) return;
+  panel.classList.add("panel-modal");
+  const head = panel.querySelector(":scope > h3");
+  if (head) {
+    const close = document.createElement("span");
+    close.className = "modal-close";
+    close.textContent = "×";
+    close.title = "Schließen";
+    close.onclick = (ev) => { ev.stopPropagation(); closePanelModal(p.cls); };
+    head.appendChild(close);
+  }
+});
+
+function openPanelModal(cls) {
+  const panel = document.querySelector("." + cls);
+  if (!panel) return;
+  // Andere offene Panels schließen (nur eins gleichzeitig — bleibt übersichtlich)
+  document.querySelectorAll(".panel-modal.open").forEach((el) => {
+    if (el !== panel) el.classList.remove("open");
+  });
+  panel.classList.add("open");
+  // Daten beim Öffnen laden — die Panels füllen sich sonst nur über
+  // select() bzw. ihre Interval, ein frisch geöffnetes Modal blieb leer.
+  const PANEL_REFRESH = {
+    "ptz-panel":     () => typeof ptzInit === "function" && ptzInit(),
+    "ki-panel":      () => typeof kiRefresh === "function" && kiRefresh(),
+    "motion-panel":  () => typeof pollMotion === "function" && pollMotion(),
+    "record-panel":  () => typeof recordRefresh === "function" && recordRefresh(),
+    "timeline-panel":() => typeof tlLoad === "function" && tlLoad(),
+    "zones-panel":   () => typeof zLoad === "function" && zLoad(),
+    "grid-panel":    () => typeof gridRefresh === "function" && gridRefresh(),
+    "storage-panel": () => typeof stRefresh === "function" && stRefresh(),
+  };
+  const fn = PANEL_REFRESH[cls];
+  if (fn) { try { fn(); } catch (e) { /* Panel-Refresh optional */ } }
+  // Backdrop
+  let bd = document.getElementById("panel-backdrop");
+  if (!bd) {
+    bd = document.createElement("div");
+    bd.id = "panel-backdrop";
+    bd.onclick = () => {
+      document.querySelectorAll(".panel-modal.open").forEach((el) =>
+        el.classList.remove("open"));
+      bd.classList.remove("on");
+    }
+    document.body.appendChild(bd);
+  }
+  bd.classList.add("on");
+}
+
+function closePanelModal(cls) {
+  const panel = document.querySelector("." + cls);
+  if (panel) panel.classList.remove("open");
+  if (!document.querySelector(".panel-modal.open")) {
+    const bd = document.getElementById("panel-backdrop");
+    if (bd) bd.classList.remove("on");
+  }
+}
+
+function togglePanelModal(cls) {
+  const panel = document.querySelector("." + cls);
+  if (!panel) return;
+  if (panel.classList.contains("open")) closePanelModal(cls);
+  else openPanelModal(cls);
+}
+
+// ESC schließt alles
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape") {
+    document.querySelectorAll(".panel-modal.open").forEach((el) =>
+      el.classList.remove("open"));
+    const bd = document.getElementById("panel-backdrop");
+    if (bd) bd.classList.remove("on");
+  }
+});
+
+// Leiste direkt nach .meta einhängen (vor dem ersten Panel)
+const metaEl = document.querySelector(".meta");
+if (metaEl) metaEl.after(panelBar);
+else document.querySelector(".viewer").prepend(panelBar);
+
+const $ = (id) => document.getElementById(id);
+
+async function api(method, url, body) {
+  const res = await fetch(url, {
+    method,
+    headers: {"Content-Type": "application/json"},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => res.statusText);
+    throw new Error(text || res.statusText);
+  }
+  const ct = res.headers.get("content-type") || "";
+  return ct.includes("json") ? res.json() : res.text();
+}
+
+async function refresh() {
+  try {
+    const [cams, health] = await Promise.all([
+      api("GET", "/api/cameras"),
+      api("GET", "/api/health"),
+    ]);
+    state.cameras = cams;
+    $("health").textContent = `${health.status} · ${health.cameras} Kameras`;
+    renderList(cams);
+    if (state.selected) updateMeta(state.selected);
+  } catch (e) {
+    $("health").textContent = "offline: " + e.message;
+  }
+}
+
+function renderList(cams) {
+  const el = $("camera-list");
+  if (!cams.length) { el.innerHTML = "<p class='muted'>Noch keine Kameras konfiguriert.</p>"; return; }
+  el.innerHTML = "";
+  for (const cam of cams) {
+    const row = document.createElement("div");
+    row.className = "camera-row" + (cam.id === state.selected ? " selected" : "");
+    // Watchdog-Indikator: nur wenn aktiv; Restarts nur wenn > 0
+    const wd = cam.watchdog_active
+      ? `<span class="wd-badge" title="Auto-Restart aktiv">🛡</span>`
+      : "";
+    const rc = cam.restart_count > 0
+      ? `<span class="wd-restarts" title="${cam.restart_count}× neu gestartet">↻${cam.restart_count}</span>`
+      : "";
+    row.innerHTML = `
+      <div>
+        <strong>${escapeHtml(cam.name)}</strong>
+        <span class="muted small">${escapeHtml(cam.id)}</span>
+      </div>
+      <div class="state">
+        <span class="dot ${cam.state}"></span>${cam.state} ${wd}${rc}
+        <span class="muted small">${cam.info?.resolution || "?"} · ${cam.info?.fps || "?"} fps · ${cam.info?.codec || "?"}</span>
+      </div>`;
+    row.onclick = () => select(cam.id);
+    el.appendChild(row);
+  }
+}
+
+function updateMeta(camId) {
+  const cam = state.cameras.find(c => c.id === camId);
+  if (!cam) return;
+  const i = cam.info || {};
+  $("meta").innerHTML = `
+    <span><strong>${escapeHtml(cam.name)}</strong></span>
+    <span>Codec: ${i.codec || "?"}</span>
+    <span>Auflösung: ${i.resolution || "?"}</span>
+    <span>FPS: ${i.fps || "?"}</span>
+    <span>Audio: ${i.has_audio ? "ja" : "?"}</span>
+    ${cam.error ? `<span class="error">${escapeHtml(cam.error)}</span>` : ""}
+  `;
+}
+
+function escapeHtml(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => (
+    {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]
+  ));
+}
+
+async function select(camId) {
+  state.selected = camId;
+  stopView();
+  const cam = state.cameras.find(c => c.id === camId);
+  if (cam) $("viewer-title").textContent = cam.name;
+  renderList(state.cameras);
+  updateMeta(camId);
+  for (const id of ["btn-probe","btn-play","btn-hls","btn-stop","btn-delete"]) $(id).disabled = false;
+}
+
+function stopView() {
+  // hls.js-Instanz mit wegwerfen — sonst streamt die alte Kamera weiter
+  if (window._hls) {
+    try { window._hls.destroy(); } catch {}
+    window._hls = null;
+  }
+  const img = $("mjpeg"), vid = $("hls"), ph = $("placeholder");
+  img.style.display = "none";
+  vid.style.display = "none";
+  img.src = "";
+  if (!vid.paused) try { vid.pause(); } catch {}
+  vid.removeAttribute("src");   // src="" allein cleared in manchen Browsern nicht
+  try { vid.load(); } catch {}
+  ph.style.display = "block";
+}
+
+async function playMjpeg() {
+  if (!state.selected) return;
+  stopView();
+  await api("POST", `/api/cameras/${state.selected}/mjpeg/start`);
+  const img = $("mjpeg");
+  $("placeholder").style.display = "none";
+  img.style.display = "block";
+  img.src = `/api/cameras/${state.selected}/mjpeg?t=${Date.now()}`;
+}
+
+async function playHls() {
+  if (!state.selected) return;
+  stopView();
+  await api("POST", `/api/cameras/${state.selected}/hls/start`);
+  const vid = $("hls");
+  $("placeholder").style.display = "none";
+  vid.style.display = "block";
+  const src = `/api/cameras/${state.selected}/hls/index.m3u8?t=${Date.now()}`;
+
+  if (window.Hls && window.Hls.isSupported()) {
+    // hls.js hat Vorrang: Chromium meldet canPlayType('application/vnd.apple.mpegurl')
+    // als 'maybe' (truthy), kann natives HLS aber nicht wirklich.
+    // Chrome/Firefox/Edge: über hls.js
+    if (window._hls) { window._hls.destroy(); window._hls = null; }
+    const hls = new Hls({
+      lowLatencyMode: true,
+      enableWorker: true,
+      maxBufferLength: 20,
+    });
+    window._hls = hls;
+    hls.loadSource(src);
+    hls.attachMedia(vid);
+    hls.on(Hls.Events.ERROR, (ev, data) => {
+      if (data.fatal) {
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+          hls.startLoad();          // Netzwerkproblem: nachladen
+        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+          hls.recoverMediaError();  // Codec-Problem: Recovery
+        } else {
+          hls.destroy();            // sonst aufgeben
+          $("placeholder").style.display = "block";
+          $("placeholder").textContent = "HLS-Fehler: " + (data.details || "unbekannt");
+        }
+      }
+    });
+  } else if (vid.canPlayType("application/vnd.apple.mpegurl")) {
+    vid.src = src; // echter Safari (nur wenn hls.js fehlt/nicht supported)
+  } else {
+    $("placeholder").style.display = "block";
+    $("placeholder").textContent =
+      "HLS nicht unterstützt (Safari nativ, sonst hls.js erforderlich)";
+    return;
+  }
+  await vid.play().catch(() => {});
+}
+
+async function probe() {
+  if (!state.selected) return;
+  const info = await api("POST", `/api/cameras/${state.selected}/probe`);
+  $("meta").innerHTML = `
+    <span>Codec: ${info.codec || "?"}</span>
+    <span>Auflösung: ${info.width || "?"}x${info.height || "?"}</span>
+    <span>FPS: ${info.fps || "?"}</span>
+    <span>Bitrate: ${info.bitrate_kbps || "?"} kbps</span>
+    <span>Audio: ${info.has_audio ? "ja" : "nein"}</span>`;
+  setTimeout(refresh, 500);
+}
+
+async function stopStream() {
+  if (!state.selected) return;
+  await Promise.allSettled([
+    api("POST", `/api/cameras/${state.selected}/mjpeg/stop`),
+    api("POST", `/api/cameras/${state.selected}/hls/stop`),
+  ]);
+  stopView();
+}
+
+async function removeCamera() {
+  if (!state.selected) return;
+  if (!confirm(`Kamera "${state.selected}" wirklich löschen?`)) return;
+  await api("DELETE", `/api/cameras/${state.selected}`);
+  state.selected = null;
+  stopView();
+  for (const id of ["btn-probe","btn-play","btn-hls","btn-stop","btn-delete"]) $(id).disabled = true;
+  await refresh();
+}
+
+$("add-form").onsubmit = async (e) => {
+  e.preventDefault();
+  const id = $("new-id").value.trim();
+  try {
+    await api("POST", "/api/cameras", {
+      id, name: $("new-name").value.trim() || id,
+      rtsp_url: $("new-url").value.trim(),
+    });
+    $("add-form").reset();
+    await refresh();
+  } catch (err) { alert("Fehler: " + err.message); }
+};
+
+$("btn-probe").onclick = probe;
+$("btn-play").onclick = playMjpeg;
+$("btn-hls").onclick = playHls;
+$("btn-stop").onclick = stopStream;
+$("btn-delete").onclick = removeCamera;
+
+// --- Baustein 2: Bewegungserkennung ---------------------------------
+const motionEventState = { timer: null, url: null };
+
+$("m-sens").oninput = (e) => { $("m-sens-v").textContent = e.target.value; };
+
+async function startMotion() {
+  if (!state.selected) return;
+  const body = {
+    sensitivity: parseInt($("m-sens").value, 10),
+    min_area: parseInt($("m-area").value, 10),
+    cooldown_s: parseFloat($("m-cool").value),
+    snapshot: true,
+  };
+  try {
+    const res = await api("POST", `/api/cameras/${state.selected}/motion/start`, body);
+    $("motion-state").textContent = res.status === "already-running" ? "läuft" : "läuft";
+    $("motion-state").className = "badge live";
+    $("btn-motion").disabled = true;
+    $("btn-motion-stop").disabled = false;
+    pollMotion();
+  } catch (err) { alert("Motion-Start fehlgeschlagen: " + err.message); }
+}
+
+async function stopMotion() {
+  if (!state.selected) return;
+  try {
+    await api("POST", `/api/cameras/${state.selected}/motion/stop`);
+  } catch (e) { /* Kamera evtl. gelöscht */ }
+  $("motion-state").textContent = "inaktiv";
+  $("motion-state").className = "badge";
+  $("btn-motion").disabled = false;
+  $("btn-motion-stop").disabled = true;
+  if (motionEventState.url) { URL.revokeObjectURL(motionEventState.url); motionEventState.url = null; }
+}
+
+async function pollMotion() {
+  if (!state.selected) return;
+  let st = null;
+  try { st = await api("GET", `/api/cameras/${state.selected}/motion/status`); } catch { return; }
+  if (!st.running) { stopMotion(); return; }
+  renderMotionEvents(st);
+  if (motionEventState.timer) clearTimeout(motionEventState.timer);
+  motionEventState.timer = setTimeout(pollMotion, 2000);
+}
+
+async function renderMotionEvents(st) {
+  let data = { events: [] };
+  try { data = await api("GET", `/api/motion/events?cam_id=${state.selected}&limit=8`); }
+  catch { return; }
+  const el = $("motion-events");
+  if (!data.events.length) {
+    el.innerHTML = `<p class="muted">Läuft – noch keine Bewegung (Events: 0).</p>`;
+    return;
+  }
+  if (motionEventState.url) { URL.revokeObjectURL(motionEventState.url); motionEventState.url = null; }
+  el.innerHTML = "";
+  for (const ev of data.events) {
+    const row = document.createElement("div");
+    row.className = "motion-event";
+    const imgHtml = ev.snapshot
+      ? `<img src="/api/motion/events/snapshots/${encodeURIComponent(ev.snapshot)}?cam_id=${encodeURIComponent(ev.cam_id)}" alt="Movement">`
+      : "";
+    row.innerHTML = `
+      <div class="motion-event-info">
+        <strong>${ev.time}</strong>
+        <span class="muted small">${ev.coverage}% · bbox ${ev.bbox.join("×")}</span>
+      </div>
+      ${imgHtml}`;
+    el.appendChild(row);
+  }
+}
+
+$("btn-motion").onclick = startMotion;
+$("btn-motion-stop").onclick = stopMotion;
+
+// --- Baustein 3: Alarm-Aufzeichnung -----------------------------------
+const recordState = { timer: null };
+
+// Auslöser-Labels: ki/motion/manual (Default motion für Alt-Events)
+const REASON_LABELS = { ki: "🧠 KI", motion: "🏃 Motion", manual: "👆 Manuell" };
+function reasonLabel(r) {
+  return REASON_LABELS[r] || escapeHtml(r || "motion");
+}
+
+async function recordRefresh() {
+  const el = $("record-events");
+  if (!el) return;
+  try {
+    const data = await api("GET", "/api/record/events?limit=10");
+    if (!data.events.length) {
+      el.innerHTML = "<p class='muted'>Keine Aufnahmen.</p>";
+      return;
+    }
+    el.innerHTML = "";
+    for (const ev of data.events) {
+      const row = document.createElement("div");
+      row.className = "record-event";
+      const d = new Date(ev.mtime * 1000);
+      const time = d.toLocaleString("de-DE");
+      const sizeMB = (ev.size_bytes / 1048576).toFixed(1);
+      const mergedLink = ev.merged
+        ? `<a href="/api/record/events/${encodeURIComponent(ev.cam_id)}/${encodeURIComponent(ev.event_id)}/event_full.mp4" download>Clip (${sizeMB} MB)</a>`
+        : "<span class='muted small'>wird zusammengefügt…</span>";
+      row.innerHTML = `
+        <div class="record-event-info">
+          <strong>${escapeHtml(ev.cam_id)}</strong>
+          <span class="reason-badge reason-${escapeHtml(ev.reason || "motion")}">${reasonLabel(ev.reason)}</span>
+          <span class="muted small">${time}</span>
+          <span class="muted small">Pre: ${ev.pre_segments} Seg · ${ev.merged ? "fertig" : "offen"}</span>
+        </div>
+        <div class="record-event-actions">
+          ${mergedLink}
+          <a href="/api/record/events/${encodeURIComponent(ev.cam_id)}/${encodeURIComponent(ev.event_id)}/post_buffer.mp4" download>Post</a>
+        </div>`;
+      el.appendChild(row);
+    }
+  } catch (e) {
+    el.innerHTML = `<p class="error">${escapeHtml(e.message)}</p>`;
+  }
+}
+
+async function recordStart() {
+  if (!state.selected) return;
+  try {
+    await api("POST", `/api/cameras/${state.selected}/record/rolling/start`);
+    $("rec-state").textContent = "läuft (Pre-Buffer)";
+    $("rec-state").className = "badge live";
+    $("btn-record").disabled = true;
+    $("btn-record-manual").disabled = false;
+  } catch (err) { alert("Aufnahme-Start fehlgeschlagen: " + err.message); }
+}
+
+async function recordManual() {
+  if (!state.selected) return;
+  try {
+    await api("POST", `/api/cameras/${state.selected}/record/trigger`, { reason: "manual", post_buffer_s: 10 });
+    recordRefresh();
+  } catch (err) { alert("Auslöser fehlgeschlagen: " + err.message); }
+}
+
+$("btn-record").onclick = recordStart;
+$("btn-record-manual").onclick = recordManual;
+
+// --- Baustein 4: Timeline-Wiedergabe ---------------------------------
+const tlState = { page: 1, perPage: 5, total: 0, pages: 0, timer: null };
+
+function tlRenderStrip(data) {
+  const strip = $("tl-strip");
+  if (!strip) return;
+  const filled = data.slots.filter(s => s.count > 0);
+  if (!filled.length) { strip.innerHTML = "<span class='muted'>Keine Aufnahmen heute.</span>"; return; }
+  strip.innerHTML = "";
+  for (const s of filled) {
+    const bar = document.createElement("button");
+    bar.className = "tl-bar";
+    const height = Math.max(18, Math.min(100, s.density * 100));
+    bar.style.height = height + "%";
+    bar.title = `${s.label} – ${s.count} Clips, ${s.seconds}s`;
+    bar.innerHTML = `<span class="tl-bar-count">${s.count}</span><span class="tl-bar-label">${s.label}</span>`;
+    bar.onclick = () => tlGotoSlot(s.hour);
+    strip.appendChild(bar);
+  }
+}
+
+async function tlLoad(refresh) {
+  if (!state.selected) return;
+  try {
+    const data = await api("GET", `/api/cameras/${state.selected}/timeline${refresh ? "?refresh=true" : ""}`);
+    $("tl-total").textContent = `${data.total_clips} Clips · ${Math.round(data.total_seconds)}s`;
+    tlRenderStrip(data);
+    tlState.page = 1;
+    await tlLoadClips();
+  } catch (e) {
+    if ($("tl-clips")) $("tl-clips").innerHTML = `<p class="error">${escapeHtml(e.message)}</p>`;
+  }
+}
+
+async function tlLoadClips() {
+  if (!state.selected) return;
+  try {
+    const data = await api("GET",
+      `/api/cameras/${state.selected}/timeline/clips?page=${tlState.page}&per_page=${tlState.perPage}`);
+    tlState.total = data.total;
+    tlState.pages = data.pages;
+    $("tl-page-pos").textContent = `Seite ${data.page} / ${data.pages || 1}`;
+    $("tl-page-prev").disabled = !data.has_prev;
+    $("tl-page-next").disabled = !data.has_next;
+    const el = $("tl-clips");
+    el.innerHTML = "";
+    for (const c of data.clips) {
+      const row = document.createElement("div");
+      row.className = "tl-clip";
+      row.innerHTML = `
+        <button class="tl-clip-play" data-url="${c.url}">▶</button>
+        <span class="tl-clip-time">${c.time}</span>
+        <span class="muted small">${c.duration}s · ${c.kind === "merged" ? "voll" : "Post"}</span>`;
+      row.querySelector(".tl-clip-play").onclick = (ev) => {
+        const url = ev.currentTarget.dataset.url;
+        const v = $("tl-video");
+        v.src = url;
+        v.play().catch(() => {});
+      };
+      el.appendChild(row);
+    }
+  } catch (err) {
+    if ($("tl-clips")) $("tl-clips").innerHTML = `<p class="error">${escapeHtml(err.message)}</p>`;
+  }
+}
+
+async function tlGotoSlot(hour) {
+  try {
+    const nav = await api("GET", `/api/cameras/${state.selected}/timeline/nav?hour=${hour}`);
+    $("tl-pos").textContent = `${String(hour).padStart(2, "0")}:00 · ${nav.current_count} Clips`;
+    $("tl-prev").disabled = nav.prev === null;
+    $("tl-next").disabled = nav.next === null;
+  } catch (e) { $("tl-pos").textContent = "Nav fehlgeschlagen"; }
+}
+
+$("tl-prev").onclick = async () => {
+  const nav = await api("GET", `/api/cameras/${state.selected}/timeline/nav?hour=${parseInt($("tl-pos").textContent.split(":")[0], 10) || 0}`);
+  if (nav.prev !== null) tlGotoSlot(nav.prev);
+};
+$("tl-next").onclick = async () => {
+  const nav = await api("GET", `/api/cameras/${state.selected}/timeline/nav?hour=${parseInt($("tl-pos").textContent.split(":")[0], 10) || 0}`);
+  if (nav.next !== null) tlGotoSlot(nav.next);
+};
+$("tl-page-prev").onclick = () => { if (tlState.page > 1) { tlState.page--; tlLoadClips(); } };
+$("tl-page-next").onclick = () => { tlState.page++; tlLoadClips(); };
+
+// --- Baustein 5a: Zonen-Editor -----------------------------------------
+const zState = { zones: [], draft: null, bg: null };
+
+function zDraw() {
+  const cv = $("zones-canvas");
+  if (!cv) return;
+  const ctx = cv.getContext("2d");
+  const W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+
+  // Hintergrund: Snapshot (oder Raster)
+  if (zState.bg) {
+    ctx.drawImage(zState.bg, 0, 0, W, H);
+  } else {
+    ctx.fillStyle = "#0a0d12";
+    ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = "#1e242c";
+    for (let i = 1; i < 4; i++) {
+      ctx.beginPath(); ctx.moveTo(W * i / 4, 0); ctx.lineTo(W * i / 4, H); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, H * i / 4); ctx.lineTo(W, H * i / 4); ctx.stroke();
+    }
+  }
+
+  const drawPoly = (pts, color, closed) => {
+    if (!pts.length) return;
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color.replace("255,", "60,").replace(")", ")");
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    pts.forEach(([x, y], i) => {
+      const px = x * W, py = y * H;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    });
+    if (closed) { ctx.closePath(); ctx.fill(); }
+    ctx.stroke();
+    // Punkte
+    pts.forEach(([x, y]) => {
+      ctx.fillStyle = color;
+      ctx.fillRect(x * W - 3, y * H - 3, 6, 6);
+    });
+  };
+
+  zState.zones.forEach((z, i) => {
+    drawPoly(z.points, z.enabled ? "rgba(0,200,255,1)" : "rgba(120,120,120,1)", true);
+    const p0 = z.points[0];
+    ctx.fillStyle = z.enabled ? "rgba(0,200,255,1)" : "rgba(120,120,120,1)";
+    ctx.font = "12px sans-serif";
+    ctx.fillText(`${i + 1}. ${z.name}`, p0[0] * W + 6, p0[1] * H + 14);
+  });
+  if (zState.draft) drawPoly(zState.draft, "rgba(255,200,0,1)", false);
+}
+
+async function zLoad() {
+  if (!state.selected) return;
+  try {
+    const data = await api("GET", `/api/cameras/${state.selected}/zones`);
+    zState.zones = data.zones || [];
+    zRenderList();
+    zDraw();
+    $("zones-count").textContent = String(zState.zones.length);
+    // Snapshot als Editor-Hintergrund
+    const img = new Image();
+    img.onload = () => { zState.bg = img; zDraw(); };
+    img.src = `/api/cameras/${state.selected}/snapshot.jpg?t=${Date.now()}`;
+  } catch (e) { /* Kamera evtl. offline */ }
+}
+
+function zRenderList() {
+  const el = $("zones-list");
+  if (!el) return;
+  if (!zState.zones.length) {
+    el.innerHTML = "<p class='muted'>Keine Zonen – Bewegung wird im ganzen Bild erkannt.</p>";
+    return;
+  }
+  el.innerHTML = "";
+  zState.zones.forEach((z, i) => {
+    const row = document.createElement("div");
+    row.className = "zones-row";
+    row.innerHTML = `
+      <span class="zones-swatch ${z.enabled ? "on" : "off"}"></span>
+      <input class="zones-name" value="${escapeHtml(z.name)}" data-i="${i}">
+      <span class="muted small">${z.points.length} Punkte</span>
+      <button data-i="${i}" class="zones-toggle">${z.enabled ? "Aus" : "An"}</button>
+      <button data-i="${i}" class="zones-del danger">×</button>`;
+    row.querySelector(".zones-toggle").onclick = async () => {
+      zState.zones[i].enabled = !zState.zones[i].enabled;
+      await zSave();
+    };
+    row.querySelector(".zones-del").onclick = async () => {
+      zState.zones.splice(i, 1);
+      await zSave();
+    };
+    row.querySelector(".zones-name").onchange = async (ev) => {
+      zState.zones[i].name = ev.target.value || `Zone ${i + 1}`;
+      await zSave();
+    };
+    el.appendChild(row);
+  });
+}
+
+async function zSave() {
+  if (!state.selected) return;
+  try {
+    await api("POST", `/api/cameras/${state.selected}/zones`,
+             { zones: zState.zones.map(z => ({ name: z.name, points: z.points, enabled: z.enabled })) });
+    $("zones-count").textContent = String(zState.zones.length);
+    zRenderList();
+    zDraw();
+  } catch (err) { alert("Zonen speichern fehlgeschlagen: " + err.message); }
+}
+
+function zCanvasPoint(ev) {
+  const cv = $("zones-canvas");
+  const r = cv.getBoundingClientRect();
+  return [(ev.clientX - r.left) / r.width, (ev.clientY - r.top) / r.height];
+}
+
+const zc = $("zones-canvas");
+if (zc) {
+  zc.addEventListener("click", (ev) => {
+    const p = zCanvasPoint(ev);
+    if (!zState.draft) zState.draft = [];
+    zState.draft.push(p);
+    zDraw();
+  });
+  zc.addEventListener("dblclick", () => {
+    if (zState.draft && zState.draft.length >= 3) {
+      zState.zones.push({ name: `Zone ${zState.zones.length + 1}`, points: zState.draft, enabled: true });
+      zState.draft = null;
+      zSave();
+    }
+  });
+}
+
+$("zones-new").onclick = () => { zState.draft = []; zDraw(); };
+$("zones-close").onclick = () => {
+  if (zState.draft && zState.draft.length >= 3) {
+    zState.zones.push({ name: `Zone ${zState.zones.length + 1}`, points: zState.draft, enabled: true });
+    zState.draft = null;
+    zSave();
+  }
+};
+$("zones-clear").onclick = async () => {
+  if (!confirm("Alle Zonen löschen?")) return;
+  zState.zones = [];
+  await zSave();
+};
+
+// --- Baustein 5b: Mehrkamera-Raster -----------------------------------
+const gridState = { streamsOn: false };
+
+async function gridLoad() {
+  const el = $("cam-grid");
+  if (!el) return;
+  const cams = state.cameras;
+  if (!cams.length) { el.innerHTML = "<p class='muted'>Keine Kameras.</p>"; return; }
+  el.innerHTML = "";
+  for (const cam of cams) {
+    const tile = document.createElement("div");
+    tile.className = "cam-tile";
+    tile.innerHTML = `
+      <div class="cam-tile-head">
+        <strong>${escapeHtml(cam.name)}</strong>
+        <span class="dot ${cam.state}"></span>${cam.state}
+      </div>
+      <img data-cam="${cam.id}" alt="${escapeHtml(cam.name)}">`;
+    tile.onclick = () => select(cam.id);
+    el.appendChild(tile);
+  }
+  gridRefresh();
+}
+
+async function gridStartAll() {
+  for (const cam of state.cameras) {
+    await api("POST", `/api/cameras/${cam.id}/mjpeg/start`).catch(() => {});
+  }
+  gridState.streamsOn = true;
+  gridRefresh();
+}
+
+async function gridStopAll() {
+  for (const cam of state.cameras) {
+    await api("POST", `/api/cameras/${cam.id}/mjpeg/stop`).catch(() => {});
+  }
+  gridState.streamsOn = false;
+  gridRefresh();
+}
+
+function gridRefresh() {
+  // Streams nur laden wenn explizit eingeschaltet (sonst hängen
+  // Headless-Browser und leere Streams endlos nach)
+  if (!gridState.streamsOn) {
+    document.querySelectorAll("#cam-grid img[data-cam]").forEach(img => img.removeAttribute("src"));
+    return;
+  }
+  document.querySelectorAll("#cam-grid img[data-cam]").forEach(img => {
+    const camId = img.dataset.cam;
+    const cam = state.cameras.find(c => c.id === camId);
+    if (cam && cam.state === "running") {
+      if (!img.src) img.src = `/api/cameras/${camId}/mjpeg?t=${Date.now()}`;
+    } else {
+      img.removeAttribute("src");
+    }
+  });
+}
+
+$("grid-start-all").onclick = gridStartAll;
+$("grid-stop-all").onclick = gridStopAll;
+
+// --- Speicherverwaltung ---------------------------------------------------
+const stState = { timer: null, policy: {} };
+
+function stRenderUsage(u) {
+  const p = stState.policy;
+  const pct = Math.min(100, (u.total_gb / (p.max_total_gb || 1)) * 100);
+  const fill = $("st-bar-fill");
+  if (fill) {
+    fill.style.width = pct.toFixed(1) + "%";
+    fill.className = "storage-bar-fill" + (pct > 90 ? " danger" : pct > 70 ? " warn" : "");
+  }
+  $("st-events").textContent = u.events;
+  $("st-used").textContent = u.total_gb.toFixed(2) + " GB";
+  $("st-limit").textContent = (p.max_total_gb || 0).toFixed(1) + " GB";
+  $("st-free").textContent = u.disk_free_gb.toFixed(0) + " GB";
+  $("st-locked").textContent = u.locked_events;
+  $("storage-badge").textContent = pct > 90 ? "kritisch" : pct > 70 ? "hoch" : "ok";
+  $("storage-badge").className = "badge" + (pct > 90 ? " err" : pct > 70 ? " warn" : " ok");
+}
+
+function stRenderEvents(events) {
+  const el = $("st-events-list");
+  $("st-event-count").textContent = `(${events.length})`;
+  if (!events.length) {
+    el.innerHTML = "<p class='muted'>Keine Aufnahmen vorhanden.</p>";
+    return;
+  }
+  el.innerHTML = "";
+  for (const ev of events) {
+    const row = document.createElement("div");
+    row.className = "st-event";
+    row.innerHTML = `
+      <span class="st-lock">${ev.locked ? "\u{1F512}" : ""}</span>
+      <strong>${escapeHtml(ev.cam_id)}</strong>
+      <span class="reason-badge reason-${escapeHtml(ev.reason || "motion")}">${reasonLabel(ev.reason)}</span>
+      <span class="muted small">${ev.time}</span>
+      <span class="muted small">${ev.size_mb} MB · ${ev.age_days} d</span>
+      <button data-cam="${encodeURIComponent(ev.cam_id)}" data-ev="${encodeURIComponent(ev.event_id)}"
+              data-locked="${ev.locked}" class="st-lock-btn">${ev.locked ? "Entsperren" : "Schützen"}</button>`;
+    row.querySelector(".st-lock-btn").onclick = async (ev2) => {
+      const b = ev2.currentTarget;
+      const cam = b.dataset.cam, id = b.dataset.ev;
+      const isLocked = b.dataset.locked === "true";
+      try {
+        if (isLocked) {
+          await api("DELETE", `/api/storage/events/${cam}/${id}/lock`);
+        } else {
+          await api("POST", `/api/storage/events/${cam}/${id}/lock`);
+        }
+        stRefresh();
+      } catch (err) { alert("Fehler: " + err.message); }
+    };
+    el.appendChild(row);
+  }
+}
+
+async function stRefresh() {
+  try {
+    const [usage, pol, evs] = await Promise.all([
+      api("GET", "/api/storage/usage"),
+      api("GET", "/api/storage/policy"),
+      api("GET", "/api/storage/events?limit=30"),
+    ]);
+    stState.policy = pol;
+    const p = pol;
+    $("st-max-gb").value = p.max_total_gb;
+    $("st-max-age").value = p.max_age_days;
+    $("st-min-free").value = p.min_free_gb;
+    $("st-interval").value = p.check_interval_s;
+    $("st-enabled").checked = p.enabled;
+    stRenderUsage(usage);
+    stRenderEvents(evs.events || []);
+  } catch (e) {
+    if ($("st-events-list")) {
+      $("st-events-list").innerHTML = `<p class="error">${escapeHtml(e.message)}</p>`;
+    }
+  }
+}
+
+$("st-save").onclick = async () => {
+  try {
+    await api("POST", "/api/storage/policy", {
+      enabled: $("st-enabled").checked,
+      max_total_gb: parseFloat($("st-max-gb").value),
+      max_age_days: parseInt($("st-max-age").value, 10),
+      min_free_gb: parseFloat($("st-min-free").value),
+      check_interval_s: parseInt($("st-interval").value, 10),
+    });
+    stRefresh();
+  } catch (err) { alert("Speichern fehlgeschlagen: " + err.message); }
+};
+
+$("st-clean-now").onclick = async () => {
+  if (!confirm("Jetzt aufräumen? Älteste Events werden gelöscht, geschützte bleiben erhalten.")) return;
+  try {
+    const r = await api("POST", "/api/storage/cleanup");
+    alert(`Fertig: ${r.removed} Events gelöscht, ${r.freed_gb} GB frei geworden.`);
+    stRefresh();
+  } catch (err) { alert("Aufräumen fehlgeschlagen: " + err.message); }
+};
+
+// Initial + Refresh im Panel-Zyklus
+stRefresh();
+const _refreshSt = refresh;
+refresh = async function() {
+  await _refreshSt();
+  stRefresh();
+};
+
+// Panel-Aktualisierung im bestehenden refresh()-Zyklus
+const _refresh5 = refresh;
+refresh = async function() {
+  await _refresh5();
+  gridLoad();
+  gridRefresh();
+  if (state.selected && typeof zLoad === "function") {
+    // Zonen-Liste nur bei explizitem Wechsel neu laden (Editor-State erhalten)
+  }
+};
+
+// Record-Panel bei Kamerawechsel aktualisieren
+const _selectB3 = select;
+select = async function(camId) {
+  await _selectB3(camId);
+  $("btn-record").disabled = false;
+  $("btn-record-manual").disabled = false;
+  try {
+    const data = await api("GET", `/api/record/events?limit=10`);
+    const hasCam = data.events.some(e => e.cam_id === camId);
+    $("rec-state").textContent = hasCam ? "Aufnahmen vorhanden" : "inaktiv";
+  } catch { $("rec-state").textContent = "inaktiv"; }
+  recordRefresh();
+  if (recordState.timer) clearInterval(recordState.timer);
+  recordState.timer = setInterval(recordRefresh, 10000);
+  if (typeof tlLoad === "function") tlLoad();
+};
+
+// Motion-State beim Kamerawechsel zurücksetzen
+const _origSelect = select;
+select = async function(camId) {
+  await _origSelect(camId);
+  $("motion-state").textContent = "inaktiv";
+  $("motion-state").className = "badge";
+  $("btn-motion").disabled = false;
+  $("btn-motion-stop").disabled = true;
+  try {
+    const st = await api("GET", `/api/cameras/${camId}/motion/status`);
+    if (st.running) {
+      $("motion-state").textContent = "läuft";
+      $("motion-state").className = "badge live";
+      $("btn-motion").disabled = true;
+      $("btn-motion-stop").disabled = false;
+      pollMotion();
+    }
+  } catch { /* keine Detektion konfiguriert */ }
+};
+
+refresh();
+setInterval(refresh, 5000);
+
+// --- KI-Objekterkennung (YOLO11) — am Skriptende, damit select/api fertig sind
+const kiState = { timer: null, modelReady: false };
+
+async function kiInit() {
+  try {
+    const st = await api("GET", "/api/ki/status");
+    kiState.modelReady = st.model_available;
+    const badge = $("ki-model-state");
+    if (badge) {
+      badge.textContent = kiState.modelReady ? "bereit" : "kein Modell";
+      badge.className = "badge " + (kiState.modelReady ? "ok" : "err");
+    }
+    kiRefresh();
+  } catch (e) { /* Panel evtl. nicht vorhanden */ }
+}
+
+async function kiDrawOverlay() {
+  if (!state.selected) return;
+  const img = $("mjpeg");
+  const stage = $("stage");
+  let canvas = $("ki-overlay");
+  if (!canvas) {
+    canvas = document.createElement("canvas");
+    canvas.id = "ki-overlay";
+    canvas.style.position = "absolute";
+    canvas.style.pointerEvents = "none";
+    stage.appendChild(canvas);
+  }
+  if (!img || img.style.display === "none" || !img.naturalWidth) {
+    canvas.style.display = "none";
+    return;
+  }
+  canvas.width = img.naturalWidth;
+  canvas.height = img.naturalHeight;
+  canvas.style.width = img.clientWidth + "px";
+  canvas.style.height = img.clientHeight + "px";
+  canvas.style.left = img.offsetLeft + "px";
+  canvas.style.top = img.offsetTop + "px";
+  canvas.style.display = "block";
+
+  try {
+    // Gecachter Stand aus dem laufenden KI-Loop (kein eigenes FFmpeg)
+    const data = await api("GET", `/api/cameras/${state.selected}/ki/last`);
+    const ctx = canvas.getContext("2d");
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    // Boxen sind in Detektor-Frame-Koordinaten (z. B. 640), Canvas zeigt
+    // das MJPEG-Bild (z. B. 1280) → Skalierungsfaktor bestimmen.
+    const sx = canvas.width / (data.frame_w || canvas.width);
+    const sy = canvas.height / (data.frame_h || canvas.height);
+    for (const obj of data.objects || []) {
+      const x = obj.box[0] * sx, y = obj.box[1] * sy;
+      const w = obj.box[2] * sx, h = obj.box[3] * sy;
+      ctx.strokeStyle = obj.class === "person" ? "#00e5ff" : "#ffb300";
+      ctx.lineWidth = 3;
+      ctx.strokeRect(x, y, w, h);
+      ctx.fillStyle = obj.class === "person" ? "#00e5ff" : "#ffb300";
+      ctx.font = "bold 18px sans-serif";
+      const label = `${obj.class} ${(obj.confidence * 100).toFixed(0)}%`;
+      const tw = ctx.measureText(label).width;
+      ctx.fillRect(x, Math.max(0, y - 24), tw + 10, 24);
+      ctx.fillStyle = "#04222b";
+      ctx.fillText(label, x + 5, Math.max(18, y - 7));
+    }
+    const meta = $("ki-inference");
+    if (meta) meta.textContent =
+      `${(data.inference_ms || 0).toFixed(0)} ms · ${(data.objects || []).length} Obj.`;
+  } catch (e) {
+    // 404 = KI läuft nicht oder noch nichts erkannt → Canvas leeren
+    const ctx = canvas.getContext("2d");
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+  }
+}
+
+async function kiRefresh() {
+  if (!$("ki-start")) return;
+  if (!state.selected) {
+    $("ki-events").innerHTML = "<p class='muted'>Keine Kamera ausgewählt.</p>";
+    return;
+  }
+  try {
+    const [st, evs] = await Promise.all([
+      api("GET", `/api/cameras/${state.selected}/ki/status`),
+      api("GET", `/api/ki/events?cam_id=${state.selected}&limit=20`),
+    ]);
+    const stateEl = $("ki-state");
+    if (stateEl) {
+      stateEl.textContent = st.running ? "läuft" : "inaktiv";
+      stateEl.className = "badge " + (st.running ? "live" : "");
+    }
+    $("ki-start").disabled = st.running;
+    $("ki-stop").disabled = !st.running;
+    // Alarm-Kopplung im UI abbilden
+    const ar = $("ki-auto-record");
+    if (ar) ar.checked = !!(st.config && st.config.auto_record);
+    const tc = $("ki-trigger-classes");
+    if (tc) tc.value = (st.config && st.config.trigger_classes || []).join(", ");
+    const count = $("ki-event-count");
+    if (count) count.textContent = `${st.event_count} Events`;
+
+    const el = $("ki-events");
+    if (!evs.events.length) {
+      el.innerHTML = st.running
+        ? "<p class='muted'>Läuft – noch keine Objekte erkannt.</p>"
+        : "<p class='muted'>Inaktiv.</p>";
+      return;
+    }
+    el.innerHTML = "";
+    for (const ev of evs.events) {
+      const row = document.createElement("div");
+      row.className = "ki-event";
+      const objs = ev.objects.map(o =>
+        `<span class="ki-chip">${o.class} ${(o.confidence * 100).toFixed(0)}%</span>`
+      ).join(" ");
+      row.innerHTML = `
+        <strong>${ev.time}</strong>
+        <span class="muted small">${ev.inference_ms} ms</span>
+        <span>${objs}</span>`;
+      el.appendChild(row);
+    }
+  } catch (e) { /* Panel nicht sichtbar */ }
+}
+
+if ($("ki-start")) $("ki-start").onclick = async () => {
+  if (!state.selected) return;
+  $("ki-start").disabled = true;
+  try {
+    const tcRaw = ($("ki-trigger-classes").value || "").trim();
+    const triggerClasses = tcRaw
+      ? tcRaw.split(",").map(s => s.trim()).filter(Boolean)
+      : null;
+    await api("POST", `/api/cameras/${state.selected}/ki/start`, {
+      conf: parseFloat($("ki-conf").value) || 0.4,
+      cooldown_s: parseFloat($("ki-cool").value) || 5.0,
+      auto_record: $("ki-auto-record").checked,
+      trigger_classes: triggerClasses,
+    });
+    kiOverlayLoopStart();
+  } catch (err) { alert("KI-Start fehlgeschlagen: " + err.message); }
+  kiRefresh();
+};
+
+if ($("ki-stop")) $("ki-stop").onclick = async () => {
+  if (!state.selected) return;
+  try { await api("POST", `/api/cameras/${state.selected}/ki/stop`); } catch {}
+  kiOverlayLoopStop();
+  kiRefresh();
+};
+
+function kiOverlayLoopStart() {
+  if (kiState.timer) return;
+  kiState.timer = setInterval(() => { if (state.selected) kiDrawOverlay(); }, 1000);
+}
+function kiOverlayLoopStop() {
+  if (kiState.timer) { clearInterval(kiState.timer); kiState.timer = null; }
+  const c = $("ki-overlay");
+  if (c) c.style.display = "none";
+}
+
+// select() wrappen wenn vorhanden (Kamerawechsel → Overlay-Status)
+if (typeof select === "function" || select) {
+  const _selectKi = select;
+  select = async function(camId) {
+    await _selectKi(camId);
+    kiOverlayLoopStop();
+    if (camId) {
+      try {
+        const st = await api("GET", `/api/cameras/${camId}/ki/status`);
+        if (st.running) kiOverlayLoopStart();
+      } catch {}
+    }
+  };
+}
+
+
+// --- PTZ-Steuerung (ONVIF) ---------------------------------------------
+const ptzState = { supported: false, moveTimer: null };
+
+async function ptzCheck() {
+  if (!state.selected) return;
+  const el = $("ptz-state");
+  try {
+    const caps = await api("GET",
+      `/api/cameras/${state.selected}/ptz/capabilities`);
+    ptzState.supported = caps.supported;
+    if (el) {
+      if (!caps.supported) {
+        el.textContent = "kein PTZ";
+        el.className = "badge";
+      } else {
+        el.textContent = caps.name || "bereit";
+        el.className = "badge live";
+      }
+    }
+    if (caps.supported) await ptzLoadPresets();
+  } catch (e) {
+    if (el) el.textContent = "?";
+  }
+}
+
+async function ptzLoadPresets() {
+  if (!state.selected) return;
+  const box = $("ptz-presets");
+  try {
+    const data = await api("GET",
+      `/api/cameras/${state.selected}/ptz/presets`);
+    const list = data.presets || [];
+    const cnt = $("ptz-preset-count");
+    if (cnt) cnt.textContent = list.length ? `(${list.length})` : "";
+    if (!list.length) {
+      box.innerHTML = "<p class='muted'>Keine Presets gespeichert.</p>";
+      return;
+    }
+    box.innerHTML = "";
+    for (const p of list) {
+      const b = document.createElement("button");
+      b.className = "ptz-preset-btn";
+      b.textContent = p.name || p.token;
+      b.onclick = async () => {
+        await api("POST",
+          `/api/cameras/${state.selected}/ptz/goto/${p.token}`);
+      };
+      box.appendChild(b);
+    }
+  } catch (e) {
+    box.innerHTML = "<p class='error'>Presets nicht ladbar.</p>";
+  }
+}
+
+// Taste halten -> Bewegung; loslassen -> Stop
+function ptzHoldStart(pan, tilt) {
+  if (!ptzState.supported || !state.selected) return;
+  const speed = parseFloat($("ptz-speed").value) || 0.6;
+  const send = () => api("POST",
+    `/api/cameras/${state.selected}/ptz/move`,
+    { pan: pan * speed, tilt: tilt * speed });
+  send();
+  ptzState.moveTimer = setInterval(send, 250);
+}
+async function ptzHoldEnd() {
+  if (ptzState.moveTimer) {
+    clearInterval(ptzState.moveTimer);
+    ptzState.moveTimer = null;
+  }
+  if (state.selected) {
+    await api("POST", `/api/cameras/${state.selected}/ptz/stop`,
+      { pan_tilt: true }).catch(() => {});
+  }
+}
+function ptzBindHold(el) {
+  if (!el) return;
+  const pan = parseFloat(el.dataset.pan);
+  const tilt = parseFloat(el.dataset.tilt);
+  el.addEventListener("mousedown", (e) => { e.preventDefault(); ptzHoldStart(pan, tilt); });
+  el.addEventListener("touchstart", (e) => { e.preventDefault(); ptzHoldStart(pan, tilt); }, {passive: false});
+}
+document.querySelectorAll(".ptz-dir[data-pan]").forEach(ptzBindHold);
+["mouseup", "mouseleave", "touchend", "touchcancel"].forEach((ev) =>
+  document.addEventListener(ev, () => ptzHoldEnd()));
+
+if ($("ptz-home")) $("ptz-home").onclick = async () => {
+  if (!state.selected) return;
+  await api("POST", `/api/cameras/${state.selected}/ptz/home`);
+};
+async function ptzZoom(dir) {
+  if (!state.selected) return;
+  const s = parseFloat($("ptz-speed").value) || 0.6;
+  await api("POST", `/api/cameras/${state.selected}/ptz/move`,
+    { pan: 0, tilt: 0, zoom: dir * s });
+  setTimeout(() => api("POST", `/api/cameras/${state.selected}/ptz/stop`,
+    { pan_tilt: false, zoom: true }), 400);
+}
+if ($("ptz-zoom-in")) $("ptz-zoom-in").onclick = () => ptzZoom(1);
+if ($("ptz-zoom-out")) $("ptz-zoom-out").onclick = () => ptzZoom(-1);
+if ($("ptz-speed")) $("ptz-speed").oninput = (e) => {
+  $("ptz-speed-v").textContent = Math.round(e.target.value * 100) + "%";
+};
+if ($("ptz-preset-save")) $("ptz-preset-save").onclick = async () => {
+  if (!state.selected) return;
+  const name = $("ptz-preset-name").value.trim();
+  if (!name) { alert("Bitte einen Namen eingeben."); return; }
+  try {
+    await api("POST", `/api/cameras/${state.selected}/ptz/set-preset`, { name });
+    $("ptz-preset-name").value = "";
+    await ptzLoadPresets();
+  } catch (err) { alert("Speichern fehlgeschlagen: " + err.message); }
+};
+
+// Kamerawechsel -> PTZ neu prüfen
+const _selectPtz = select;
+select = async function(camId) {
+  await _selectPtz(camId);
+  if (camId) ptzCheck();
+};
+
+kiInit();
+setInterval(kiRefresh, 5000);
+
+
+
+// --- Alle Modals per Header verschieben (generisch) --------------------
+(function () {
+  document.querySelectorAll(".panel-modal").forEach((panel) => {
+    if (panel.dataset.dragReady === "1") return;
+    panel.dataset.dragReady = "1";
+    const header = panel.querySelector(":scope > h3");
+    if (!header) return;
+    header.style.cursor = "move";
+    header.style.userSelect = "none";
+    let drag = null;
+    let active = false;
+
+    function start(ev) {
+      if (!panel.classList.contains("open")) return;
+      if (ev.target.classList && ev.target.classList.contains("modal-close")) return;
+      const r = panel.getBoundingClientRect();
+      drag = { offX: ev.clientX - r.left, offY: ev.clientY - r.top };
+      active = true;
+      panel.classList.add("dragging");
+      ev.preventDefault();
+    }
+
+    function move(ev) {
+      if (!active || !drag) return;
+      ev.preventDefault();
+      const r = panel.getBoundingClientRect();
+      const maxX = window.innerWidth - r.width - 8;
+      const maxY = window.innerHeight - 40;
+      let x = ev.clientX - drag.offX;
+      let y = ev.clientY - drag.offY;
+      x = Math.max(8, Math.min(x, maxX));
+      y = Math.max(8, Math.min(y, maxY));
+      panel.style.left = x + "px";
+      panel.style.top = y + "px";
+      panel.style.transform = "none";
+    }
+
+    function end() {
+      if (!active) return;
+      active = false;
+      drag = null;
+      panel.classList.remove("dragging");
+    }
+
+    header.addEventListener("mousedown", start);
+    header.addEventListener("touchstart", (e) => start(e.touches[0]), {passive: false});
+    document.addEventListener("mousemove", move);
+    document.addEventListener("touchmove", (e) => { if (active) move(e.touches[0]); }, {passive: false});
+    document.addEventListener("mouseup", end);
+    document.addEventListener("touchend", end);
+  });
+
+  // Re-Zentrieren beim Öffnen (Capture-Phase: läuft VOR dem toggle-onclick)
+  document.querySelectorAll(".panel-bar-btn").forEach((btn) => {
+    if (btn.dataset.centerReady === "1") return;
+    btn.dataset.centerReady = "1";
+    btn.addEventListener("click", () => {
+      const panel = document.querySelector("." + btn.dataset.panel);
+      if (panel && !panel.classList.contains("open")) {
+        panel.style.left = "";
+        panel.style.top = "";
+        panel.style.transform = "";
+      }
+    }, true);
+  });
+})();
+
+
+
+// --- DVR-Scrubbing: Timeline-Video auf Live-HLS umschalten -------------
+// Clip-Modus (bisher): einzelne MP4-Clips abspielen.
+// DVR-Modus (neu): den laufenden HLS-Stream laden — das Video-Element
+// wird damit über das 60s-Roll-Fenster seekable (hin- und herspulen).
+const tlDvr = { active: false, hls: null, startedAt: 0 };
+
+async function tlDvrStart() {
+  if (!state.selected) return;
+  const v = $("tl-video");
+  try {
+    // HLS serverseitig starten
+    await api("POST", `/api/cameras/${state.selected}/hls/start`);
+    const info = await api("GET", `/api/cameras/${state.selected}/hls/info`);
+    if (!info.active) {
+      alert("HLS-Stream ist nicht aktiv.");
+      return;
+    }
+    const src = `/api/cameras/${state.selected}/hls/index.m3u8?t=${Date.now()}`;
+    // Alte Clip-Quelle entfernen
+    v.removeAttribute("src");
+    try { v.load(); } catch {}
+
+    if (window.Hls && window.Hls.isSupported()) {
+      // hls.js hat Vorrang: Chromium meldet canPlayType('maybe') (truthy),
+      // kann natives HLS aber nicht wirklich.
+      if (tlDvr.hls) { tlDvr.hls.destroy(); tlDvr.hls = null; }
+      // Config wie im manuellen Debugverifikations-Lauf (der geladen hat):
+      // nur lowLatencyMode gesetzt, Defaults für den Rest.
+      const hls = new Hls({ lowLatencyMode: false });
+      tlDvr.hls = hls;
+      hls.loadSource(src);
+      hls.attachMedia(v);
+      hls.on(Hls.Events.ERROR, (ev, data) => {
+        if (data.fatal && data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+          hls.startLoad();
+        }
+      });
+      // Alte Player-Instanz fürs Aufräumen merken
+      window._hls = hls;
+    } else if (v.canPlayType("application/vnd.apple.mpegurl")) {
+      v.src = src;
+    } else {
+      alert("HLS nicht unterstützt (Safari nativ, sonst hls.js).");
+      return;
+    }
+
+    tlDvr.active = true;
+    tlDvr.startedAt = Date.now();
+    $("tl-mode-label").textContent =
+      `DVR-Modus · ${info.window_seconds}s Fenster`;
+    const btn = $("tl-dvr-toggle");
+    btn.textContent = "Clip-Modus";
+    btn.classList.add("danger");
+    await v.play().catch(() => {});
+  } catch (e) {
+    alert("DVR-Start fehlgeschlagen: " + e.message);
+  }
+}
+
+async function tlDvrStop() {
+  const v = $("tl-video");
+  if (tlDvr.hls) {
+    try { tlDvr.hls.destroy(); } catch {}
+    tlDvr.hls = null;
+    window._hls = null;
+  }
+  tlDvr.active = false;
+  v.removeAttribute("src");
+  try { v.load(); } catch {}
+  $("tl-mode-label").textContent = "Clip-Modus";
+  const btn = $("tl-dvr-toggle");
+  btn.textContent = "DVR-Modus";
+  btn.classList.remove("danger");
+  // Clip-Liste neu laden, damit Play-Buttons wieder funktionieren
+  await tlLoadClips();
+}
+
+if ($("tl-dvr-toggle")) $("tl-dvr-toggle").onclick = async () => {
+  if (tlDvr.active) {
+    await tlDvrStop();
+  } else {
+    await tlDvrStart();
+  }
+};
+
+</script>
+</body>
+</html>

@@ -1,0 +1,345 @@
+"""ONVIF-Scanner (Kameras im LAN entdecken).
+
+WS-Discovery (Multicast) + Port-Scan-Fallback + ONVIF GetDeviceInformation
+mit WS-Security. Liefert pro Kamera: IP, Hersteller, Model, Firmware,
+Serial und — falls Credentials mitgegeben — die RTSP-Stream-URI.
+
+Kein Login: Geräte werden per Discovery gefunden; Identität/StreamURI
+brauchen optionale Credentials.
+"""
+
+import asyncio
+import base64
+import hashlib
+import ipaddress
+import logging
+import os
+import re
+import socket
+import time
+import urllib.request
+import urllib.error
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Dict, List, Optional
+
+logger = logging.getLogger("onvif_scan")
+
+ONVIF_PORTS = (8899, 80, 8080, 8000, 2020)
+MCAST_GROUP = "239.255.255.250"
+MCAST_PORT = 3702
+
+PROBE_XML = f"""<?xml version="1.0" encoding="UTF-8"?>
+<e:Envelope xmlns:e="http://www.w3.org/2003/05/soap-envelope"
+            xmlns:w="http://schemas.xmlsoap.org/ws/2004/08/addressing"
+            xmlns:d="http://schemas.xmlsoap.org/ws/2005/04/discovery"
+            xmlns:dn="http://www.onvif.org/ver10/network/wsdl">
+  <e:Header>
+    <w:MessageID>uuid:{os.urandom(16).hex}</w:MessageID>
+    <w:To e:mustUnderstand="true">urn:schemas-xmlsoap-org:ws:2005:04:discovery</w:To>
+    <w:Action e:mustUnderstand="true"
+     xmlns:a="http://www.w3.org/2005/08/addressing">
+      http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe
+    </w:Action>
+  </e:Header>
+  <e:Body>
+    <d:Probe><d:Types>dn:NetworkVideoTransmitter</d:Types></d:Probe>
+  </e:Body>
+</e:Envelope>""".encode()
+
+
+@dataclass
+class Nvt:
+    """Gefundenes ONVIF-Gerät."""
+    ip: str = ""
+    port: int = 8899
+    xaddr: str = ""
+    types: List[str] = field(default_factory=list)
+    scopes: List[str] = field(default_factory=list)
+    manufacturer: Optional[str] = None
+    model: Optional[str] = None
+    firmware: Optional[str] = None
+    serial: Optional[str] = None
+    stream_uri: Optional[str] = None
+    error: Optional[str] = None
+
+    def summary(self) -> dict:
+        return {
+            "ip": self.ip,
+            "port": self.port,
+            "xaddr": self.xaddr,
+            "types": self.types[:4],
+            "scopes": self.scopes[:4],
+            "manufacturer": self.manufacturer,
+            "model": self.model,
+            "firmware": self.firmware,
+            "serial": self.serial,
+            "stream_uri": self.stream_uri,
+            "error": self.error,
+        }
+
+
+def _wsse_header(user: str, passwd: str) -> str:
+    nonce_raw = os.urandom(16)
+    nonce_b64 = base64.b64encode(nonce_raw).decode()
+    created = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    digest = base64.b64encode(
+        hashlib.sha1(nonce_raw + created.encode() + passwd.encode()).digest()
+    ).decode()
+    return (
+        "<wsse:Security "
+        'xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd" '
+        'xmlns:wsu="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd">'
+        "<wsse:UsernameToken>"
+        f"<wsse:Username>{user}</wsse:Username>"
+        f'<wsse:Password Type="...#PasswordDigest">{digest}</wsse:Password>'
+        f'<wsse:Nonce EncodingType="...#Base64Binary">{nonce_b64}</wsse:Nonce>'
+        f"<wsu:Created>{created}</wsu:Created>"
+        "</wsse:UsernameToken></wsse:Security>"
+    )
+
+
+def _soap_envelope(body: str, user: Optional[str] = None,
+                   passwd: Optional[str] = None) -> bytes:
+    header = _wsse_header(user, passwd) if user else ""
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" '
+        'xmlns:tds="http://www.onvif.org/ver10/device/wsdl" '
+        'xmlns:trt="http://www.onvif.org/ver10/media/wsdl" '
+        'xmlns:tt="http://www.onvif.org/ver10/schema">'
+        f"<s:Header>{header}</s:Header>"
+        f"<s:Body>{body}</s:Body></s:Envelope>"
+    ).encode()
+
+
+def _xml_tag(text: str, tag: str) -> Optional[str]:
+    m = re.search(rf"<[^>]*{tag}[^>]*>([^<]{{1,160}})", text or "")
+    return m.group(1).strip() if m else None
+
+
+def _soap_post(ip: str, port: int, path: str, envelope: bytes,
+               timeout: float = 8.0) -> str:
+    url = f"http://{ip}:{port}{path}"
+    req = urllib.request.Request(
+        url, data=envelope,
+        headers={"Content-Type": "application/soap+xml; charset=utf-8"},
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read().decode(errors="replace")
+
+
+async def discover_multicast(timeout: float = 4.0) -> Dict[str, Nvt]:
+    """WS-Discovery Probe auf Multicast — Geräte antworten mit ihren Diensten."""
+    found: Dict[str, Nvt] = {}
+    loop = asyncio.get_running_loop()
+
+    class Proto(asyncio.DatagramProtocol):
+        def datagram_received(self, data, addr):
+            try:
+                text = data.decode(errors="replace")
+                root = ET.fromstring(text)
+                for elem in root.iter():
+                    if elem.tag.endswith("ProbeMatch"):
+                        entry = found.setdefault(addr[0], Nvt(ip=addr[0]))
+                        for child in elem.iter():
+                            if child.tag.endswith("XAddrs") and child.text:
+                                entry.xaddr = child.text.split()[0]
+                                m = re.search(r":(\d{2,5})(/|$)", entry.xaddr)
+                                if m:
+                                    entry.port = int(m.group(1))
+                            elif child.tag.endswith("Types") and child.text:
+                                entry.types += [t.strip() for t in child.text.split()
+                                                if t.strip()]
+                            elif child.tag.endswith("Scopes") and child.text:
+                                entry.scopes += [s.strip() for s in child.text.split()
+                                                 if s.strip()]
+            except ET.ParseError:
+                pass
+
+    try:
+        transport, _ = await loop.create_datagram_endpoint(
+            Proto, family=socket.AF_INET)
+        # Multicast senden
+        sock = transport.get_extra_info("socket")
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
+        sock.sendto(PROBE_XML, (MCAST_GROUP, MCAST_PORT))
+        await asyncio.sleep(timeout)
+        transport.close()
+    except Exception as exc:
+        logger.warning("Multicast-Discovery fehlgeschlagen: %s", exc)
+    return found
+
+
+async def port_probe(subnet: str, ports=ONVIF_PORTS,
+                     timeout: float = 0.8) -> List[str]:
+    """Paralleler TCP-Scan: alle Hosts mit offenem ONVIF-Port."""
+    net = ipaddress.ip_network(subnet, strict=False)
+    hosts = [str(h) for h in net.hosts()]
+    sem = asyncio.Semaphore(120)
+
+    async def check(ip, port):
+        async with sem:
+            try:
+                fut = asyncio.open_connection(ip, port)
+                reader, writer = await asyncio.wait_for(fut, timeout)
+                writer.close()
+                try:
+                    await writer.wait_closed()
+                except Exception:
+                    pass
+                return ip
+            except Exception:
+                return None
+
+    hits: set = set()
+    tasks = [check(ip, p) for ip in hosts for p in ports]
+    for coro in asyncio.as_completed(tasks):
+        r = await coro
+        if r:
+            hits.add(r)
+    return sorted(hits, key=lambda i: ipaddress.ip_address(i))
+
+
+async def identify(ip: str, port: int = 8899,
+                   user: Optional[str] = None,
+                   passwd: Optional[str] = None) -> Nvt:
+    """ONVIF GetDeviceInformation (+ optional StreamUri) für ein Gerät."""
+    nvt = Nvt(ip=ip, port=port)
+    paths = ["/onvif/device_service", "/onvif/Device", "/onvif/devices", "/"]
+    body = _soap_envelope("<tds:GetDeviceInformation/>", user, passwd)
+    ok = False
+    for path in paths:
+        try:
+            resp = await asyncio.get_running_loop().run_in_executor(
+                None, _soap_post, ip, port, path, body, 8.0)
+            nvt.manufacturer = _xml_tag(resp, "Manufacturer")
+            nvt.model = _xml_tag(resp, "Model")
+            nvt.firmware = _xml_tag(resp, "FirmwareVersion")
+            nvt.serial = _xml_tag(resp, "SerialNumber")
+            if nvt.manufacturer or nvt.model:
+                ok = True
+                break
+        except urllib.error.HTTPError as e:
+            if e.code in (400, 500):
+                # Endpoint existiert, aber Auth falsch/fehlt
+                nvt.error = f"auth required ({e.code})"
+            continue
+        except Exception:
+            continue
+    if not ok and nvt.error is None:
+        nvt.error = "no onvif device_service response"
+
+    # Stream-URI nur mit Credentials
+    if ok and user and passwd:
+        try:
+            body = _soap_envelope(
+                "<trt:GetStreamUri>"
+                "<trt:ProfileToken>Profile_token1</trt:ProfileToken>"
+                "<trt:StreamSetup><tt:Stream>RTP-Unicast</tt:Stream>"
+                "<tt:Transport><tt:Protocol>RTSP</tt:Transport>"
+                "</trt:StreamSetup></trt:GetStreamUri>", user, passwd)
+            for path in ("/onvif/media_service", "/onvif/Media"):
+                try:
+                    resp = await asyncio.get_running_loop().run_in_executor(
+                        None, _soap_post, ip, port, path, body, 10.0)
+                    uri = _xml_tag(resp, "Uri")
+                    if uri:
+                        nvt.stream_uri = uri
+                        break
+                except Exception:
+                    continue
+        except Exception:
+            pass
+    return nvt
+
+
+async def scan(subnet: str, multicast: bool = True,
+               user: Optional[str] = None,
+               passwd: Optional[str] = None,
+               port_scan: bool = True) -> List[Nvt]:
+    """Kompletter Scan: Discovery + Port-Scan + Identifikation."""
+    devices: Dict[str, Nvt] = {}
+
+    if multicast:
+        try:
+            devices.update(await discover_multicast(timeout=4.0))
+        except Exception as exc:
+            logger.warning("Discovery-Phase: %s", exc)
+
+    if port_scan:
+        ips = await port_probe(subnet)
+        for ip in ips:
+            if ip not in devices:
+                devices[ip] = Nvt(ip=ip)
+        # Multicast-Geräte: Port ggf. korrigieren
+        for ip in ips:
+            for p in ONVIF_PORTS:
+                try:
+                    fut = asyncio.open_connection(ip, p)
+                    _, w = await asyncio.wait_for(fut, 1.0)
+                    w.close()
+                    if ip in devices and devices[ip].port == 8899 and p != 8899:
+                        # nur akzeptieren wenn 8899 nicht offen war
+                        pass
+                    break
+                except Exception:
+                    continue
+
+    # Identifikation parallel (je Gerät)
+    async def ident(dev: Nvt) -> Nvt:
+        ports = [dev.port] + [p for p in ONVIF_PORTS if p != dev.port]
+        for p in ports:
+            info = await identify(dev.ip, p, user, passwd)
+            if info.error is None or "auth required" not in (info.error or ""):
+                if info.manufacturer or info.stream_uri:
+                    return info
+                # Kein Auth: Gerät existiert trotzdem
+                if dev.error is None:
+                    dev.error = info.error
+                    dev.port = p
+                    return dev
+        return dev
+
+    results = await asyncio.gather(*(ident(d) for d in devices.values()))
+    return [r for r in results if r.ip]
+
+
+def _scan_bg(subnet: str, multicast: bool, user: Optional[str],
+               passwd: Optional[str]) -> List[dict]:
+    """Läuft in eigenem Thread: blockiert bis Ergebnisse da sind."""
+    async def _run():
+        try:
+            devices = await asyncio.wait_for(
+                scan(subnet, multicast, user, passwd), timeout=90)
+            return [d.summary() for d in devices]
+        except asyncio.TimeoutError:
+            return []
+
+    return asyncio.run(_run())
+
+
+def scan_sync(subnet: str, multicast: bool = True,
+              user: Optional[str] = None,
+              passwd: Optional[str] = None) -> List[dict]:
+    """Blockierter Wrapper — sicher aus Async-Code UND CLI aufrufbar.
+
+    Nicht direkt aus einem laufenden Event-Loop (asyncio.run scheitert
+    dort). Wird in einem separaten Thread mit eigenem Loop ausgeführt.
+    """
+    import threading
+    result_box: dict = {}
+
+    def _target():
+        try:
+            result_box["data"] = _scan_bg(subnet, multicast, user, passwd)
+        except Exception as exc:  # noqa: BLE001
+            result_box["error"] = exc
+
+    t = threading.Thread(target=_target, daemon=True)
+    t.start()
+    t.join(timeout=120)
+    if "error" in result_box:
+        raise result_box["error"]
+    return result_box.get("data", [])
