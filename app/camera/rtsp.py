@@ -310,11 +310,19 @@ class CameraManager:
             cam.state = StreamState.RUNNING
             cam.started_at = time.time()
             # Stall/Idle-Buchhaltung zurücksetzen: ab jetzt gilt wieder
-            # "gerade erst gestartet". last_frame_at=None heißt "noch kein
-            # Frame gesehen" — der Watchdog wartet dann stall_timeout_s ab
-            # ERNSTEM ersten Frame, bevor er einen Stall meldet.
+            # "gerade erst gestartet".
+            # last_frame_at=None heißt "noch kein Frame gesehen" — der
+            # Watchdog meldet erst Stall, nachdem überhaupt mal ein Frame kam
+            # (sonst wäre jeder langsame Start sofort ein "Stall").
             cam.last_frame_at = None
-            cam.client_seen_at = None
+            # client_seen_at=JETZT (nicht None!): "Zeit seit letzter
+            # Client-Aktivität" muss immer einen Wert haben, sonst würde die
+            # Idle-Prüfung (client_seen_at is not None …) bei einem nie
+            # betrachteten Stream GAR NICHT auslösen — genau dieser Fall
+            # (gestartet, aber keiner schaut je zu) wäre nie freigegeben
+            # worden. Das war ein echter Bug dieses Umbaus, gefunden beim
+            # Durchdenken des Idle-Tests.
+            cam.client_seen_at = time.time()
             # stderr MUSS gelesen werden: wird die Pipe nicht geleert, vollläuft
             # der 64-KB-Puffer, ffmpeg blockiert auf write() und proc.wait()
             # kehrt nie zurück. Das war am 8.11. die Ursache dafür, dass POST
