@@ -626,7 +626,8 @@ button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err)
   cursor: pointer;
 }
 
-.ki-alarm-label input[type="text"] {
+.ki-alarm-label input[type="text"],
+.ki-alarm-label select {
   background: var(--bg);
   border: 1px solid var(--border);
   color: var(--text);
@@ -635,7 +636,43 @@ button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err)
   font: inherit;
   font-size: 12px;
   margin-left: 2px;
+  max-width: 190px;
 }
+
+/* Auslöser-Klassen: Dropdown-Auswahl als Chips (9.11.) */
+.ki-trigger-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  width: 100%;
+}
+
+.ki-trigger-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(0, 229, 255, 0.15);
+  border: 1px solid rgba(0, 229, 255, 0.4);
+  color: #00e5ff;
+  border-radius: 20px;
+  padding: 2px 6px 2px 10px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.ki-trigger-chip button {
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 2px;
+  opacity: 0.65;
+}
+
+.ki-trigger-chip button:hover { opacity: 1; }
 
 .ki-events {
   display: flex;

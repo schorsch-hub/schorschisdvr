@@ -62,8 +62,12 @@
           <input type="checkbox" id="ki-auto-record"> Alarm-Aufnahme bei Erkennung
         </label>
         <label class="ki-alarm-label">
-          Auslöser-Klassen (leer = alle) <input type="text" id="ki-trigger-classes" size="24" placeholder="person, dog, car">
+          Auslöser <select id="ki-trigger-select" title="Klasse hinzufügen"></select>
         </label>
+        <span id="ki-trigger-chips" class="ki-trigger-chips"></span>
+        <!-- Hält die gewählten Klassen als Kommaliste. Start/Refresh lesen
+             es unverändert — nur die EINGABE ist jetzt Dropdown + Chips. -->
+        <input type="hidden" id="ki-trigger-classes">
       </div>
       <p class="muted small">Erkennt <strong>80 COCO-Klassen</strong> (Person, Auto, Hund …) — Boxen werden live über das Kamerabild gezeichnet.</p>
       <h4>Events <span id="ki-event-count" class="muted small"></span></h4>
@@ -1221,7 +1225,9 @@ async function kiInit() {
       badge.className = "badge " + (kiState.modelReady ? "ok" : "err");
     }
     kiRenderCapacity(st.capacity);
+    kiInitTriggerSelect();
     kiRefresh();
+    kiRenderTriggerChips();   // Hinweis auch ohne ausgewählte Kamera zeigen
   } catch (e) { /* Panel evtl. nicht vorhanden */ }
 }
 
@@ -1238,6 +1244,85 @@ function kiRenderCapacity(cap) {
     `Freie Plätze: ${cap.free_slots}`;
   el.className = "badge " +
     (cap.free_slots > 0 ? "ok" : "err");
+}
+
+// --- Auslöser-Klassen: Dropdown + Chips (9.11.) ----------------------
+// Statt Tipparbeit: Klasse im Dropdown wählen → kommt als Chip dazu.
+// Mehrere Klassen bleiben möglich (Alarm feuert bei JEDER davon), Chips
+// sind per × entfernbar. Das versteckte Input hält die Kommaliste
+// synchron, damit die Start-Logik sie unverändert weiterverarbeitet.
+const KI_TRIGGER_COMMON = [
+  "person", "dog", "cat", "car", "truck", "bicycle", "motorcycle",
+  "bird", "horse", "backpack", "umbrella", "handbag", "suitcase",
+];
+
+function kiTriggerList() {
+  const raw = ($("ki-trigger-classes").value || "").trim();
+  return raw ? raw.split(",").map(s => s.trim()).filter(Boolean) : [];
+}
+
+function kiTriggerSet(liste) {
+  $("ki-trigger-classes").value = liste.join(", ");
+  kiRenderTriggerChips();
+}
+
+function kiRenderTriggerChips() {
+  const el = $("ki-trigger-chips");
+  if (!el) return;
+  const liste = kiTriggerList();
+  el.innerHTML = "";
+  if (!liste.length) {
+    // Hinweis statt leerer Box — und Dokumentation für "leer = alle".
+    const h = document.createElement("span");
+    h.className = "muted small";
+    h.textContent = "leer = alle 80 Klassen";
+    el.appendChild(h);
+    return;
+  }
+  for (const cls of liste) {
+    const chip = document.createElement("span");
+    chip.className = "ki-trigger-chip";
+    const label = document.createElement("span");
+    label.textContent = cls;
+    const weg = document.createElement("button");
+    weg.type = "button";
+    weg.textContent = "×";
+    weg.title = `${cls} entfernen`;
+    weg.onclick = () => kiTriggerSet(liste.filter(c => c !== cls));
+    chip.appendChild(label);
+    chip.appendChild(weg);
+    el.appendChild(chip);
+  }
+}
+
+async function kiInitTriggerSelect() {
+  const sel = $("ki-trigger-select");
+  if (!sel) return;
+  try {
+    const data = await api("GET", "/api/ki/classes");
+    const klassen = (data && data.classes) || [];
+    sel.innerHTML = "";
+    const ph = document.createElement("option");
+    ph.value = "";
+    ph.textContent = "+ Klasse …";
+    sel.appendChild(ph);
+    // Häufige Alarm-Klassen oben — der Rest sauber gruppiert darunter.
+    const gruppe = (name, treffer) => {
+      if (!treffer.length) return;
+      const g = document.createElement("optgroup");
+      g.label = name;
+      for (const c of treffer) {
+        const o = document.createElement("option");
+        o.value = c;
+        o.textContent = c;
+        g.appendChild(o);
+      }
+      sel.appendChild(g);
+    };
+    gruppe("Häufig", klassen.filter(c => KI_TRIGGER_COMMON.includes(c)));
+    gruppe("Alle COCO-Klassen",
+           klassen.filter(c => !KI_TRIGGER_COMMON.includes(c)));
+  } catch (e) { /* Panel evtl. nicht vorhanden */ }
 }
 
 async function kiDrawOverlay() {
@@ -1323,7 +1408,13 @@ async function kiRefresh() {
     const ar = $("ki-auto-record");
     if (ar) ar.checked = !!(st.config && st.config.auto_record);
     const tc = $("ki-trigger-classes");
-    if (tc) tc.value = (st.config && st.config.trigger_classes || []).join(", ");
+    // Nur im laufenden Betrieb vom Server überschreiben. Im Stop-Zustand
+    // ist das Feld eine Einstellung für den nächsten Start — das 5-Sekunden-
+    // Refresh würde manuelle Änderungen sonst wegwischen.
+    if (tc && st.running && st.config && Array.isArray(st.config.trigger_classes)) {
+      tc.value = st.config.trigger_classes.join(", ");
+    }
+    kiRenderTriggerChips();
     const count = $("ki-event-count");
     if (count) count.textContent = `${st.event_count} Events`;
 
@@ -1349,6 +1440,18 @@ async function kiRefresh() {
     }
   } catch (e) { /* Panel nicht sichtbar */ }
 }
+
+// Auslöser-Klasse hinzufügen (Dropdown statt Tipparbeit, 9.11.).
+if ($("ki-trigger-select")) $("ki-trigger-select").onchange = (ev) => {
+  const v = ev.target.value;
+  if (!v) return;
+  const liste = kiTriggerList();
+  if (!liste.includes(v)) {
+    liste.push(v);
+    kiTriggerSet(liste);
+  }
+  ev.target.value = "";   // zurücksetzen: dieselbe Klasse nochmal wählbar
+};
 
 if ($("ki-start")) $("ki-start").onclick = async () => {
   if (!state.selected) return;
