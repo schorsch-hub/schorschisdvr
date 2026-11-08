@@ -156,7 +156,16 @@ async def _no_cache_static(request, call_next):
 @app.get("/", response_class=HTMLResponse)
 async def index():
     """SPA-Index ausliefern (kein Server-Side-Rendering nötig)."""
-    return FileResponse(BASE_DIR / "templates" / "index.html")
+    # no-store: sonst liefert der Browser nach einem UI-Update die alte
+    # SPA-Datei aus dem Cache (Symptom am 8.11.: "muss immer auf Play
+    # klicken" — neuer Auto-Play-Code war serverseitig längst deployed).
+    # FileResponse selbst setzt ETag/Last-Modified; dazu no-store, damit
+    # bedingte Requests (If-None-Match/304) gar nicht erst greifen.
+    return FileResponse(
+        BASE_DIR / "templates" / "index.html",
+        headers={"Cache-Control": "no-cache, no-store, must-revalidate",
+                 "Pragma": "no-cache"},
+    )
 
 
 @app.get("/api/health")
