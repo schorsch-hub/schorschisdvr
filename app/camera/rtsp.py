@@ -55,6 +55,14 @@ class Camera:
     hls_drain: Optional[asyncio.Task] = None
     # Letzte stderr-Zeilen des jeweiligen Prozesses (für Watchdog-Diagnose)
     mjpeg_stderr_tail: Optional[str] = None
+    # MJPEG-Fan-out (8.11.): EIN Reader-Task pro Kamera liest die stdout-Pipe
+    # und verteilt komplette JPEG-Frames an alle angeschlossenen Clients.
+    # Vorher las JEDER Client selbst aus proc.stdout — bei zwei Lesern auf
+    # derselben Pipe war der zweite sofort tot: "read() called while another
+    # coroutine is already waiting for incoming data", null Frames. Genau das
+    # passierte, als ein Test-curl und ein Browser gleichzeitig zusahen.
+    mjpeg_queues: List = field(default_factory=list)
+    mjpeg_reader: Optional[asyncio.Task] = None
     hls_stderr_tail: Optional[str] = None
     # Stall-Erkennung (8.11.): wann kam zuletzt ein Frame vom ffmpeg, und
     # wann hat zuletzt ein Client zugeguckt. Siehe _watchdog().
@@ -329,6 +337,10 @@ class CameraManager:
             # /mjpeg/start intermittierend >30s hing ("manchmal geht es,
             # manchmal nicht") — health blieb schnell, weil der Loop lebte.
             await self._start_drain(cam, "mjpeg_drain", "mjpeg_stderr_tail", proc)
+            # Fan-out-Reader starten (einmalig). Alten zuerst beenden — ein
+            # Prozess-Neustart (Watchdog) erzeugt ein neues stdout, der alte
+            # Reader würde sonst weiter die tote Pipe lesen.
+            await self._start_reader(cam_id, proc)
             logger.info("MJPEG gestartet: %s (%s)", cam.name, cam.rtsp_url)
             return True
         except Exception as exc:
@@ -381,6 +393,116 @@ class CameraManager:
         task = asyncio.create_task(self._drain_stderr(cam, tail_attr, proc))
         setattr(cam, drain_attr, task)
         return task
+
+    # --- MJPEG-Fan-out: EIN Reader, viele Zuschauer -------------------
+
+    def mjpeg_queue(self, cam_id: str):
+        """Neue Empfänger-Queue für einen Client registrieren.
+
+        Nicht-blockierend: wird der Client zu langsam, landen Frames in
+        der Queue (maxsize), älteste werden verworfen. Lieber ein ruckelnder
+        Stream als ein Reader, der auf ALLE Clients blockiert.
+        """
+        cam = self.get_camera(cam_id)
+        q = asyncio.Queue(maxsize=4)
+        if cam:
+            cam.mjpeg_queues.append(q)
+        return q
+
+    def mjpeg_unqueue(self, cam_id: str, q) -> None:
+        """Client-Queue abmelden (Client getrennt)."""
+        cam = self.get_camera(cam_id)
+        if cam and q in cam.mjpeg_queues:
+            cam.mjpeg_queues.remove(q)
+
+    async def _mjpeg_fanout(self, cam_id: str, proc) -> None:
+        """stdout-Pipe EINMAL lesen, Frames an alle Clients verteilen.
+
+        WARUM: Vorher las jeder MJPEG-Client selbst aus proc.stdout.
+        Byte-Stream-Pipes erlauben nur EINEN gleichzeitigen Leser — der
+        zweite bekam sofort
+        "read() called while another coroutine is already waiting for
+        incoming data" und NULL Frames (Log 8.11. ~00:00: Test-curl lief
+        mit 8,2MB, der Browser danach mit 0 Bytes).
+
+        Ein Reader pro Kamera löst das: die Pipe wird genau einmal gelesen,
+        die JPEG-Frames gehen per Queue an alle Zuschauer. Kommt keiner
+        mehr, beendet sich der Reader von selbst (Idle verwaltet den Rest).
+        """
+        buffer = b""
+        try:
+            while proc.returncode is None:
+                self.note_frame(cam_id)
+                chunk = await proc.stdout.read(65536)
+                if not chunk:
+                    break
+                buffer += chunk
+                while True:
+                    start = buffer.find(b"\xff\xd8")
+                    end = (buffer.find(b"\xff\xd9", start + 2)
+                           if start >= 0 else -1)
+                    if start < 0 or end < 0:
+                        break
+                    frame = buffer[start:end + 2]
+                    buffer = buffer[end + 2:]
+                    if len(frame) < 100:
+                        continue
+                    cam = self.get_camera(cam_id)
+                    if not cam:
+                        return
+                    for q in list(cam.mjpeg_queues):
+                        if q.full():
+                            try:
+                                q.get_nowait()   # ältesten verwerfen
+                            except asyncio.QueueEmpty:
+                                pass
+                        try:
+                            q.put_nowait(frame)
+                        except asyncio.QueueFull:
+                            pass
+                if len(buffer) > 2_000_000:
+                    buffer = b""
+        except asyncio.CancelledError:
+            pass
+        except Exception as exc:
+            logger.warning("MJPEG-Fanout %s: %s", cam_id, exc)
+        finally:
+            # Clients signalisieren: Stream zu Ende. Sonst hängen Browser
+            # ewig in einem leeren Poll.
+            cam = self.get_camera(cam_id)
+            if cam:
+                for q in list(cam.mjpeg_queues):
+                    try:
+                        q.put_nowait(None)
+                    except asyncio.QueueFull:
+                        pass
+
+    async def _start_reader(self, cam_id: str, proc) -> None:
+        """Fan-out-Reader starten (pro Kamera genau einer)."""
+        cam = self.get_camera(cam_id)
+        if cam:
+            old = cam.mjpeg_reader
+            if old and not old.done():
+                old.cancel()
+                try:
+                    await old
+                except asyncio.CancelledError:
+                    pass
+            cam.mjpeg_reader = asyncio.create_task(
+                self._mjpeg_fanout(cam_id, proc))
+
+    async def stop_reader(self, cam_id: str) -> None:
+        """Fan-out-Reader beenden (Kamera gestoppt/aufgeräumt)."""
+        cam = self.get_camera(cam_id)
+        if cam and cam.mjpeg_reader and not cam.mjpeg_reader.done():
+            cam.mjpeg_reader.cancel()
+            try:
+                await cam.mjpeg_reader
+            except asyncio.CancelledError:
+                pass
+        if cam:
+            cam.mjpeg_reader = None
+            cam.mjpeg_queues = []
 
     async def _watchdog(self, cam_id: str) -> None:
         """Überwacht den MJPEG-Prozess und startet ihn bei Abbruch neu.
@@ -572,6 +694,10 @@ class CameraManager:
                     await drain
                 except asyncio.CancelledError:
                     pass
+            # Fan-out-Reader beenden. Nach dem Kill endet er von selbst per
+            # EOF — das await kann also nicht hängen. Ohne das läuft der Task
+            # weiter und liest eine tote Pipe (Leck).
+            await self.stop_reader(cam_id)
             cam.mjpeg_stderr_tail = None
             if cam.hls_process is None:
                 cam.state = StreamState.STOPPED

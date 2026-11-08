@@ -285,23 +285,28 @@ async def mjpeg_stream(cam_id: str):
         # Client verbunden — Zähler hoch (Idle-Freigabe startet erst, wenn
         # der letzte Client weg ist).
         manager.client_connect(cam_id)
-        buffer = b""
-        # Höchstens so lange auf einen Watchdog-Neustart warten. Sonst
-        # würde ein dauerhaft scheiternder Start den Client endlos halten.
+        # Empfänger-Queue registrieren: der Fan-out-Reader (rtsp.py) liest
+        # die stdout-Pipe EINMAL und verteilt Frames an alle Warteschlangen.
+        # Vorher las JEDER Client selbst aus proc.stdout — mit zwei Lesern
+        # auf derselben Pipe war der Zweite sofort tot:
+        # "read() called while another coroutine is already waiting for
+        # incoming data", NULL Frames (Log 8.11. 00:00: Test-curl 8,2MB,
+        # Browser danach 0 Bytes).
+        q = manager.mjpeg_queue(cam_id)
+        # Kurz auf den ersten Frame warten. Kommt keiner (Kamera tot,
+        # Watchdog restartet gerade), irrt der Client nicht endlos.
         warte_seit = time.time()
         try:
-            # proc bei JEDEM Lauf neu holen, nicht einmal cachen: nach einem
-            # Watchdog-Neustart (Stall/Tod) zeigt cam.mjpeg_process auf einen
-            # neuen Prozess. Mit der alten Kopie würde der Client für immer
-            # auf einen toten Prozess starren und einfrieren.
             while True:
-                proc = cam.mjpeg_process
-                if proc is None or proc.returncode is not None:
+                # Watchdog-Neustart-Lücke überbrücken: Reader endet mit
+                # None in der Queue, wenn der Stream gerade weg ist.
+                try:
+                    frame = await asyncio.wait_for(q.get(), timeout=1.0)
+                except asyncio.TimeoutError:
+                    frame = "timeout"
+                if frame is None:
+                    # Reader beendet (Prozess tot). Watchdog am Werk?
                     if not manager.mjpeg_wanted(cam_id):
-                        # Gewollt gestoppt (Stop-Button oder Idle-Freigabe):
-                        # Verbindung sauber beenden. Weiterwarten würde den
-                        # Client endlos halten UND per note_client_seen die
-                        # Idle-Freigabe blockieren.
                         logger.info("MJPEG-Client %s: Stream beendet", cam_id)
                         break
                     if time.time() - warte_seit > 30:
@@ -309,42 +314,31 @@ async def mjpeg_stream(cam_id: str):
                                        "30s — Verbindung beendet (Browser "
                                        "baut automatisch neu auf)", cam_id)
                         break
-                    # Watchdog läuft noch (Restart nach Tod/Stall): kurz
-                    # warten, der Stream kommt zurück.
-                    manager.note_client_seen(cam_id)
-                    await asyncio.sleep(1.0)
                     continue
-                chunk = await proc.stdout.read(4096)
-                if not chunk:
-                    break
-                buffer += chunk
-                # JPEG-Frames an SOI/EOI-Markern splitten
-                while True:
-                    start = buffer.find(b"\xff\xd8")
-                    end = buffer.find(b"\xff\xd9", start + 2) if start >= 0 else -1
-                    if start < 0 or end < 0:
-                        break
-                    frame = buffer[start:end + 2]
-                    buffer = buffer[end + 2:]
-                    if len(frame) < 100:
-                        continue
-                    # Frame ausgeliefert → Stall-Timer zurücksetzen. Ohne das
-                    # würde der Watchdog einen gesunden Stream für hängend
-                    # halten und sinnlos neu starten.
-                    manager.note_frame(cam_id)
-                    yield (
-                        b"--" + boundary.encode() + b"\r\n"
-                        b"Content-Type: image/jpeg\r\n"
-                        b"Content-Length: " + str(len(frame)).encode() + b"\r\n\r\n"
-                        + frame + b"\r\n"
-                    )
-                if len(buffer) > 2_000_000:
-                    buffer = b""
+                if frame == "timeout":
+                    # Kein Frame innerhalb 1s: Idle-Timer für die Kamera
+                    # frisch halten (WATCHDOG darf den Stream nicht für tot
+                    # halten, solange ein Client verbunden ist).
+                    manager.note_client_seen(cam_id)
+                    continue
+                warte_seit = time.time()   # echter Frame → Uhr zurücksetzen
+                # Frame ausgeliefert → Stall-Timer zurücksetzen. Ohne das
+                # würde der Watchdog einen gesunden Stream für hängend
+                # halten und sinnlos neu starten.
+                manager.note_frame(cam_id)
+                yield (
+                    b"--" + boundary.encode() + b"\r\n"
+                    b"Content-Type: image/jpeg\r\n"
+                    b"Content-Length: " + str(len(frame)).encode() + b"\r\n\r\n"
+                    + frame + b"\r\n"
+                )
         except asyncio.CancelledError:
             logger.info("MJPEG-Client getrennt: %s", cam.name)
         except Exception as exc:
             logger.warning("MJPEG-Fehler %s: %s", cam.name, exc)
         finally:
+            # Queue abmelden (sonst erhält ein toter Client weiter Frames).
+            manager.mjpeg_unqueue(cam_id, q)
             # Garantiert immer — auch wenn die Verbindung ohne CancelledError
             # gekappt wird. Ohne das bliebe active_clients für immer > 0 und
             # der Stall-Guard würde den Stream als "Client schaut zu"
