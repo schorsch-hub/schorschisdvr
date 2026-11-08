@@ -193,7 +193,11 @@ class MotionManager:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
                 stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
+                # stderr DEVNULL: die Pipe würde von niemandem gelesen und
+                # irgendwann volllaufen → FFMPEG blockiert auf write() und
+                # proc.wait() kehrt nie zurück (gleicher Fehler wie in
+                # rtsp.py am 8.11.: intermittierend hängende Streams).
+                stderr=asyncio.subprocess.DEVNULL,
             )
             self.processes[cam_id] = proc
             self.tasks[cam_id] = asyncio.create_task(self._loop(cam_id, cfg))

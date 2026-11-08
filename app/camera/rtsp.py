@@ -50,6 +50,12 @@ class Camera:
     hls_process: Optional[asyncio.subprocess.Process] = None
     started_at: Optional[float] = None
     restart_count: int = 0
+    # stderr-Abgrab-Tasks: halten den Pipe-Puffer leer (siehe _drain_stderr)
+    mjpeg_drain: Optional[asyncio.Task] = None
+    hls_drain: Optional[asyncio.Task] = None
+    # Letzte stderr-Zeilen des jeweiligen Prozesses (für Watchdog-Diagnose)
+    mjpeg_stderr_tail: Optional[str] = None
+    hls_stderr_tail: Optional[str] = None
 
 
 def _ffmpeg_path() -> str:
@@ -144,6 +150,13 @@ class CameraManager:
         self._watchdogs: Dict[str, asyncio.Task] = {}
         self._watchdog_wanted: Dict[str, bool] = {}   # gewollt laufen?
         self._restart_counts: Dict[str, int] = {}
+        # Start-Sperre pro Kamera: verhindert, dass zwei parallele
+        # /mjpeg/start-Aufrufe (Doppelklick, oder Auto-Play + altes Grid-Raster)
+        # sich gegenseitig killen und JEWEILS ihren eigenen ffmpeg starten.
+        # Der überlebende Zweig überschrieb cam.mjpeg_process, der andere
+        # Prozess lief als Waise weiter — genau diese Waisen haben die
+        # Kamera-Verbindungen aufgefressen.
+        self._start_locks: Dict[str, asyncio.Lock] = {}
         self.watchdog_max_restarts = watchdog_max_restarts   # 0 = unbegrenzt
         self.watchdog_backoff_max_s = watchdog_backoff_max_s
         # HLS: Segmentlänge + DVR-Fenster (Segmente x Segmentlänge)
@@ -218,6 +231,14 @@ class CameraManager:
     def list_cameras(self) -> List[Camera]:
         return list(self.cameras.values())
 
+    def _lock_for(self, cam_id: str) -> asyncio.Lock:
+        """Sperre je Kamera lazy anlegen (ein Lock je Kamera, nicht global)."""
+        lk = self._start_locks.get(cam_id)
+        if lk is None:
+            lk = asyncio.Lock()
+            self._start_locks[cam_id] = lk
+        return lk
+
     async def start_mjpeg(self, cam_id: str) -> bool:
         """MJPEG-Stream über ffmpeg pipe starten (Browser-kompatibel).
 
@@ -226,14 +247,18 @@ class CameraManager:
         cam = self.get_camera(cam_id)
         if not cam:
             return False
-        await self.stop_mjpeg(cam_id)
-        ok = await self._spawn_mjpeg(cam_id)
-        if ok:
-            self._watchdog_wanted[cam_id] = True
-            self._restart_counts[cam_id] = 0
-            self._watchdogs[cam_id] = asyncio.create_task(
-                self._watchdog(cam_id))
-        return ok
+        # Nur EIN Start zur Zeit pro Kamera. Zwei parallele Starts waren
+        # intermittierend tödlich: beide killten und spawnten, ein Prozess
+        # überlebte als Waise und die Kamera meldete irgendwann "voll".
+        async with self._lock_for(cam_id):
+            await self.stop_mjpeg(cam_id)
+            ok = await self._spawn_mjpeg(cam_id)
+            if ok:
+                self._watchdog_wanted[cam_id] = True
+                self._restart_counts[cam_id] = 0
+                self._watchdogs[cam_id] = asyncio.create_task(
+                    self._watchdog(cam_id))
+            return ok
 
     async def _spawn_mjpeg(self, cam_id: str) -> bool:
         """Einzelner ffmpeg-Start (ohne Watchdog-Verwaltung)."""
@@ -262,6 +287,12 @@ class CameraManager:
             cam.mjpeg_process = proc
             cam.state = StreamState.RUNNING
             cam.started_at = time.time()
+            # stderr MUSS gelesen werden: wird die Pipe nicht geleert, vollläuft
+            # der 64-KB-Puffer, ffmpeg blockiert auf write() und proc.wait()
+            # kehrt nie zurück. Das war am 8.11. die Ursache dafür, dass POST
+            # /mjpeg/start intermittierend >30s hing ("manchmal geht es,
+            # manchmal nicht") — health blieb schnell, weil der Loop lebte.
+            await self._start_drain(cam, "mjpeg_drain", "mjpeg_stderr_tail", proc)
             logger.info("MJPEG gestartet: %s (%s)", cam.name, cam.rtsp_url)
             return True
         except Exception as exc:
@@ -269,6 +300,51 @@ class CameraManager:
             cam.error = str(exc)
             logger.error("MJPEG-Start fehlgeschlagen %s: %s", cam.name, exc)
             return False
+
+    @staticmethod
+    async def _drain_stderr(cam: "Camera", tail_attr: str, proc) -> None:
+        """stderr eines FFMPEG-Prozesses endlos abgraben (bis EOF).
+
+        WARUM: Wird die stderr-Pipe nicht kontinuierlich gelesen, vollläuft
+        ihr Puffer (typisch 64 KB). Danach blockiert FFMPEG bei write() ->
+        proc.wait() kehrt nie zurück -> jeder await im Handler hängt für immer.
+        Symptom am 8.11.: POST /mjpeg/start zeitweise >30s aus ("manchmal
+        geht es, manchmal nicht"), während /health schnell blieb.
+        """
+        if not proc or not proc.stderr:
+            return
+        chunks: List[str] = []
+        try:
+            while True:
+                raw = await proc.stderr.readline()
+                if not raw:
+                    break
+                line = raw.decode(errors="replace").strip()
+                if not line:
+                    continue
+                chunks.append(line)
+                if len(chunks) > 10:
+                    chunks.pop(0)
+                setattr(cam, tail_attr, "\n".join(chunks))
+                logger.warning("ffmpeg stderr (%s): %s", cam.name, line)
+        except asyncio.CancelledError:
+            pass
+        except Exception as exc:
+            logger.warning("Drain %s (stderr): %s", cam.name, exc)
+
+    async def _start_drain(self, cam: "Camera", drain_attr: str,
+                           tail_attr: str, proc) -> None:
+        """Drain-Task starten (pro Kamera höchstens einer je Kanal)."""
+        old = getattr(cam, drain_attr)
+        if old and not old.done():
+            old.cancel()
+            try:
+                await old
+            except asyncio.CancelledError:
+                pass
+        task = asyncio.create_task(self._drain_stderr(cam, tail_attr, proc))
+        setattr(cam, drain_attr, task)
+        return task
 
     async def _watchdog(self, cam_id: str) -> None:
         """Überwacht den MJPEG-Prozess und startet ihn bei Abbruch neu.
@@ -350,13 +426,35 @@ class CameraManager:
         if cam and cam.mjpeg_process and cam.mjpeg_process.returncode is None:
             try:
                 cam.mjpeg_process.kill()
-                await cam.mjpeg_process.wait()
+                # MIT Timeout. Vorher ohne: ein hängender wait() legte den
+                # ganzen Request-Handler lahm (Symptom 8.11.: POST
+                # /mjpeg/start hing >30s, "manchmal geht es, manchmal nicht").
+                # Wieder einfangen statt durchhängen lassen — ein gekillter
+                # Prozess wird vom Child-Watcher auch ohne unser wait() reaped.
+                try:
+                    await asyncio.wait_for(cam.mjpeg_process.wait(), timeout=5)
+                except asyncio.TimeoutError:
+                    logger.warning(
+                        "Stop-MJPEG %s: Prozess %s nicht gereapt nach 5s "
+                        "(läuft im Watchdog weiter)", cam.name,
+                        cam.mjpeg_process.pid)
             except ProcessLookupError:
                 pass
             except Exception as exc:
                 logger.warning("Stop-MJPEG %s: %s", cam.name, exc)
         if cam:
             cam.mjpeg_process = None
+            cam.mjpeg_stderr_tail = None
+            # Drain-Task explizit beenden (er würde auf EOF alleine enden,
+            # aber so ist der Zeitpunkt definiert statt irgendwann später)
+            drain = cam.mjpeg_drain
+            cam.mjpeg_drain = None
+            if drain and not drain.done():
+                drain.cancel()
+                try:
+                    await drain
+                except asyncio.CancelledError:
+                    pass
             if cam.hls_process is None:
                 cam.state = StreamState.STOPPED
 
@@ -438,6 +536,9 @@ class CameraManager:
                 " = %d Segmente%s)",
                 cam.name, w, self.hls_window_seconds,
                 self.hls_window_segments, ", Audio" if has_audio else "")
+            # Gleiche Schutz wie beim MJPEG: stderr wird gelesen, sonst
+            # vollläuft der Puffer und FFMPEG blockiert auf write().
+            await self._start_drain(cam, "hls_drain", "hls_stderr_tail", proc)
             # Race-Condition-Fix: FFmpeg braucht einige Sekunden, bis die
             # erste Master-Playlist auf der Platte liegt. Ohne dieses Warten
             # liefert ein sofortiger hls.js-Request einen 404 (manifestLoadError).
@@ -463,13 +564,28 @@ class CameraManager:
         if cam and cam.hls_process and cam.hls_process.returncode is None:
             try:
                 cam.hls_process.kill()
-                await cam.hls_process.wait()
+                # Mit Timeout — gleiche Begründung wie in stop_mjpeg()
+                try:
+                    await asyncio.wait_for(cam.hls_process.wait(), timeout=5)
+                except asyncio.TimeoutError:
+                    logger.warning(
+                        "Stop-HLS %s: Prozess %s nicht gereapt nach 5s",
+                        cam.name, cam.hls_process.pid)
             except ProcessLookupError:
                 pass
             except Exception as exc:
                 logger.warning("Stop-HLS %s: %s", cam.name, exc)
         if cam:
             cam.hls_process = None
+            cam.hls_stderr_tail = None
+            drain = cam.hls_drain
+            cam.hls_drain = None
+            if drain and not drain.done():
+                drain.cancel()
+                try:
+                    await drain
+                except asyncio.CancelledError:
+                    pass
             if cam.mjpeg_process is None:
                 cam.state = StreamState.STOPPED
 

@@ -117,7 +117,11 @@ class RecordingManager:
         ]
         try:
             proc = await asyncio.create_subprocess_exec(
-                *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
+                *cmd, stdout=asyncio.subprocess.DEVNULL,
+                # stderr DEVNULL: ungelesene Pipe lauft voll → FFMPEG blockiert
+                # auf write(), proc.wait() kehrt nie zurück (gleicher Fehler
+                # wie in rtsp.py am 8.11.: intermittierend haengende Streams).
+                stderr=asyncio.subprocess.DEVNULL,
             )
             self.segmenters[cam_id] = proc
             logger.info("Ringpuffer-Segmentierer gestartet: %s", cam_id)
@@ -200,7 +204,9 @@ class RecordingManager:
         ]
         try:
             proc = await asyncio.create_subprocess_exec(
-                *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
+                *cmd, stdout=asyncio.subprocess.DEVNULL,
+                # stderr DEVNULL: siehe Ringpuffer-Kommentar oben
+                stderr=asyncio.subprocess.DEVNULL,
             )
             rec.process = proc
             self.active[cam_id] = rec
@@ -253,7 +259,8 @@ class RecordingManager:
                 "-i", str(ev_dir / rec.post_file),
                 "-c", "copy", "-bsf:v", "h264_mp4toannexb", "-f", "mpegts",
                 str(post_ts),
-                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
             )
             await conv.wait()
 
@@ -269,7 +276,8 @@ class RecordingManager:
                 "-i", str(list_file),
                 "-c", "copy", "-movflags", "+faststart",
                 str(merged),
-                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
             )
             rc = await m.wait()
             if rc == 0 and merged.exists():

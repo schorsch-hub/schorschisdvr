@@ -631,7 +631,8 @@ async def camera_snapshot(cam_id: str):
             "-frames:v", "1",
             "-q:v", "3",
             str(tmp),
-            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
         )
         await asyncio.wait_for(proc.wait(), timeout=15)
         if not tmp.exists() or tmp.stat().st_size < 100:

@@ -265,7 +265,13 @@ class YoloManager:
             "-q:v", "5", "-f", "mpjpeg", "-",
         ]
         proc = await asyncio.create_subprocess_exec(
-            *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+            *cmd,
+            stdout=asyncio.subprocess.PIPE,
+            # stderr DEVNULL: ungelesene Pipe lauft voll → FFMPEG blockiert auf
+            # write(), proc.wait() kehrt nie zurück (gleicher Fehler wie in
+            # rtsp.py am 8.11.: intermittierend hängende Streams).
+            stderr=asyncio.subprocess.DEVNULL,
+        )
         self.processes[cam_id] = proc
 
         # asyncio-Task wie im Motion-Modul
