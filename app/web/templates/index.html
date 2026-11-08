@@ -244,6 +244,37 @@ const state = { selected: null, cameras: [] };
 // (Auto-Play entscheidet daran, ob ein erneuter Klick neu starten muss.)
 let viewStream = null;
 
+// MJPEG feuert 'load' PRO FRAME (multipart/x-mixed-replace), HLS 'timeupdate'
+// laufend. Das ist ein viel besseres Frische-Signal als ein Zeitstempel beim
+// Setzen von img.src: ein Stream, der 4 s zum ersten Bild braucht, wäre sonst
+// beim nächsten Klick bereits "abgelaufen" — und würde sinnlos neu gestartet.
+// Hier zählt nur: kam zuletzt ein Frame? (toter Stream → nach 3 s Re-Start)
+function initStreamTouch() {
+  const img = $("mjpeg");
+  if (img && !img._streamTouch) {
+    img._streamTouch = true;
+    img.addEventListener("load", () => {
+      if (viewStream && viewStream.cam === state.selected) {
+        viewStream.at = Date.now();
+      }
+    });
+  }
+  const vid = $("hls");
+  if (vid && !vid._streamTouch) {
+    vid._streamTouch = true;
+    vid.addEventListener("timeupdate", () => {
+      if (viewStream && viewStream.kind === "hls"
+          && viewStream.cam === state.selected) {
+        viewStream.at = Date.now();
+      }
+    });
+  }
+}
+
+// Direkt verdrahten: img#mjpeg und video#hls stehen statisch im HTML,
+// existieren also schon, wenn dieses Script läuft.
+initStreamTouch();
+
 setInterval(kiRefresh, 5000);
 
 // --- Unter-Panels als Modus-Fenster --------------------------------------
