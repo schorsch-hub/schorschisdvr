@@ -309,20 +309,20 @@ class CameraManager:
             cam.mjpeg_process = proc
             cam.state = StreamState.RUNNING
             cam.started_at = time.time()
-            # Stall/Idle-Buchhaltung zurücksetzen: ab jetzt gilt wieder
-            # "gerade erst gestartet".
-            # last_frame_at=None heißt "noch kein Frame gesehen" — der
-            # Watchdog meldet erst Stall, nachdem überhaupt mal ein Frame kam
-            # (sonst wäre jeder langsame Start sofort ein "Stall").
+            # Stall/Idle-Buchhaltung zurücksetzen (nur beim ERSTEN Start).
+            # Wichtig: _spawn_mjpeg läuft NICHT nur beim ersten Start, sondern
+            # auch bei jedem Watchdog-Neustart. Würde client_seen_at hier
+            # bedingungslos auf "jetzt" gesetzt, startete die Idle-Uhr bei
+            # JEDEM Neustart von vorne — ein dauerhaft defekter Stream (tote
+            # Quelle) restarte endlos und würde nie freigegeben. Genau dieses
+            # Zombie-Muster sollte die Idle-Logik ja verhindern.
+            #   last_frame_at=None: "noch kein Frame" — Stall zählt erst ab
+            #                        dem ersten echten Frame.
+            #   client_seen_at: nur initialisieren wenn None (erster Start
+            #                   dieser Kamera); bei Restarts erhalten.
             cam.last_frame_at = None
-            # client_seen_at=JETZT (nicht None!): "Zeit seit letzter
-            # Client-Aktivität" muss immer einen Wert haben, sonst würde die
-            # Idle-Prüfung (client_seen_at is not None …) bei einem nie
-            # betrachteten Stream GAR NICHT auslösen — genau dieser Fall
-            # (gestartet, aber keiner schaut je zu) wäre nie freigegeben
-            # worden. Das war ein echter Bug dieses Umbaus, gefunden beim
-            # Durchdenken des Idle-Tests.
-            cam.client_seen_at = time.time()
+            if cam.client_seen_at is None:
+                cam.client_seen_at = time.time()
             # stderr MUSS gelesen werden: wird die Pipe nicht geleert, vollläuft
             # der 64-KB-Puffer, ffmpeg blockiert auf write() und proc.wait()
             # kehrt nie zurück. Das war am 8.11. die Ursache dafür, dass POST
@@ -413,26 +413,36 @@ class CameraManager:
                 # await proc.wait() erkennt nur den Tod: eine hängende Kamera
                 # (schweigt, TCP halb offen) lässt den Prozess leben, wait()
                 # kehrt nie zurück, das Bild steht für immer. Deshalb pollen.
+                #
+                # Reihenfolge der Prüfungen ist wichtig ( Bug aus dem Live-
+                # Test vom 8.11.): Idle ZUERST und UNABHÄNGIG vom Frame-Status.
+                # Zuvor war die Idle-Prüfung im Stall-Zweig verschachtelt — ein
+                # Stream, der noch NIE ein Frame geliefert hat (last_frame_at
+                # bleibt für immer None), hat sie nie erreicht und wäre nie
+                # freigegeben worden. Beweis: restart_count=7, wanted=True,
+                # sec_since_client=28 — der Timer lief, die Prüfung nicht.
                 abbruch = None                      # None | tod | stall | idle
                 while True:
                     if proc.returncode is not None:
                         abbruch = "tod"
                         break
                     jetzt = time.time()
-                    if (cam.last_frame_at is not None and
-                            jetzt - cam.last_frame_at > self.stall_timeout_s):
-                        # Kein Frame heißt NICHT automatisch "Kammera hängt":
-                        # ist gar kein Client verbunden, liegt es daran dass
-                        # NIEMAND die stdout-Pipe liest (ffmpeg blockiert nach
-                        # 64 KB). Das regelt der Idle-Pfad — hier nicht
-                        # doppelt behandeln.
-                        if cam.active_clients > 0:
-                            abbruch = "stall"
-                            break
-                        if (cam.client_seen_at is not None and
-                                jetzt - cam.client_seen_at > self.idle_no_client_s):
-                            abbruch = "idle"
-                            break
+                    # Fall 3 (Idle): kein Client seit idle_no_client_s.
+                    # Kamera freigeben, egal ob Frames kamen oder nicht.
+                    if (cam.client_seen_at is not None and
+                            jetzt - cam.client_seen_at > self.idle_no_client_s):
+                        abbruch = "idle"
+                        break
+                    # Fall 2 (Stall): kein Frame seit stall_timeout_s.
+                    # Bezugszeit ist das letzte Frame ODER der Prozessstart —
+                    # sonst würde ein Stream, der von Anfang an hängt
+                    # (verbunden, aber kein Frame), nie als Stall erkannt.
+                    stall_ref = cam.last_frame_at or cam.started_at
+                    if (stall_ref is not None
+                            and jetzt - stall_ref > self.stall_timeout_s
+                            and cam.active_clients > 0):
+                        abbruch = "stall"
+                        break
                     await asyncio.sleep(2.0)
 
                 # Fall 3: niemand schaut zu → Kamera freigeben, kein Restart.
@@ -545,6 +555,13 @@ class CameraManager:
                 logger.warning("Cleanup-MJPEG %s: %s", cam.name, exc)
         if cam:
             cam.mjpeg_process = None
+            # Buchhaltung für den NÄCHSTEN Start zurücksetzen. Ohne das würde
+            # der alte client_seen_at erhalten bleiben und ein frischer
+            # Play-Klick binnen einer Sekunde wieder als "idle" gelten.
+            # _spawn_mjpeg initialisiert client_seen_at dann korrekt neu
+            # (dort: nur wenn None).
+            cam.client_seen_at = None
+            cam.last_frame_at = None
             # Drain-Task explizit beenden (er würde auf EOF alleine enden,
             # aber so ist der Zeitpunkt definiert statt irgendwann später)
             drain = cam.mjpeg_drain
