@@ -425,19 +425,17 @@ class CameraManager:
                 pass
         if cam and cam.mjpeg_process and cam.mjpeg_process.returncode is None:
             try:
+                pid = cam.mjpeg_process.pid
                 cam.mjpeg_process.kill()
-                # MIT Timeout. Vorher ohne: ein hängender wait() legte den
-                # ganzen Request-Handler lahm (Symptom 8.11.: POST
-                # /mjpeg/start hing >30s, "manchmal geht es, manchmal nicht").
-                # Wieder einfangen statt durchhängen lassen — ein gekillter
-                # Prozess wird vom Child-Watcher auch ohne unser wait() reaped.
-                try:
-                    await asyncio.wait_for(cam.mjpeg_process.wait(), timeout=5)
-                except asyncio.TimeoutError:
-                    logger.warning(
-                        "Stop-MJPEG %s: Prozess %s nicht gereapt nach 5s "
-                        "(läuft im Watchdog weiter)", cam.name,
-                        cam.mjpeg_process.pid)
+                # KEIN wait() hier. Begründung (Forensics 8.11.):
+                # 1) asyncio's Child-Watcher reapt den Prozess von sich aus —
+                #    wait() liefert nur den Returncode, ist aber nicht nötig
+                #    um Zombies zu vermeiden.
+                # 2) Genau dieses wait() hing reproduzierbar 5s (Forensics:
+                #    PID existierte nicht mehr, wait() kehrte trotzdem nicht
+                #    zurück). Ein blockierendes wait() im Handler = der
+                #    POST dauert 5s = für den Nutzer "kaputt".
+                logger.info("Stop-MJPEG %s: PID %s gekillt", cam.name, pid)
             except ProcessLookupError:
                 pass
             except Exception as exc:
@@ -563,14 +561,10 @@ class CameraManager:
         cam = self.get_camera(cam_id)
         if cam and cam.hls_process and cam.hls_process.returncode is None:
             try:
+                pid = cam.hls_process.pid
                 cam.hls_process.kill()
-                # Mit Timeout — gleiche Begründung wie in stop_mjpeg()
-                try:
-                    await asyncio.wait_for(cam.hls_process.wait(), timeout=5)
-                except asyncio.TimeoutError:
-                    logger.warning(
-                        "Stop-HLS %s: Prozess %s nicht gereapt nach 5s",
-                        cam.name, cam.hls_process.pid)
+                # KEIN wait() — gleiche Begründung wie in stop_mjpeg()
+                logger.info("Stop-HLS %s: PID %s gekillt", cam.name, pid)
             except ProcessLookupError:
                 pass
             except Exception as exc:
