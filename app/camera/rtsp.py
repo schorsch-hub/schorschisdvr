@@ -619,9 +619,16 @@ class CameraManager:
             cam.last_frame_at = time.time()
 
     def watchdog_status(self, cam_id: str) -> dict:
-        """Status für API/UI: läuft, Restarts, letzter Fehler."""
+        """Status für API/UI: läuft, Restarts, letzter Fehler.
+
+        Erweitert um die Felder der Stall-/Idle-Erkennung (8.11.):
+        active_clients, Sekunden seit letztem Frame/Client, sowie die
+        konfigurierten Schwellen. Ohne die ist die neue Logik im Betrieb
+        blind — ein Beweis braucht Sichtbarkeit, nicht nur Logzeilen.
+        """
         cam = self.get_camera(cam_id)
         wd = self._watchdogs.get(cam_id)
+        jetzt = time.time()
         return {
             "cam_id": cam_id,
             "watchdog_active": bool(wd and not wd.done()),
@@ -631,6 +638,13 @@ class CameraManager:
                                 and cam.mjpeg_process.returncode is None),
             "state": cam.state.value if cam else None,
             "error": cam.error if cam else None,
+            "active_clients": cam.active_clients if cam else 0,
+            "sec_since_frame": (round(jetzt - cam.last_frame_at, 1)
+                                if cam and cam.last_frame_at else None),
+            "sec_since_client": (round(jetzt - cam.client_seen_at, 1)
+                                  if cam and cam.client_seen_at else None),
+            "stall_timeout_s": self.stall_timeout_s,
+            "idle_no_client_s": self.idle_no_client_s,
         }
 
     async def start_hls(self, cam_id: str) -> bool:
