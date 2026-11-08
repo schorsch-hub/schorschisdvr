@@ -9,3 +9,13 @@ paths:
     source: publisher
   test2:
     source: publisher
+  # Testquelle fuer Kamera 'kitest' (KI-Nachweis, E2E-Tests).
+  # WICHTIG: Diese Pfade entstanden im Container (KI-Debugging) und wurden
+  # einmal von einem Deploy ueberschrieben, weil sie hier im Quellbaum
+  # fehlten. Folge war: mediamtx kennt den Pfad nicht, der Publisher bekommt
+  # "400 Bad Request" und jede Kamera-Pruefung scheitert mit rc=8.
+  # Darum: Aenderungen an dieser Datei gehoeren in den Quellbaum.
+  kitest:
+    source: publisher
+  kitest169:
+    source: publisher
