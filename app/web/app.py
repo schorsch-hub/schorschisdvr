@@ -45,6 +45,12 @@ CONFIG_PATH = Path(os.environ.get("CONFIG_PATH", BASE_DIR / "config.json"))
 RECORDINGS_DIR = Path(os.environ.get("RECORDINGS_DIR", BASE_DIR.parent / "recordings"))
 MAX_WIDTH = int(os.environ.get("STREAM_MAX_WIDTH", "1280"))
 
+# MJPEG-Watchdog-Schwellen (8.11.). Defaults passen zum Dauerbetrieb;
+# per Env kurzfristig absenkbar — z. B. STALL_TIMEOUT_S=6 für einen
+# E2E-Beweis, ohne erst deploien zu müssen.
+STALL_TIMEOUT_S = float(os.environ.get("STALL_TIMEOUT_S", "30"))
+IDLE_NO_CLIENT_S = float(os.environ.get("IDLE_NO_CLIENT_S", "60"))
+
 
 def load_config() -> list:
     if CONFIG_PATH.exists():
@@ -66,7 +72,9 @@ def save_config(cameras: list) -> None:
     tmp.replace(CONFIG_PATH)
 
 
-manager = CameraManager(recordings_dir=RECORDINGS_DIR, max_width=MAX_WIDTH)
+manager = CameraManager(recordings_dir=RECORDINGS_DIR, max_width=MAX_WIDTH,
+                       stall_timeout_s=STALL_TIMEOUT_S,
+                       idle_no_client_s=IDLE_NO_CLIENT_S)
 zone_store = ZoneStore(zones_dir=RECORDINGS_DIR / "zones")
 motion = MotionManager(recordings_dir=RECORDINGS_DIR, detector_width=640,
                       zone_store=zone_store)
