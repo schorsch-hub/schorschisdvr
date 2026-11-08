@@ -271,10 +271,6 @@ function initStreamTouch() {
   }
 }
 
-// Direkt verdrahten: img#mjpeg und video#hls stehen statisch im HTML,
-// existieren also schon, wenn dieses Script läuft.
-initStreamTouch();
-
 setInterval(kiRefresh, 5000);
 
 // --- Unter-Panels als Modus-Fenster --------------------------------------
@@ -389,6 +385,12 @@ if (metaEl) metaEl.after(panelBar);
 else document.querySelector(".viewer").prepend(panelBar);
 
 const $ = (id) => document.getElementById(id);
+
+// Direkt verdrahten: img#mjpeg und video#hls stehen statisch im HTML.
+// MUSS NACH der $-Definition stehen — ein Aufruf davor warf
+// "Cannot access '$' before initialization" (TDZ) und legte damit das
+// GESAMTE inline-Script lahm (kein Klick-Handler, kein Stream).
+initStreamTouch();
 
 async function api(method, url, body) {
   const res = await fetch(url, {
