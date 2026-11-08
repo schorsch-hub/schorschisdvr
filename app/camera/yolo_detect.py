@@ -7,7 +7,9 @@ Live-Annotation.
 """
 
 import asyncio
+import concurrent.futures
 import logging
+import os
 import threading
 import time
 from dataclasses import dataclass
@@ -183,9 +185,20 @@ class YoloDetector:
 
 
 class YoloManager:
-    """Verwaltet YOLO-Detektoren pro Kamera + Event-Puffer (asyncio)."""
+    """Verwaltet YOLO-Detektoren pro Kamera + Event-Puffer (asyncio).
 
-    def __init__(self, models_dir: Path, detector_width: int = 640):
+    Multi-KI (8.11.): Mehrere Kameras können gleichzeitig laufen, aber die
+    CPU wird fair geteilt — sonst frisst eine Kamera die anderen.
+    Berechnung: Jede Kamera bekommt max(1, cpu_budget // laufende_Instanzen)
+    Inferenz-Threads, und ein EIGENER ThreadPool statt des Default-Executors.
+    Default-Executor hat min(32, cpu+4) Worker und wird von Schnappschüssen,
+    andere Module und asyncio-Interna mitbenutzt — dort konkurriert KI mit
+    Allem. Eigener Pool: klar abgegrenzt, abschaltbar bei stop_all().
+    """
+
+    def __init__(self, models_dir: Path, detector_width: int = 640,
+                 cpu_budget: Optional[int] = None,
+                 max_concurrent_ki: Optional[int] = None):
         self.models_dir = Path(models_dir)
         self.detector_width = detector_width
         self.detectors: Dict[str, YoloDetector] = {}
@@ -199,6 +212,43 @@ class YoloManager:
         # Letzte Erkennung je Kamera (für Overlay-Polling ohne Cooldown)
         self.last_results: Dict[str, dict] = {}
         self.model_path = self.models_dir / "yolo11n_opset21.onnx"
+        # --- Multi-KI: CPU-Budget -----------------------------------
+        self.cpu_count = os.cpu_count() or 2
+        self.cpu_budget = int(cpu_budget or self.cpu_count)
+        self.max_concurrent_ki = int(max_concurrent_ki or self.cpu_budget)
+        self._infer_executor: Optional[concurrent.futures.ThreadPoolExecutor] = None
+
+    # --- Multi-KI: Kapazität & Fairness ------------------------------
+
+    def _infer_pool(self) -> concurrent.futures.ThreadPoolExecutor:
+        """Eigener Pool für Inferenz — lazy angelegt, abschaltbar."""
+        if self._infer_executor is None:
+            self._infer_executor = concurrent.futures.ThreadPoolExecutor(
+                max_workers=self.cpu_budget,
+                thread_name_prefix="yolo-infer")
+        return self._infer_executor
+
+    def _thread_share(self, running_after_start: int) -> int:
+        """Threads für die neue Kamera: fairer Anteil des CPU-Budgets.
+
+        1 Kamera → cpu_budget (also heute 4, kein Leistungsverlust).
+        2 Kameras → 2, 3+ Kameras → 1. min(1) — weniger geht nicht.
+        Bewusst nach LAUFENDEN Instanzen geteilt, nicht nach max_concurrent:
+        sonst würde eine einzelne Kamera sofort auf 1 Thread degradieren.
+        """
+        return max(1, self.cpu_budget // max(1, running_after_start))
+
+    def capacity(self) -> dict:
+        """Zustand für API/UI: Limit, Belegung, Threadverteilung."""
+        running = len(self.tasks)
+        return {
+            "running": running,
+            "max_concurrent": self.max_concurrent_ki,
+            "cpu_budget": self.cpu_budget,
+            "cpu_count": self.cpu_count,
+            "thread_share_now": self._thread_share(running),
+            "free_slots": max(0, self.max_concurrent_ki - running),
+        }
 
     def is_running(self, cam_id: str) -> bool:
         t = self.tasks.get(cam_id)
@@ -235,6 +285,11 @@ class YoloManager:
     async def start(self, cam_id: str, rtsp_url: str, config: dict) -> bool:
         if self.is_running(cam_id):
             return False
+        # Multi-KI-Limit: Lieber klar ablehnen als die Box überbuchen.
+        if len(self.tasks) >= self.max_concurrent_ki:
+            logger.warning("KI-Start %s abgelehnt: Limit erreicht (%d/%d)",
+                           cam_id, len(self.tasks), self.max_concurrent_ki)
+            return False
         cfg = self.configure(
             cam_id,
             conf=float(config.get("conf", 0.4)),
@@ -246,11 +301,14 @@ class YoloManager:
         if not self.model_path.exists():
             logger.error("KI-Modell fehlt: %s", self.model_path)
             return False
+        # Faire Thread-Zuteilung: inklusive der KAMERA, die jetzt dazukommt.
+        threads = self._thread_share(len(self.tasks) + 1)
         try:
             det = YoloDetector(
                 str(self.model_path), input_size=640,
                 conf_threshold=cfg["conf"],
                 nms_threshold=0.45,
+                threads=threads,
             )
             self.detectors[cam_id] = det
         except Exception as exc:
@@ -276,7 +334,8 @@ class YoloManager:
 
         # asyncio-Task wie im Motion-Modul
         self.tasks[cam_id] = asyncio.create_task(self._loop(cam_id, cfg))
-        logger.info("KI-Detektion gestartet: %s", cam_id)
+        logger.info("KI-Detektion gestartet: %s (%d Threads, %d/%d aktiv)",
+                    cam_id, threads, len(self.tasks), self.max_concurrent_ki)
         return True
 
     async def stop(self, cam_id: str) -> None:
@@ -300,6 +359,22 @@ class YoloManager:
     async def stop_all(self) -> None:
         for cam_id in list(self.tasks.keys()):
             await self.stop(cam_id)
+        # Inferenz-Pool herunterfahren. Sonst anhäuft sich bei jedem
+        # Start/Stop-Zyklus (oder App-Neustart) ein neuer Pool mit
+        # cpu_budget Threads — die alten halten die CPU weiter besetzt.
+        # ACHTUNG: kein wait() auf laufende Futures — ein noch aktiver
+        # KI-Loop könnte sonst blockieren. cancel_futures + shutdown ohne
+        # wait: die Threads beenden sich, sobald ihre aktive Inferenz fertig
+        # ist (die läuft sowieso in <1s).
+        ex = self._infer_executor
+        self._infer_executor = None
+        if ex is not None:
+            try:
+                ex.shutdown(wait=False, cancel_futures=True)
+            except TypeError:
+                # Python <3.9 kennt cancel_futures nicht
+                ex.shutdown(wait=False)
+            logger.info("Inferenz-Pool heruntergefahren")
 
     async def _loop(self, cam_id: str, cfg: dict) -> None:
         proc = self.processes[cam_id]
@@ -332,10 +407,15 @@ class YoloManager:
                     if frame_count % 5:
                         continue
 
-                    # Inferenz in Executor: blockiert den Event-Loop nicht
+                    # Inferenz im EIGENEN Executor (nicht None = Default).
+                    # Grund: run_in_executor(None) teilt sich den Default-Pool
+                    # mit allem Übrigen (Schnappschüsse, andere asyncio-
+                    # Interna). Bei Multi-KI würde die KI dort mit Allem
+                    # konkurrieren und die Event-Loop-Latenz nach oben
+                    # treiben. Eigener Pool ist klar abgegrenzt.
                     loop = asyncio.get_running_loop()
                     dets, ms = await loop.run_in_executor(
-                        None, det.detect, frame, classes)
+                        self._infer_pool(), det.detect, frame, classes)
                     now = time.time()
                     # Letzte Erkennung IMMER speichern (Overlay ohne Cooldown)
                     fh, fw = frame.shape[:2]
@@ -360,17 +440,23 @@ class YoloManager:
                             "KI-Event %s: %s (%.0f ms)", cam_id,
                             [(d.cls_name, round(d.confidence, 2)) for d in dets], ms)
 
-                    # Alarm-Aufnahme auslösen (wie Motion-Auto-Trigger)
-                    tc = cfg.get("trigger_classes")
-                    triggers = (not tc or any(
-                        o["class"] in tc for o in event["objects"]))
-                    if cfg.get("auto_record") and triggers and self.on_event:
-                        try:
-                            asyncio.get_running_loop().create_task(
-                                self.on_event(cam_id, event["objects"]))
-                        except Exception as exc:
-                            logger.warning(
-                                "KI-Alarm-Callback fehlgeschlagen %s: %s", cam_id, exc)
+                        # Alarm-Aufnahme auslösen (wie Motion-Auto-Trigger)
+                        # Nur im Event-Zweig: referenziert `event`, das nur
+                        # hier existiert. Vorher stand der Block AUSSERHALB
+                        # des if — eine Erkennung innerhalb der Cooldown
+                        # löste NameError aus und riss den ganzen Loop mit.
+                        # Bei Multi-KI + Dauerbetrieb passierte das garantiert.
+                        tc = cfg.get("trigger_classes")
+                        triggers = (not tc or any(
+                            o["class"] in tc for o in event["objects"]))
+                        if cfg.get("auto_record") and triggers and self.on_event:
+                            try:
+                                asyncio.get_running_loop().create_task(
+                                    self.on_event(cam_id, event["objects"]))
+                            except Exception as exc:
+                                logger.warning(
+                                    "KI-Alarm-Callback fehlgeschlagen %s: %s",
+                                    cam_id, exc)
                 if len(buffer) > 2_000_000:
                     buffer = b""
         except asyncio.CancelledError:

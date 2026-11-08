@@ -49,7 +49,7 @@
     <div class="meta" id="meta">—</div>
 
     <div class="ki-panel">
-      <h3>KI-Objekterkennung <span id="ki-state" class="badge">inaktiv</span> <span id="ki-model-state" class="badge ok">bereit</span></h3>
+      <h3>KI-Objekterkennung <span id="ki-state" class="badge">inaktiv</span> <span id="ki-model-state" class="badge ok">bereit</span> <span id="ki-capacity" class="badge muted" title="Parallele KI-Instanzen">–</span></h3>
       <div class="ki-controls">
         <label>Confidence <input type="number" id="ki-conf" value="0.4" min="0.05" max="0.95" step="0.05"></label>
         <label>Cooldown <input type="number" id="ki-cool" value="5" min="1" step="1"> s</label>
@@ -1220,8 +1220,24 @@ async function kiInit() {
       badge.textContent = kiState.modelReady ? "bereit" : "kein Modell";
       badge.className = "badge " + (kiState.modelReady ? "ok" : "err");
     }
+    kiRenderCapacity(st.capacity);
     kiRefresh();
   } catch (e) { /* Panel evtl. nicht vorhanden */ }
+}
+
+// Multi-KI-Kapazität (8.11.): "2/4 aktiv" + fairer Threadanteil.
+// Ohne das ist das Limit blind — man sieht nicht, warum ein Start
+// abgelehnt wird (429) oder warum bei vielen Kameras alles langsamer wird.
+function kiRenderCapacity(cap) {
+  const el = $("ki-capacity");
+  if (!el || !cap) return;
+  el.textContent = `${cap.running}/${cap.max_concurrent} aktiv`;
+  el.title = `KI-Instanzen: ${cap.running} von max. ${cap.max_concurrent}\n` +
+    `CPU-Budget: ${cap.cpu_budget} von ${cap.cpu_count} Kernen\n` +
+    `Threads je Kamera aktuell: ${cap.thread_share_now}\n` +
+    `Freie Plätze: ${cap.free_slots}`;
+  el.className = "badge " +
+    (cap.free_slots > 0 ? "ok" : "err");
 }
 
 async function kiDrawOverlay() {
@@ -1288,10 +1304,14 @@ async function kiRefresh() {
     return;
   }
   try {
-    const [st, evs] = await Promise.all([
+    const [st, evs, gst] = await Promise.all([
       api("GET", `/api/cameras/${state.selected}/ki/status`),
       api("GET", `/api/ki/events?cam_id=${state.selected}&limit=20`),
+      // Kapazität ist global (nicht pro Kamera) — nur hier aktuell halten,
+      // damit das Badge nach Start/Stop einer beliebigen Kamera stimmt.
+      api("GET", "/api/ki/status"),
     ]);
+    kiRenderCapacity(gst.capacity);
     const stateEl = $("ki-state");
     if (stateEl) {
       stateEl.textContent = st.running ? "läuft" : "inaktiv";

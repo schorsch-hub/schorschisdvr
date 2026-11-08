@@ -45,6 +45,13 @@ CONFIG_PATH = Path(os.environ.get("CONFIG_PATH", BASE_DIR / "config.json"))
 RECORDINGS_DIR = Path(os.environ.get("RECORDINGS_DIR", BASE_DIR.parent / "recordings"))
 MAX_WIDTH = int(os.environ.get("STREAM_MAX_WIDTH", "1280"))
 
+# Multi-KI (8.11.): Wie viele Kameras dürfen gleichzeitig inferenzieren.
+# Default = Kerne, denn jede KI-Instanz braucht mindestens 1 Inferenz-Thread.
+# CPU_BUDGET (Env KI_CPU_BUDGET) teilt die Threads fair auf — steht es unter
+# der Kernzahl, bleibt Reserve für MJPEG-Relay und Web-UI.
+KI_CPU_BUDGET = int(os.environ.get("KI_CPU_BUDGET", os.cpu_count() or 2))
+KI_MAX_CONCURRENT = int(os.environ.get("KI_MAX_CONCURRENT", KI_CPU_BUDGET))
+
 # MJPEG-Watchdog-Schwellen (8.11.). Defaults passen zum Dauerbetrieb;
 # per Env kurzfristig absenkbar — z. B. STALL_TIMEOUT_S=6 für einen
 # E2E-Beweis, ohne erst deploien zu müssen.
@@ -79,7 +86,9 @@ zone_store = ZoneStore(zones_dir=RECORDINGS_DIR / "zones")
 motion = MotionManager(recordings_dir=RECORDINGS_DIR, detector_width=640,
                       zone_store=zone_store)
 recorder = RecordingManager(recordings_dir=RECORDINGS_DIR)
-yolo_mgr = YoloManager(models_dir=BASE_DIR.parent / "models", detector_width=640)
+yolo_mgr = YoloManager(models_dir=BASE_DIR.parent / "models", detector_width=640,
+                       cpu_budget=KI_CPU_BUDGET,
+                       max_concurrent_ki=KI_MAX_CONCURRENT)
 
 
 async def on_motion_event(cam_id: str, coverage: float) -> None:
@@ -852,6 +861,10 @@ async def ki_status():
         "model_available": has_model,
         "classes": len(COCO_CLASSES),
         "running_cameras": [c for c in yolo_mgr.tasks if yolo_mgr.is_running(c)],
+        # Multi-KI-Kapazität (8.11.): Limit, Belegung, Threadverteilung.
+        # Ohne das ist das Limit blind — der Nutzer sieht nicht, warum ein
+        # Start abgelehnt wird.
+        "capacity": yolo_mgr.capacity(),
     }
 
 
@@ -867,6 +880,14 @@ async def ki_start(cam_id: str, payload: Optional[dict] = None):
         raise HTTPException(404, "Kamera nicht gefunden")
     if yolo_mgr.is_running(cam_id):
         return {"ok": True, "status": "already-running"}
+    # Multi-KI-Limit: nur ablehnen wenn wir nicht eh schon laufen
+    cap = yolo_mgr.capacity()
+    if cap["free_slots"] <= 0:
+        # Sauberes 429 statt stillem false — der Nutzer soll wissen, warum
+        raise HTTPException(429, (
+            f"KI-Limit erreicht ({cap['running']}/{cap['max_concurrent']} "
+            f"laufen). Stoppe erst eine andere Kamera "
+            f"oder erhöhe KI_MAX_CONCURRENT."))
     payload = payload or {}
     classes = payload.get("classes")
     tc = payload.get("trigger_classes")
