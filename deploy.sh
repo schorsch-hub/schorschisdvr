@@ -114,6 +114,8 @@ mapfile -t DEPLOY_FILES < <(
   echo "app/mediamtx.yml"
   echo "app/requirements.txt"
   echo "app/Dockerfile"
+  # Läuft im Container (Test-Fixture für Kamera 'kitest')
+  echo "teststream.sh"
 )
 # Duplikate entfernen + sortieren (find liefert app/start.sh doppelt, falls ...)
 mapfile -t DEPLOY_FILES < <(printf '%s\n' "${DEPLOY_FILES[@]}" | sort -u)
