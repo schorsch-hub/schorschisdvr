@@ -56,6 +56,17 @@ class Camera:
     # Letzte stderr-Zeilen des jeweiligen Prozesses (für Watchdog-Diagnose)
     mjpeg_stderr_tail: Optional[str] = None
     hls_stderr_tail: Optional[str] = None
+    # Stall-Erkennung (8.11.): wann kam zuletzt ein Frame vom ffmpeg, und
+    # wann hat zuletzt ein Client zugeguckt. Siehe _watchdog().
+    last_frame_at: Optional[float] = None
+    client_seen_at: Optional[float] = None
+    # Anzahl offener MJPEG-Verbindungen. Entscheidend für den Watchdog:
+    #   active_clients > 0 + kein Frame  → Kamera hängt, NEUSTART (lohnt sich)
+    #   active_clients == 0              → keiner schaut zu, FREIGEBEN
+    # Ohne diesen Zähler würde ein suspendierter Tab (Laptop-Deckel zu, aber
+    # Verbindung offen) als "Kamera hängt" fehlgedeutet → sinnloser
+    # Restart-Churn, und die Kamere irgendwann "voll".
+    active_clients: int = 0
 
 
 def _ffmpeg_path() -> str:
@@ -139,6 +150,8 @@ class CameraManager:
     def __init__(self, recordings_dir: Path, max_width: int = 1280,
                  watchdog_max_restarts: int = 0,
                  watchdog_backoff_max_s: float = 30.0,
+                 stall_timeout_s: float = 30.0,
+                 idle_no_client_s: float = 60.0,
                  hls_segment_time: int = 2,
                  hls_window_segments: int = 30):
         self.cameras: Dict[str, Camera] = {}
@@ -159,6 +172,15 @@ class CameraManager:
         self._start_locks: Dict[str, asyncio.Lock] = {}
         self.watchdog_max_restarts = watchdog_max_restarts   # 0 = unbegrenzt
         self.watchdog_backoff_max_s = watchdog_backoff_max_s
+        # Stall-Schwelle: kommt in diesem Zeitraum kein Frame mehr, gilt der
+        # Stream als hängend (Kamera schweigt / TCP halb offen) und wird
+        # neu gestartet. Prozess-Tod hat der Watchdog schon immer erkannt —
+        # dieser Fall blieb bisher liegen (wait() kehrt nie zurück).
+        self.stall_timeout_s = max(5.0, float(stall_timeout_s))
+        # Ohne Client wird der Stream nach dieser Zeit beendet: niemand liest
+        # die stdout-Pipe, ffmpeg blockiert nach 64 KB und hält trotzdem die
+        # Kamera-Verbindung. Genau dieses Muster war am 8.11. der Zombie.
+        self.idle_no_client_s = max(10.0, float(idle_no_client_s))
         # HLS: Segmentlänge + DVR-Fenster (Segmente x Segmentlänge)
         self.hls_segment_time = max(1, int(hls_segment_time))
         self.hls_window_segments = max(3, int(hls_window_segments))
@@ -287,6 +309,12 @@ class CameraManager:
             cam.mjpeg_process = proc
             cam.state = StreamState.RUNNING
             cam.started_at = time.time()
+            # Stall/Idle-Buchhaltung zurücksetzen: ab jetzt gilt wieder
+            # "gerade erst gestartet". last_frame_at=None heißt "noch kein
+            # Frame gesehen" — der Watchdog wartet dann stall_timeout_s ab
+            # ERNSTEM ersten Frame, bevor er einen Stall meldet.
+            cam.last_frame_at = None
+            cam.client_seen_at = None
             # stderr MUSS gelesen werden: wird die Pipe nicht geleert, vollläuft
             # der 64-KB-Puffer, ffmpeg blockiert auf write() und proc.wait()
             # kehrt nie zurück. Das war am 8.11. die Ursache dafür, dass POST
@@ -352,6 +380,13 @@ class CameraManager:
         Backoff: restart_count 0 -> 1s, 1 -> 2s, 2 -> 4s, … max
         watchdog_backoff_max_s. Zähler resets nach 60s stabilem Lauf
         (nur dauerhafte Störungen eskalieren).
+
+        Drei Abbruch-Arten (Polling statt blockierendem wait()):
+          1. Prozess tot        → returncode gesetzt
+          2. Stream hängt       → kein Frame seit stall_timeout_s
+                                   (Kamera schweigt, TCP halb offen)
+          3. Niemand schaut zu  → kein Client seit idle_no_client_s
+                                   → Stream wird beendet, nicht neu gestartet
         """
         cam = self.get_camera(cam_id)
         if not cam:
@@ -366,8 +401,48 @@ class CameraManager:
                     await self._spawn_mjpeg(cam_id)
                     await asyncio.sleep(1)
                     continue
-                # Warten auf Prozessende
-                await proc.wait()
+                # Warten auf Abbruch — aber NICHT blockierend.
+                # await proc.wait() erkennt nur den Tod: eine hängende Kamera
+                # (schweigt, TCP halb offen) lässt den Prozess leben, wait()
+                # kehrt nie zurück, das Bild steht für immer. Deshalb pollen.
+                abbruch = None                      # None | tod | stall | idle
+                while True:
+                    if proc.returncode is not None:
+                        abbruch = "tod"
+                        break
+                    jetzt = time.time()
+                    if (cam.last_frame_at is not None and
+                            jetzt - cam.last_frame_at > self.stall_timeout_s):
+                        # Kein Frame heißt NICHT automatisch "Kammera hängt":
+                        # ist gar kein Client verbunden, liegt es daran dass
+                        # NIEMAND die stdout-Pipe liest (ffmpeg blockiert nach
+                        # 64 KB). Das regelt der Idle-Pfad — hier nicht
+                        # doppelt behandeln.
+                        if cam.active_clients > 0:
+                            abbruch = "stall"
+                            break
+                        if (cam.client_seen_at is not None and
+                                jetzt - cam.client_seen_at > self.idle_no_client_s):
+                            abbruch = "idle"
+                            break
+                    await asyncio.sleep(2.0)
+
+                # Fall 3: niemand schaut zu → Kamera freigeben, kein Restart.
+                # Der ffmpeg würde sonst bei voller stdout-Pipe (64 KB, keiner
+                # liest) blockieren und die Verbindung trotzdem halten — genau
+                # dieses Zombie-Muster lag am 8.11. drei Tage lang an der .59.
+                if abbruch == "idle":
+                    logger.info("Watchdog %s: kein Client seit %.0fs — "
+                                "Stream beendet, Kamera freigegeben",
+                                cam_id, time.time() - cam.client_seen_at)
+                    # NICHT stop_mjpeg() aufrufen: das macht cancel()+await
+                    # auf DIESEN Task → RuntimeError ("Task cannot await on
+                    # itself"), Kill und Drain dahinter würden nie laufen und
+                    # der ffmpeg bliebe als Zombie hängen. Genau das soll die
+                    # Idle-Freigabe ja verhindern. Direkt freigeben statt.
+                    self._watchdog_wanted[cam_id] = False
+                    await self._cleanup_mjpeg(cam_id)
+                    return
                 # Gewollt gestoppt? -> Schleife beenden
                 if not self._watchdog_wanted.get(cam_id, False):
                     logger.info("Watchdog %s: Stopp gewollt, beendet", cam_id)
@@ -387,15 +462,10 @@ class CameraManager:
                     logger.error("Watchdog %s: %s", cam_id, cam.error)
                     self._watchdog_wanted[cam_id] = False
                     return
-                # stderr für Diagnose sam
-                err_txt = ""
-                try:
-                    if proc.stderr:
-                        err = await asyncio.wait_for(proc.stderr.read(), 2)
-                        if err:
-                            err_txt = err.decode(errors="replace")[:200].strip()
-                except Exception:
-                    pass
+                # Diagnose: den Tail lesen, den _drain_stderr ständig pflegt.
+                # NICHT selbst proc.stderr.read() — das konkurriert mit dem
+                # Drain-Task um dieselbe Pipe und beide stehlen sich Zeilen.
+                err_txt = (cam.mjpeg_stderr_tail or "").strip()
                 delay = min(2 ** (count - 1), int(self.watchdog_backoff_max_s))
                 cam.state = StreamState.CONNECTING
                 cam.error = f"Stream abgebrochen (rc={proc.returncode}), Neustart in {delay}s"
@@ -403,6 +473,16 @@ class CameraManager:
                     "Watchdog %s: ffmpeg beendet rc=%s%s — Neustart #%d in %ds",
                     cam_id, proc.returncode,
                     f" ({err_txt})" if err_txt else "", count, delay)
+                # Stall: der Prozess lebt, liefert aber nichts. Er MUSS
+                # weg, sonst belegt weiter die Kamera-Verbindung. Kill ohne
+                # Watchdog-Abschaltung (_kill_mjpeg_process, nicht stop_mjpeg).
+                if abbruch == "stall":
+                    logger.warning("Watchdog %s: kein Frame seit %.0fs "
+                                   "(Schwelle %.0fs) — kill + Neustart",
+                                   cam_id,
+                                   time.time() - cam.last_frame_at,
+                                   self.stall_timeout_s)
+                    await self._kill_mjpeg_process(cam_id)
                 await asyncio.sleep(delay)
                 ok = await self._spawn_mjpeg(cam_id)
                 if ok:
@@ -423,6 +503,21 @@ class CameraManager:
                 await wd
             except asyncio.CancelledError:
                 pass
+        await self._cleanup_mjpeg(cam_id)
+
+    async def _cleanup_mjpeg(self, cam_id: str) -> None:
+        """Prozess killen + Drain beenden — OHNE den Watchdog anzufassen.
+
+        Bewusst aufgeteilt von stop_mjpeg(): der Watchdog selbst ruft das im
+        Idle-Pfad auf. stop_mjpeg() würde cancel()+await auf den EIGENEN
+        Task machen → RuntimeError, und Kill/Drain dahinter würden nie
+        laufen (Zombie-ffmpeg bleibt hängen).
+
+        Wichtig Reihenfolge: Kill VOR dem Drain-Abräumen, sonst endet der
+        Drain erst wenn die Pipe zufällt (was bei hängendem ffmpeg nie
+        passiert).
+        """
+        cam = self.get_camera(cam_id)
         if cam and cam.mjpeg_process and cam.mjpeg_process.returncode is None:
             try:
                 pid = cam.mjpeg_process.pid
@@ -435,14 +530,13 @@ class CameraManager:
                 #    PID existierte nicht mehr, wait() kehrte trotzdem nicht
                 #    zurück). Ein blockierendes wait() im Handler = der
                 #    POST dauert 5s = für den Nutzer "kaputt".
-                logger.info("Stop-MJPEG %s: PID %s gekillt", cam.name, pid)
+                logger.info("Cleanup-MJPEG %s: PID %s gekillt", cam.name, pid)
             except ProcessLookupError:
                 pass
             except Exception as exc:
-                logger.warning("Stop-MJPEG %s: %s", cam.name, exc)
+                logger.warning("Cleanup-MJPEG %s: %s", cam.name, exc)
         if cam:
             cam.mjpeg_process = None
-            cam.mjpeg_stderr_tail = None
             # Drain-Task explizit beenden (er würde auf EOF alleine enden,
             # aber so ist der Zeitpunkt definiert statt irgendwann später)
             drain = cam.mjpeg_drain
@@ -453,8 +547,76 @@ class CameraManager:
                     await drain
                 except asyncio.CancelledError:
                     pass
+            cam.mjpeg_stderr_tail = None
             if cam.hls_process is None:
                 cam.state = StreamState.STOPPED
+
+    async def _kill_mjpeg_process(self, cam_id: str) -> None:
+        """NUR den Prozess töten, Watchdog-Logik bleibt intakt.
+
+        Anders als stop_mjpeg(): _watchdog_wanted bleibt True und der
+        Watchdog-Task läuft weiter. Genau das braucht der Stall-Pfad — der
+        hängende Prozess muss weg, der Neustart soll aber der laufende
+        Watchdog erledigen (nicht ein zweiter, konkurrierender Start).
+        """
+        cam = self.get_camera(cam_id)
+        if cam and cam.mjpeg_process:
+            proc = cam.mjpeg_process
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            except Exception as exc:
+                logger.warning("Kill-MJPEG %s: %s", cam.name, exc)
+            cam.mjpeg_process = None
+            cam.last_frame_at = None
+            # stderr-Drain beenden (Prozess ist tot, Pipe kommt auf EOF)
+            drain = cam.mjpeg_drain
+            cam.mjpeg_drain = None
+            if drain and not drain.done():
+                drain.cancel()
+                try:
+                    await drain
+                except asyncio.CancelledError:
+                    pass
+
+    def note_client_seen(self, cam_id: str) -> None:
+        """Client hat sich gemeldet — hält den Stream am Leben (Idle-Schutz)."""
+        cam = self.get_camera(cam_id)
+        if cam:
+            cam.client_seen_at = time.time()
+
+    def client_connect(self, cam_id: str) -> None:
+        """MJPEG-Verbindung geöffnet. Zähler hoch + Idle-Schutz starten."""
+        cam = self.get_camera(cam_id)
+        if cam:
+            cam.active_clients += 1
+            cam.client_seen_at = time.time()
+
+    def client_disconnect(self, cam_id: str) -> None:
+        """MJPEG-Verbindung geschlossen. Zähler runter (nie negativ)."""
+        cam = self.get_camera(cam_id)
+        if cam and cam.active_clients > 0:
+            cam.active_clients -= 1
+            # Wichtig: client_seen_at auf JETZT setzen. Sonst könnte der
+            # Watchdog den Stream als idle halten obwohl gerade eben noch j
+            # und zuguckt hat. „Losgelassen“ heißt: Frist beginnt ab jetzt.
+            cam.client_seen_at = time.time()
+
+    def mjpeg_wanted(self, cam_id: str) -> bool:
+        """Ist der Stream SOLL-Zustand? (Gewollt, nicht nur zufällig lebendig.)
+
+        Der MJPEG-Generator braucht das: Wenn der Watchdog den Stream wegen
+        Idle beendet hat oder jemand Stop gedrückt hat, soll die Verbindung
+        schließen statt endlos auf einen Neustart zu warten.
+        """
+        return bool(self._watchdog_wanted.get(cam_id, False))
+
+    def note_frame(self, cam_id: str) -> None:
+        """Ein Frame wurde ausgeliefert — reset des Stall-Timers."""
+        cam = self.get_camera(cam_id)
+        if cam:
+            cam.last_frame_at = time.time()
 
     def watchdog_status(self, cam_id: str) -> dict:
         """Status für API/UI: läuft, Restarts, letzter Fehler."""
