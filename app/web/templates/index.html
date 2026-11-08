@@ -1560,7 +1560,12 @@ async function autoSelectStream(camId) {
   stopView();
   ph.style.display = "block";
   ph.textContent = `${cam ? cam.name : camId} — Stream wird gestartet…`;
-  viewStream = { cam: camId, kind: "mjpeg", at: Date.now(), pending: true };
+  // LOKALE Referenz statt globalem Zugriff: ein anderer Klick kann
+  // zwischenzeitlich stopView() aufrufen (viewStream = null). Der globale
+  // Zugriff warf dann "Cannot set properties of null (setting 'pending')"
+  // und legte den Rest des Handlers lahm. Identitäts-Check statt Rate.
+  const myView = { cam: camId, kind: "mjpeg", at: Date.now(), pending: true };
+  viewStream = myView;
   img.style.display = "block";              // altes Bild blieb sonst sichtbar
   img.alt = "Stream wird gestartet…";
 
@@ -1578,7 +1583,9 @@ async function autoSelectStream(camId) {
   ph.style.display = "none";
   img.alt = "Kein Stream aktiv";
   img.src = `/api/cameras/${camId}/mjpeg?t=${Date.now()}`;
-  viewStream.pending = false;
+  // Nur MEIN Objekt zurückschreiben — hat inzwischen ein anderer Klick
+  // stopView() gemacht, gehört viewStream nicht mehr mir (siehe oben).
+  if (viewStream === myView) myView.pending = false;
 
   // 4) Ehrlicher Check: kommt wirklich ein Bild? (kein stilles Schwarzbild)
   setTimeout(() => {
