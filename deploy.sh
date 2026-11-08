@@ -38,6 +38,22 @@ BACKUP_BASE="${BACKUP_BASE:-/tmp/schorschisdvr-deploy-backup}"
 
 export SUDO_ASKPASS="${SUDO_ASKPASS:-/home/tecci/.openclaw/scripts/sudo-askpass.sh}"
 
+# Docker braucht auf diesem Host sudo (Socket gehört root). Als Funktion
+# gekapselt, damit jeder docker-Aufruf unten (ps/cp/exec) automatisch sudo
+# nutzt — sonst scheitert Stufe 3 mit "permission denied" auf dem Socket.
+if [ -n "${SCHORSCHISDVR_DOCKER_SUDO:-1}" ]; then
+  if ! docker ps >/dev/null 2>&1; then
+    # ACHTUNG (aus dem Ernstfall gelernt, zwei Fehlversuche):
+    #   1) 'sudo -A docker ...'      → Endlosrekursion: 'docker' zeigt in der
+    #                                 Funktion wieder auf die Funktion.
+    #   2) 'sudo -A command docker'  → 'command' ist ein SHELL-BUILTIN, das
+    #                                 /usr/bin/sudo als externes Programm
+    #                                 nicht kennt → "command not found".
+    # Deshalb: absoluter Pfad zum Binary.
+    docker() { sudo -A /usr/bin/docker "$@"; }
+  fi
+fi
+
 DRY_RUN=0
 NO_COMMIT=0
 COMMIT_MSG=""
@@ -67,6 +83,18 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+
+# Host-Layout : app/camera/…, app/web/…, app/start.sh, app/Dockerfile …
+# Container    : camera/…,  web/…,  start.sh, Dockerfile … (KEIN app/-Prefix!)
+# Ohne dieses Mapping scheitert jeder docker cp mit "no such file or directory".
+# Ernstfall-Fund: das Skript behauptete 19 fehlgeschlagene Kopien, weil es
+# app/web/static/style.css im Container suchte — dort liegt web/static/style.css.
+host_to_remote() {
+  case "$1" in
+    app/*) echo "$REMOTE_DIR/${1#app/}" ;;
+    *)     echo "$REMOTE_DIR/$1" ;;
+  esac
+}
 
 DEPLOY_START=$(date +%s)
 
@@ -193,7 +221,7 @@ BACKED_UP=0
 for f in "${DEPLOY_FILES[@]}"; do
   [ -f "$f" ] || continue
   mkdir -p "$BACKUP_DIR/$(dirname "$f")"
-  if docker cp "$CONTAINER:$REMOTE_DIR/$f" "$BACKUP_DIR/$f" >/dev/null 2>&1; then
+  if docker cp "$CONTAINER:$(host_to_remote "$f")" "$BACKUP_DIR/$f" >/dev/null 2>&1; then
     BACKED_UP=$((BACKED_UP+1))
   fi
 done
@@ -213,16 +241,15 @@ COPIED=0; SKIPPED=0; FAILED=0
 for f in "${DEPLOY_FILES[@]}"; do
   [ -f "$f" ] || continue
   LOCAL_MD5=$(md5sum "$f" | awk '{print $1}')
-  REMOTE_MD5=$(docker exec "$CONTAINER" md5sum "$REMOTE_DIR/$f" 2>/dev/null | awk '{print $1}')
+  REMOTE_MD5=$(docker exec "$CONTAINER" md5sum "$(host_to_remote "$f")" 2>/dev/null | awk '{print $1}')
   if [ "$LOCAL_MD5" = "$REMOTE_MD5" ]; then
     SKIPPED=$((SKIPPED+1))
     continue
   fi
-  mkdir -p "$(dirname "$f")"
-  if docker cp "$f" "$CONTAINER:$REMOTE_DIR/$f" >/dev/null 2>&1; then
+  if docker cp "$f" "$CONTAINER:$(host_to_remote "$f")" >/dev/null 2>&1; then
     COPIED=$((COPIED+1))
   else
-    fail "Kopie fehlgeschlagen: $f"
+    fail "Kopie fehlgeschlagen: $f → $(host_to_remote "$f")"
     FAILED=$((FAILED+1))
   fi
 done
@@ -271,7 +298,7 @@ MISMATCH=0
 for f in "${DEPLOY_FILES[@]}"; do
   [ -f "$f" ] || continue
   L=$(md5sum "$f" | awk '{print $1}')
-  R=$(docker exec "$CONTAINER" md5sum "$REMOTE_DIR/$f" 2>/dev/null | awk '{print $1}')
+  R=$(docker exec "$CONTAINER" md5sum "$(host_to_remote "$f")" 2>/dev/null | awk '{print $1}')
   if [ -n "$R" ] && [ "$L" != "$R" ]; then
     fail "Abweichung: $f (lokal $L / container $R)"
     MISMATCH=$((MISMATCH+1))
@@ -309,7 +336,7 @@ fi
 RESTORED=0
 for f in "${DEPLOY_FILES[@]}"; do
   [ -f "$BACKUP_DIR/$f" ] || continue
-  if docker cp "$BACKUP_DIR/$f" "$CONTAINER:$REMOTE_DIR/$f" >/dev/null 2>&1; then
+  if docker cp "$BACKUP_DIR/$f" "$CONTAINER:$(host_to_remote "$f")" >/dev/null 2>&1; then
     RESTORED=$((RESTORED+1))
   else
     fail "Restore fehlgeschlagen: $f"
