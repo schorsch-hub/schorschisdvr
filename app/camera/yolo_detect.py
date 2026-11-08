@@ -240,7 +240,7 @@ class YoloManager:
 
     def capacity(self) -> dict:
         """Zustand für API/UI: Limit, Belegung, Threadverteilung."""
-        running = len(self.tasks)
+        running = self.running_count()   # echt laufende, nicht Dict-Einträge
         return {
             "running": running,
             "max_concurrent": self.max_concurrent_ki,
@@ -253,6 +253,38 @@ class YoloManager:
     def is_running(self, cam_id: str) -> bool:
         t = self.tasks.get(cam_id)
         return bool(t and not t.done())
+
+    def running_count(self) -> int:
+        """WIRKLICH laufende Instanzen (nicht nur Dict-Einträge).
+
+        Live-Bugfund 8.11.: capacity/limit nutzten len(self.tasks) — das
+        zählt auch EREIGNISLOS beendete Loops. Eine Kamera, deren ffmpeg
+        starb (Kamera offline), hinterliess einen erledigten Task im Dict.
+        Drei solcher Leichen belegten das Limit, obwohl nichts lief:
+        "laeuft: 2/4" bei running_cameras:['kitest'].\
+        """
+        return sum(1 for t in self.tasks.values() if not t.done())
+
+    def _prune_tasks(self) -> int:
+        """Erledigte Task-Einträge entfernen (self.taps und veraltete
+        Prozess-/Detektor-Reste damit). Gibt Anzahl der Aufgeraeumten
+        zurueck. Aufgabe des Aufrufs ist, dass der Dict sauber bleibt —
+        sonst reisst bei jedem Neustart-Zyklus die Luecke weiter auf.
+        """
+        tot = [c for c, t in self.tasks.items() if t.done()]
+        for c in tot:
+            self.tasks.pop(c, None)
+            self.detectors.pop(c, None)
+            # Prozess nur killen wenn er wirklich noch lebt — sonst wäre
+            # das Aufraeumen gefaehrlicher als das Liegenlassen.
+            p = self.processes.get(c)
+            if p is not None and getattr(p, "returncode", None) is None:
+                try:
+                    p.kill()
+                except Exception:
+                    pass
+            self.processes.pop(c, None)
+        return len(tot)
 
     def configure(self, cam_id: str, conf: float = 0.4,
                   classes: Optional[List[str]] = None,
@@ -285,10 +317,21 @@ class YoloManager:
     async def start(self, cam_id: str, rtsp_url: str, config: dict) -> bool:
         if self.is_running(cam_id):
             return False
+        # Tote Einträge loswerden, BEVOR gezählt wird: ein KI-Loop, der
+        # wegen toter Kamera endete, hinterlässt sonst einen erledigten
+        # Task im Dict. Ohne das Aufräumen reisst die Lücke bei jedem
+        # Neustart-Zyklus weiter auf (und Detektoren/Prozesse bleiben als
+        # Reste liegen). running_count() ist zusätzlich die ehrliche Zahl.
+        aufgeraeumt = self._prune_tasks()
+        if aufgeraeumt:
+            logger.info("KI: %d tote Task(s) aufgeräumt", aufgeraeumt)
         # Multi-KI-Limit: Lieber klar ablehnen als die Box überbuchen.
-        if len(self.tasks) >= self.max_concurrent_ki:
+        # running_count() (nicht len(tasks)) — erledigte Loops zählen nicht
+        # mit, sonst blocken tote Kamera-Einträge das Limit.
+        running = self.running_count()
+        if running >= self.max_concurrent_ki:
             logger.warning("KI-Start %s abgelehnt: Limit erreicht (%d/%d)",
-                           cam_id, len(self.tasks), self.max_concurrent_ki)
+                           cam_id, running, self.max_concurrent_ki)
             return False
         cfg = self.configure(
             cam_id,
@@ -302,7 +345,10 @@ class YoloManager:
             logger.error("KI-Modell fehlt: %s", self.model_path)
             return False
         # Faire Thread-Zuteilung: inklusive der KAMERA, die jetzt dazukommt.
-        threads = self._thread_share(len(self.tasks) + 1)
+        # Aufruft _thread_share mit running_count()+1; die Methode entfernt
+        # zusätzlich alles Tote, damit die Zaeinteilung nicht auf einem
+        # veralteten Stand beruht.
+        threads = self._thread_share(running + 1)
         try:
             det = YoloDetector(
                 str(self.model_path), input_size=640,
@@ -335,7 +381,7 @@ class YoloManager:
         # asyncio-Task wie im Motion-Modul
         self.tasks[cam_id] = asyncio.create_task(self._loop(cam_id, cfg))
         logger.info("KI-Detektion gestartet: %s (%d Threads, %d/%d aktiv)",
-                    cam_id, threads, len(self.tasks), self.max_concurrent_ki)
+                    cam_id, threads, self.running_count(), self.max_concurrent_ki)
         return True
 
     async def stop(self, cam_id: str) -> None:
