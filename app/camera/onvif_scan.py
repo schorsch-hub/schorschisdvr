@@ -183,32 +183,63 @@ async def discover_multicast(timeout: float = 4.0) -> Dict[str, Nvt]:
 
 
 async def port_probe(subnet: str, ports=ONVIF_PORTS,
-                     timeout: float = 0.8) -> List[str]:
-    """Paralleler TCP-Scan: alle Hosts mit offenem ONVIF-Port."""
+                     timeout: float = 1.2,
+                     retry_timeout: float = 3.0) -> List[str]:
+    """Paralleler TCP-Scan: alle Hosts mit offenem ONVIF-Port.
+
+    Zwei Phasen (9.11., Flakiness-Fund): Phase 1 prüft alle Hosts mit
+    kurzem Timeout. Was dabei nur ZEITLICH ausfällt, ist ein Vielleicht —
+    P2P-Kameras (die .59/.61 hier) nehmen Verbindungen manchmal erst nach
+    >1s an. „Connection refused" ist dagegen ein sicheres „hier ist kein
+    Dienst" und wird NICHT wiederholt. Genau dieser Unterschied war der
+    Bug: Der Scan fand mal die .59, mal die .61, mal keine der beiden
+    (immer 4 von 5 Hosts, wechselnd welche) — im live-Betrieb sah das aus
+    wie Zufall, war aber ein 0,8-s-Fenster, das mal passte und mal nicht.
+    """
     net = ipaddress.ip_network(subnet, strict=False)
     hosts = [str(h) for h in net.hosts()]
-    sem = asyncio.Semaphore(120)
+    sem = asyncio.Semaphore(150)
 
-    async def check(ip, port):
+    async def check(ip: str, port: int, t: float):
+        """Gibt (ip, status) — status: offen | refused | timeout."""
         async with sem:
             try:
-                fut = asyncio.open_connection(ip, port)
-                reader, writer = await asyncio.wait_for(fut, timeout)
+                reader, writer = await asyncio.wait_for(
+                    asyncio.open_connection(ip, port), t)
                 writer.close()
                 try:
                     await writer.wait_closed()
                 except Exception:
                     pass
-                return ip
-            except Exception:
-                return None
+                return ip, "offen"
+            except (ConnectionRefusedError, ConnectionResetError):
+                return ip, "refused"
+            except asyncio.TimeoutError:
+                return ip, "timeout"
 
+    # --- Phase 1: alles mit kurzem Timeout ---
     hits: set = set()
-    tasks = [check(ip, p) for ip in hosts for p in ports]
-    for coro in asyncio.as_completed(tasks):
-        r = await coro
-        if r:
-            hits.add(r)
+    unsicher: List[str] = []
+    for coro in asyncio.as_completed(
+            [check(ip, p, timeout) for ip in hosts for p in ports]):
+        ip, status = await coro
+        if status == "offen":
+            hits.add(ip)
+        elif status == "timeout":
+            unsicher.append(ip)
+
+    # --- Phase 2: nur die Zeitausfälle, mit längerem Timeout ---
+    # Doppelte IPs sind okay: die Ergebnismenge dedupt.
+    if unsicher:
+        logger.info("port_probe: %d Hosts mit Timeout — zweite Chance "
+                    "(%.1fs)", len(set(unsicher)), retry_timeout)
+        for coro in asyncio.as_completed(
+                [check(ip, p, retry_timeout)
+                 for ip in set(unsicher) for p in ports]):
+            ip, status = await coro
+            if status == "offen":
+                hits.add(ip)
+
     return sorted(hits, key=lambda i: ipaddress.ip_address(i))
 
 
