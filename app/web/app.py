@@ -858,14 +858,37 @@ async def onvif_probe_paths(payload: dict):
 
     urls = _rtsp_candidates(ip, user, passwd)
     gefunden: List[dict] = []
-    for url in urls:
-        v = await _verify_rtsp(url, timeout=8.0)
-        if v.get("ok"):
-            gefunden.append({"rtsp_url": url, "stream": v.get("stream")})
-            if len(gefunden) >= 5:
-                break
-    return {"ok": bool(gefunden), "versucht": len(urls),
-            "candidates": gefunden}
+    geprueft = 0
+
+    # PARALLEL mit frühem Abbruch. Hintereinander wären das bei 45 Kandidaten
+    # und bis ~12s Timeout bis zu 9 Minuten Wartezeit im UI — fühlt sich an
+    # wie ein Hänger (Lektion aus dem Stream-Fix: eine Uhr, die stillsteht,
+    # ist für den Nutzer ein Bug). Semaphore begrenzt die Last, as_completed
+    # liefert die ersten Treffer in Sekunden, und sobald 5 da sind: Schluss.
+    sem = asyncio.Semaphore(8)
+
+    async def _eins(url: str):
+        async with sem:
+            return url, await _verify_rtsp(url, timeout=8.0)
+
+    aufgaben = [asyncio.create_task(_eins(u)) for u in urls]
+    try:
+        for coro in asyncio.as_completed(aufgaben):
+            url, v = await coro
+            geprueft += 1
+            if v.get("ok"):
+                gefunden.append({"rtsp_url": url, "stream": v.get("stream")})
+                if len(gefunden) >= 5:
+                    break
+    finally:
+        # Nie fertig werdende Tasks canceln — sonst laufen ffprobe-Prozesse
+        # und Executor-Slots weiter, obwohl die Antwort längst raus ist.
+        for t in aufgaben:
+            if not t.done():
+                t.cancel()
+
+    return {"ok": bool(gefunden), "versucht": geprueft,
+            "kandidaten": len(urls), "candidates": gefunden}
 
 
 @app.post("/api/onvif/scan")
