@@ -95,6 +95,55 @@ die Auth verlangt.
 
 ---
 
+## 📌 Offen: Install- / Uninstall-Script
+
+**Wunsch (Mike, 9.11.):** Ein Script, das das Projekt sauber aufsetzt und
+wieder zurückbaut.
+
+### Befund vor dem Schreiben (live geprüft, 9.11. ~03:10)
+
+| Was | Zustand | Konsequenz fürs Script |
+|---|---|---|
+| `app/requirements.txt` | 4 Pakete (fastapi, uvicorn, Jinja2, aiofiles) | **Unvollständig.** Die App braucht außerdem `cv2`, `numpy`, `onnxruntime`, `websockets` (ONVIF), `pillow`? — Install darf sich nicht auf diese Datei verlassen |
+| mediamtx | 33-MB-Binary + 16-MB-Tar im **Container**, nicht im Repo | Beim Install: von GitHub-Releases ziehen (Version pinnen!) |
+| KI-Modell | `yolo11n.onnx` (10,9 MB, Opset 22) + `yolo11n_opset21.onnx` (10,7 MB) im **Container**, nicht im Repo | onnxruntime 1.19 kann nur Opset 21 → **Konvertierung ist Pflicht**, nicht optional |
+| ffmpeg / ffprobe | System-Abhängigkeit, nicht per pip | Install muss `apt`-Prüfung machen, sonst scheitert der erste Stream |
+| Venv | nutzt das Container-Venv `/opt/venv-a0` | Install-Script darf kein eigenes anlegen — oder bewusst unterscheiden Container vs. Host |
+| Config + Aufnahmen | `config.json` + `recordings/` sind **Nutzerdaten** | Uninstall muss fragen: löschen oder behalten? |
+
+### Stolpersteine, die aus der Projektgeschichte bekannt sind
+
+- **Opset-Konvertierung ist der klassische Stolz.** Wer nur
+  `pip install` + Modell-Kopie macht, bekommt beim ersten Start einen
+  laden Fehler statt einer Kamera. Weg steht in MEMORY.md
+  (`onnx` Paket + `version_converter.convert_version(model, 21)`).
+- **OpenCV kann YOLO11 nicht importieren** (Concat-Node-Fehler) →
+  onnxruntime statt `cv2.dnn`, sonst läuft der KI-Pfad nicht.
+- **ffprobe-Prüfung beim ersten Stream** — ein Install ohne echte Kamera
+  ist nicht verifiziert. Abnahme braucht Hardware (gleiche Lektion wie
+  ONVIF: `testsrc` reicht nicht).
+
+### Was das Script leisten sollte
+
+**Install:** Voraussetzungen prüfen (ffmpeg, python, venv) → Abhängigkeiten
+richtig installieren → mediamtx beschaffen (gepinnte Version) → Modell
+beschaffen **und konvertieren** → Verzeichnisse anlegen → ersten
+Health-Check fahren. Jeder Schritt mit sprechendem Fehler statt
+traceback.
+
+**Uninstall:** erst **alle** laufenden Prozesse stoppen (uvicorn,
+Watchdogs, KI-Loops, mediamtx, Test-Publisher) — sonst bleiben Waisen wie
+der 3-Tage-ffmpeg von vorgestern hängen → optional Aufnahmen/Config
+erhalten → auf Wunsch das Arbeitsverzeichnis mit weg.
+
+**Nebst der Ablage:** Im Container-Wurzelverzeichnis liegen Testskripte
+aus vergangenen Sessions (`qr_decode.py`, `ki_ui_test.py`,
+`accordion_test.py`, `playwright_shot.py`, `ki-e2e-test.sh` …). Uninstall
+kann die kennen oder das Aufräumen gleich mitanbieten — sie gehören nicht
+zum Inventar.
+
+---
+
 ## ✅ Erledigt (Überblick, Details in MEMORY.md + memory/)
 
 - RTSP-Streaming · Bewegungserkennung · Alarm-Aufzeichnung · Timeline ·
