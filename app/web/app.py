@@ -360,6 +360,16 @@ async def mjpeg_stream(cam_id: str):
                 # würde der Watchdog einen gesunden Stream für hängend
                 # halten und sinnlos neu starten.
                 manager.note_frame(cam_id)
+                # UND den Idle-Timer frisch halten — DAS war der Bug (9.11.):
+                # note_client_seen lief nur im Timeout-Zweig unten. Läuft der
+                # Stream (≈19 Frames/s), kommt der Timeout fast nie, stand der
+                # Idle-Timer seit dem Verbinden still → nach genau
+                # idle_no_client_s (60s) hat der Watchdog den Stream als
+                # "niemand schaut zu" freigegeben, WÄHREND der Nutzer zusah.
+                # Symptom: Stream stoppt nach ~62s. Ein aktiver Client ist der
+                # lebendigste Beweis für Anwesenheit — also hier, nicht nur im
+                # Timeout-Zweig.
+                manager.note_client_seen(cam_id)
                 yield (
                     b"--" + boundary.encode() + b"\r\n"
                     b"Content-Type: image/jpeg\r\n"
