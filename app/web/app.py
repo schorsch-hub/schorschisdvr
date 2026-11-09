@@ -13,7 +13,7 @@ import time
 from dataclasses import asdict
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 import cv2
 import numpy as np
@@ -799,6 +799,73 @@ async def _verify_rtsp(rtsp_url: str, timeout: float = 12.0) -> dict:
         return {"ok": False, "why": "ffprobe-Timeout"}
     except Exception as exc:
         return {"ok": False, "why": str(exc)[:60]}
+
+
+# Häufige RTSP-Pfade von Billig-Kameras (9.11.). Die .59 liefert ihren Pfad
+# NICHT über ONVIF — GetStreamUri gibt selbst mit Credentials nichts zurück
+# (live getestet: stream_uri blieb None). Also raten und echt prüfen, statt
+# den Nutzer tippen zu lassen. Reihenfolge: die Gängigsten zuerst.
+RTSP_PATH_CANDIDATES = [
+    "/live/ch0",                        # macro-video-soft (.59), viele NoName
+    "/live/ch00_0",
+    "/ch0_0.h264",
+    "/stream1",
+    "/h264",
+    "/Streaming/Channels/1",            # Hikvision
+    "/Streaming/Channels/101",          # Hikvision (Substream)
+    "/cam/realmonitor?channel=1&subtype=0",   # Dahua
+    "/h264/ch1/sub/av_stream",
+    "/video1",
+    "/onvif1",
+    "/onvif2",
+    "/media/video1",
+    "/profile1/media.smp",
+]
+
+
+def _rtsp_candidates(ip: str, user: Optional[str] = None,
+                     passwd: Optional[str] = None) -> List[str]:
+    """Kandidaten-URLs für eine Kamera — mit und ohne Auth.
+
+    Ohne übergebene Credentials beides erzeugen: manche Kameras akzeptieren
+    leeren User, andere brauchen ihn. Lieber ein Versuch zu viel als ein
+    verpasster Fund.
+    """
+    auths: List[str] = []
+    if user is not None:
+        auth = user + (f":{passwd}" if passwd else "")
+        auths.append(auth + "@")   # mit Passwort
+        auths.append(user + "@")   # manche wollen nur den User
+    else:
+        auths.extend(["", "admin@", "admin:@"])
+    return [f"rtsp://{a}{ip}:554{p}" for a in auths for p in RTSP_PATH_CANDIDATES]
+
+
+@app.post("/api/onvif/probe-paths")
+async def onvif_probe_paths(payload: dict):
+    """RTSP-Pfad einer Kamera raten — Kandidaten echt per ffprobe prüfen.
+
+    Body: {"ip": "...", "user": "admin", "password": "***"}
+    Antwort: Fundstellen mit funktionierender URL. Maximal 5 (mehr ist
+    Rauschen). Bis zu ~40 Versuche dauern also einen Moment — der Aufrufer
+    sollte das anzeigen.
+    """
+    ip = str(payload.get("ip", "")).strip()
+    if not ip:
+        raise HTTPException(400, "ip fehlt")
+    user = payload.get("user")
+    passwd = payload.get("password")
+
+    urls = _rtsp_candidates(ip, user, passwd)
+    gefunden: List[dict] = []
+    for url in urls:
+        v = await _verify_rtsp(url, timeout=8.0)
+        if v.get("ok"):
+            gefunden.append({"rtsp_url": url, "stream": v.get("stream")})
+            if len(gefunden) >= 5:
+                break
+    return {"ok": bool(gefunden), "versucht": len(urls),
+            "candidates": gefunden}
 
 
 @app.post("/api/onvif/scan")
