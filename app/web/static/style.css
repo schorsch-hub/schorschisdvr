@@ -748,6 +748,7 @@ button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err)
 .pb-icon { font-size: 14px; }
 
 /* Panels: standardmäßig versteckt, als Modal wenn .open */
+.add-panel,
 .ptz-panel,
 .motion-panel,
 .record-panel,
