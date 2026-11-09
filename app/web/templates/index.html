@@ -19,7 +19,9 @@
     <h2>Kameras</h2>
     <div id="camera-list" class="camera-list">Lade…</div>
 
-    <p class="muted small">Neue Kamera über die Button-Leiste: <strong>➕ Kamera +</strong></p>
+    <!-- Kamera hinzufügen: direkt im Kamera-Menü (9.11.). Öffnet dasselbe
+         Modal wie der Button in der Leiste — ein Ziel, zwei Wege. -->
+    <button id="btn-add-camera" class="btn-add-camera" type="button">➕ Kamera hinzufügen</button>
   </section>
 
   <section class="viewer">
@@ -606,6 +608,12 @@ async function removeCamera() {
   for (const id of ["btn-probe","btn-play","btn-hls","btn-stop","btn-delete"]) $(id).disabled = true;
   await refresh();
 }
+
+// Kamera hinzufügen aus dem linken Kamera-Menü.
+// Dasselbe Ziel wie der Button in der Leiste — ein Weg, zwei Türen.
+if ($("btn-add-camera")) $("btn-add-camera").onclick = () => {
+  togglePanelModal("add-panel");
+};
 
 $("add-form").onsubmit = async (e) => {
   e.preventDefault();

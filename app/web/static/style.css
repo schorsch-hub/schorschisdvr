@@ -113,6 +113,32 @@ h2:not(:first-child) { margin-top: 20px; }
 
 .state { display: flex; flex-direction: column; align-items: flex-end; font-size: 12px; }
 
+/* --- Kamera hinzufügen (linkes Menü, 9.11.) --- */
+.btn-add-camera {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 10px;
+  padding: 9px 12px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s;
+}
+
+.btn-add-camera:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  border-style: solid;
+}
+
 .add-form { display: flex; flex-direction: column; gap: 8px; }
 .add-form input {
   background: var(--bg);
