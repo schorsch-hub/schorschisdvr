@@ -201,7 +201,16 @@ async def port_probe(subnet: str, ports=ONVIF_PORTS,
     sem = asyncio.Semaphore(150)
 
     async def check(ip: str, port: int, t: float):
-        """Gibt (ip, status) — status: offen | refused | timeout."""
+        """Gibt (ip, status) — status: offen | refused | timeout | unreachable.
+
+        WICHTIG (Regressions-Fund, 9.11.): Host-Fehler wie EHOSTUNREACH
+        („No route to host") dürfen hier NICHT durchschlagen. Vorher schluckte
+        das breite `except Exception: return None` sie, und nach dem Umbau
+        auf klare Status-Werte fehlte diese Falle: `as_completed` ließ die
+        Ausnahme hoch, der Scan brach komplett ab und meldete found=0 —
+        schlimmer als das vorherige Flakiness-Problem. Ein einzelner toter
+        Host im Subnetz killte also den ganzen Scan.
+        """
         async with sem:
             try:
                 reader, writer = await asyncio.wait_for(
@@ -213,9 +222,16 @@ async def port_probe(subnet: str, ports=ONVIF_PORTS,
                     pass
                 return ip, "offen"
             except (ConnectionRefusedError, ConnectionResetError):
-                return ip, "refused"
+                return ip, "refused"      # hier ist sicher kein Dienst
             except asyncio.TimeoutError:
-                return ip, "timeout"
+                return ip, "timeout"       # vielleicht nur langsam
+            except OSError:
+                # EHOSTUNREACH/ENETUNREACH etc: kein Host, aber KEIN
+                # Scan-Abbruch — andere Hosts im Subnetz sind davon
+                # unbeeinflusst.
+                return ip, "unreachable"
+            except Exception:
+                return ip, "unreachable"
 
     # --- Phase 1: alles mit kurzem Timeout ---
     hits: set = set()
