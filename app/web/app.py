@@ -788,7 +788,8 @@ async def _verify_rtsp(rtsp_url: str, timeout: float = 12.0) -> dict:
            rtsp_url]
     try:
         proc = await asyncio.create_subprocess_exec(
-            *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.DEVNULL)
+            *cmd, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL)
         out, _ = await asyncio.wait_for(proc.communicate(), timeout + 4)
         text = out.decode(errors="replace").strip()
         if proc.returncode == 0 and text:
