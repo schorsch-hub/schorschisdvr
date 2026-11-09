@@ -291,9 +291,6 @@ setInterval(kiRefresh, 5000);
 // ESC oder Klick auf Backdrop/X schließt. Kein localStorage nötig —
 // Modal ist per Definition geschlossen bis der Nutzer es öffnet.
 const MODAL_PANELS = [
-  // Kamera + steht vorn: Hinzufügen ist eine Hauptaktion und stand vorher
-  // als Formular fest in der Seitenleiste.
-  { cls: "add-panel",       label: "Kamera +",    icon: "➕" },
   { cls: "ptz-panel",      label: "PTZ",        icon: "🎛️" },
   { cls: "ki-panel",       label: "KI",          icon: "🧠" },
   { cls: "motion-panel",   label: "Motion",      icon: "🏃" },
@@ -316,8 +313,13 @@ MODAL_PANELS.forEach((p) => {
   panelBar.appendChild(btn);
 });
 
-// Panels vorbereiten: Klasse + Schließen-Button
-MODAL_PANELS.forEach((p) => {
+// Panels vorbereiten: Klasse + Schließen-Button.
+// add-panel steht bewusst NICHT in MODAL_PANELS — es hat keinen Leisten-
+// Button mehr (der Weg ins Modal fuehrt ueber den Button im Kamera-Menue).
+// Ohne diesen Eintrag hier bekaeme es aber kein panel-modal und keinen
+// Schliessen-Knopf — also separat mit vorbereiten.
+const PANEL_VORBEREITEN = MODAL_PANELS.concat([{ cls: "add-panel" }]);
+PANEL_VORBEREITEN.forEach((p) => {
   const panel = document.querySelector("." + p.cls);
   if (!panel) return;
   panel.classList.add("panel-modal");
