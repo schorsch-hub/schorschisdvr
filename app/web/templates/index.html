@@ -1517,9 +1517,16 @@ async function kiRefresh() {
     }
     $("ki-start").disabled = st.running;
     $("ki-stop").disabled = !st.running;
-    // Alarm-Kopplung im UI abbilden
+    // Nur im laufenden Betrieb vom Server überschreiben. Im Stop-Zustand
+    // ist das Feld eine Einstellung für den nächsten Start — der 5-Sekunden-
+    // Refresh würde die Checkbox sonst wegwischen (Mike 9.11.: "setzt sich
+    // ständig zurück"). Gleicher Bug wie beim Auslöser-Klassen-Feld, das
+    // ich damals mitgefing und hier vergass.
     const ar = $("ki-auto-record");
-    if (ar) ar.checked = !!(st.config && st.config.auto_record);
+    if (ar && st.running && st.config
+        && typeof st.config.auto_record === "boolean") {
+      ar.checked = st.config.auto_record;
+    }
     const tc = $("ki-trigger-classes");
     // Nur im laufenden Betrieb vom Server überschreiben. Im Stop-Zustand
     // ist das Feld eine Einstellung für den nächsten Start — das 5-Sekunden-
