@@ -224,6 +224,16 @@ h2:not(:first-child) { margin-top: 20px; }
   padding: 8px 12px;
 }
 
+/* Nicht identifizierte Geräte (FritzBox, Host selbst …) — deutlich
+   abgeschwächt, damit sie nicht wie Kameras wirken (9.11.) */
+.disc-item.disc-weak {
+  opacity: 0.62;
+  border-style: dashed;
+}
+
+.disc-uri.err { color: var(--err); }
+.disc-uri.ok  { color: var(--ok); }
+
 .disc-info {
   display: flex;
   flex-direction: column;

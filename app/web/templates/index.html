@@ -746,12 +746,20 @@ function discRender(devs) {
   el.innerHTML = "";
   for (const d of devs) {
     const row = document.createElement("div");
-    row.className = "disc-item";
+    // Nicht identifizierte Geräte klar markieren (9.11.): Der Scan fand
+    // zuverlässig auch die FritzBox (.1) und den Host selbst (.116) —
+    // beide haben einen offenen Port, melden aber kein ONVIF. Ohne
+    // Markierung wirken sie wie Kameras und kosten nur Klick-Zeit.
+    const identifikation = d.manufacturer || d.model;
+    const fehlalarm = !identifikation && !d.stream_uri;
+    row.className = "disc-item" + (fehlalarm ? " disc-weak" : "");
     const name = d.manufacturer && d.model
       ? `${d.manufacturer} ${d.model}`
-      : (d.model || "ONVIF-Gerät");
-    const extra = [d.firmware, d.serial ? `SN ${d.serial}` : ""]
-      .filter(Boolean).join(" · ");
+      : (d.model || (fehlalarm ? "nicht identifiziert" : "ONVIF-Gerät"));
+    const extra = fehlalarm
+      ? (d.error || "kein ONVIF-Dienst")
+      : [d.firmware, d.serial ? `SN ${d.serial}` : ""]
+        .filter(Boolean).join(" · ");
     row.innerHTML = `
       <div class="disc-info">
         <strong>${discEscape(name)}</strong>
@@ -763,38 +771,72 @@ function discRender(devs) {
         <button type="button" class="disc-check">RTSP prüfen</button>
         <button type="button" class="disc-adopt">Übernehmen</button>
       </div>`;
-    // --- RTSP-Prüfung: echtes ffprobe, nicht nur ONVIF-Treffer ---
-    // .61-Lektion: ONVIF artig, RTSP stumm → sonst übernimmt man eine
-    // Kamera, die nach dem Hinzufügen schwarz bleibt.
+    // --- RTSP prüfen: erst ONVIF-URL, sonst Pfad suchen (9.11.) ---
+    // .61-Lektion bleibt: nur was ffprobe bestätigt, gilt als gefunden —
+    // ONVIF artig + RTSP stumm ist bei Billig-Kameras die Regel.
+    // ABER: die .59 liefert per ONVIF GAR KEINE Stream-URI (GetStreamUri
+    // gibt selbst mit Credentials nichts zurück, live getestet). Ohne
+    // Pfad-Suche war jede solche Kamera "gefunden, aber nutzlos".
+    let url = d.stream_uri || null;      // brauchbare URL (ONVIF oder geraten)
+    const uriSpan = row.querySelector(".disc-uri");
     const checkBtn = row.querySelector(".disc-check");
+    const adoptBtn = row.querySelector(".disc-adopt");
+
     checkBtn.onclick = async () => {
-      const url = d.stream_uri;
-      if (!url) {
-        alert("Keine Stream-URI bekannt — Kamera braucht Credentials. " +
-              "Kamera manuell hinzufügen.");
-        return;
-      }
       checkBtn.disabled = true;
-      checkBtn.textContent = "prüft…";
+      adoptBtn.disabled = true;
       try {
+        if (!url) {
+          // Keine ONVIF-URL → Kandidaten echt prüfen (parallel, ~6s)
+          checkBtn.textContent = "sucht Pfad…";
+          const r = await api("POST", "/api/onvif/probe-paths",
+                             { ip: d.ip });
+          const treffer = (r && r.candidates) || [];
+          if (!treffer.length) {
+            checkBtn.textContent = "kein RTSP ❌";
+            checkBtn.className = "disc-check err";
+            checkBtn.title = `${r.versucht || 0} Kandidaten geprüft — ` +
+              `keiner liefert einen Stream`;
+            if (uriSpan) {
+              uriSpan.textContent = "kein RTSP-Pfad gefunden";
+              uriSpan.className = "muted small disc-uri err";
+            }
+            checkBtn.disabled = false;
+            return;
+          }
+          url = treffer[0].rtsp_url;      // erster Treffer gewinnt
+          if (uriSpan) {
+            uriSpan.textContent = treffer.length > 1
+              ? `${url}  (+${treffer.length - 1} weitere)`
+              : url;
+            uriSpan.className = "muted small disc-uri ok";
+          }
+          checkBtn.title = treffer.map(t => t.rtsp_url).join("\n");
+        } else {
+          checkBtn.textContent = "prüft…";
+        }
+        // URL bekannt (ONVIF oder geraten) → echt verifizieren
         const v = await api("POST", "/api/onvif/verify",
-                           {rtsp_url: url});
+                           { rtsp_url: url });
         checkBtn.textContent = v.ok ? "läuft ✅" : "tot ❌";
-        checkBtn.className = "disc-check " +
-          (v.ok ? "ok" : "err");
+        checkBtn.className = "disc-check " + (v.ok ? "ok" : "err");
         checkBtn.title = v.ok ? (v.stream || "") : (v.why || "");
+        // Nur eine LAUFENDE URL ist übernehmbar — sonst bleibt die Kamera
+        // nach dem Hinzufügen schwarz (genau das war Mikes Leidensweg).
+        adoptBtn.disabled = !v.ok;
+        if (!v.ok) url = null;
       } catch (err) {
         checkBtn.textContent = "Fehler";
         checkBtn.title = err.message;
       }
       checkBtn.disabled = false;
     };
-    // --- Übernehmen ---
-    row.querySelector(".disc-adopt").onclick = async () => {
-      const url = d.stream_uri;
+
+    // --- Übernehmen (nur mit bestätigter URL) ---
+    adoptBtn.onclick = async () => {
       if (!url) {
-        alert("Keine Stream-URI bekannt — Kamera braucht Credentials. " +
-              "Kamera manuell hinzufügen.");
+        alert("Erst 'RTSP prüfen' klicken — übernommen wird nur eine per " +
+              "ffprobe bestätigte URL.");
         return;
       }
       const name = d.manufacturer && d.model
