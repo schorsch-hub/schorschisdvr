@@ -185,6 +185,74 @@ h2:not(:first-child) { margin-top: 20px; }
 }
 
 .add-form { display: flex; flex-direction: column; gap: 8px; }
+
+/* --- Auto-Discovery (9.11.) --- */
+.disc-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.disc-controls input {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font: inherit;
+  font-size: 12px;
+}
+
+.disc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.disc-item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: flex-start;
+  justify-content: space-between;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+
+.disc-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.disc-info .disc-uri {
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  word-break: break-all;
+}
+
+.disc-actions {
+  display: flex;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.disc-actions button {
+  padding: 4px 10px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.disc-check.ok { color: var(--ok); border-color: var(--ok); }
+.disc-check.err { color: var(--err); border-color: var(--err); }
+
 .add-form input {
   background: var(--bg);
   border: 1px solid var(--border);

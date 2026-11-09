@@ -4,9 +4,11 @@ Startet Kamera-Manager, Web-UI, MJPEG-Relay und HLS-Auslieferung.
 """
 
 import asyncio
+import ipaddress
 import json
 import logging
 import os
+import re
 import time
 from dataclasses import asdict
 from contextlib import asynccontextmanager
@@ -743,39 +745,131 @@ async def camera_snapshot(cam_id: str):
 # Kameras im LAN entdecken (Discovery + Port-Scan + Identifikation)
 # ------------------------------------------------------------------
 
+def _subnet_from_config() -> Optional[str]:
+    """Subnetz aus den konfigurierten Kamera-URLs ableiten.
+
+    Warum nicht die Container-IP: im Docker-Netzwerk ist das die Bridge
+    (172.x.x.x) — ein Scan dort läuft ins Leere. Die konfigurierten Kameras
+    stehen aber im echten Host-Subnetz, also ist das der verlässliche Weg.
+    """
+    for cam in manager.list_cameras():
+        m = re.search(r"@(\d+\.\d+\.\d+\.\d+)", cam.rtsp_url or "")
+        if not m:
+            m = re.search(r"//(\d+\.\d+\.\d+\.\d+)", cam.rtsp_url or "")
+        if m:
+            try:
+                return str(ipaddress.ip_network(f"{m.group(1)}/24", strict=False))
+            except ValueError:
+                continue
+    return None
+
+
+# Scan-Zustand (9.11.): ein Scan dauert bis ~90s — als Hintergrund-Job,
+# nicht als blockierender Request. Sonst hängt der Browser und das Panel
+# zeigt nichts (gleiche Lektion wie beim MJPEG-Fan-out).
+_onvif_scan_state: dict = {"running": False, "subnet": None,
+                           "found": 0, "devices": [], "error": None,
+                           "started_at": None}
+
+
+async def _verify_rtsp(rtsp_url: str, timeout: float = 12.0) -> dict:
+    """RTSP-URL mit ffprobe prüfen — liefert wirklich Frames?
+
+    Lektion aus .61 (AltoBeam-P2P): ONVIF meldete sich artig, akzeptierte
+    jedes Credential, der RTSP-Port blieb stumm. Ein ONVIF-Treffer ist
+    ALSO kein Beweis für einen nutzbaren Stream. Jede Fundstelle wird
+    hier echt geprüft, bevor die UI sie als "gefunden" anbietet — sonst
+    übernimmt Mike eine Kamera, die nach dem Hinzufügen schwarz bleibt.
+    """
+    cmd = ["ffprobe", "-v", "error", "-rtsp_transport", "tcp",
+           "-analyzeduration", "2000000", "-probesize", "2000000",
+           "-show_entries", "stream=codec_type,width,height",
+           "-of", "csv=p=0", "-timeout", str(int(timeout * 1_000_000)),
+           rtsp_url]
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd, stdout=asyncio.PIPE, stderr=asyncio.DEVNULL)
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout + 4)
+        text = out.decode(errors="replace").strip()
+        if proc.returncode == 0 and text:
+            return {"ok": True, "stream": text.splitlines()[0][:60]}
+        return {"ok": False, "why": f"kein Stream (rc={proc.returncode})"}
+    except asyncio.TimeoutError:
+        return {"ok": False, "why": "ffprobe-Timeout"}
+    except Exception as exc:
+        return {"ok": False, "why": str(exc)[:60]}
+
+
 @app.post("/api/onvif/scan")
 async def onvif_scan(payload: Optional[dict] = None):
-    """Scannt ein Subnetz nach ONVIF-Kameras.
+    """ONVIF-Scan starten (Hintergrund, 9.11.).
 
-    Body (optional): {"subnet": "192.168.178.0/24", "user": "...", "password": "...", "port_scan": true}
-    Ohne Subnetz wird das lokale /24 erraten.
+    Body (optional): {"subnet": "192.168.178.0/24", "user": "...",
+                      "password": "...", "port_scan": true}
+    Ohne Subnetz wird es aus den konfigurierten Kameras abgeleitet — die
+    Container-IP taugt nicht (Bridge-Netz). Antwort ist sofort da, das
+    Ergebnis wird per GET /api/onvif/scan/status abgeholt.
     """
-    import ipaddress as _ip
     payload = payload or {}
-    subnet = payload.get("subnet")
+    if _onvif_scan_state["running"]:
+        return {"ok": True, "status": "already-running",
+                "subnet": _onvif_scan_state["subnet"]}
+
+    subnet = (payload.get("subnet") or "").strip() or None
     if not subnet:
-        # Lokale IP ermitteln (ohne externen Aufruf)
-        try:
-            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            s.connect(("8.8.8.8", 80))
-            local_ip = s.getsockname()[0]
-            s.close()
-            subnet = str(_ip.ip_network(f"{local_ip}/24", strict=False))
-        except Exception:
-            raise HTTPException(400, "subnet fehlt und lokale Adresse nicht ermittelbar")
+        subnet = _subnet_from_config()
+    if not subnet:
+        raise HTTPException(
+            400, "subnet fehlt (nicht aus Kamera-Config ableitbar) — "
+                 "bitte angeben, z. B. 192.168.178.0/24")
     try:
-        _ip.ip_network(subnet, strict=False)
+        ipaddress.ip_network(subnet, strict=False)
     except ValueError as e:
         raise HTTPException(400, f"ungültiges Subnetz: {e}")
 
     from camera.onvif_scan import scan_sync
-    devices = scan_sync(
-        subnet=subnet,
-        multicast=True,
-        user=payload.get("user") or None,
-        passwd=payload.get("password") or None,
-    )
-    return {"subnet": subnet, "found": len(devices), "devices": devices}
+    _onvif_scan_state.update({
+        "running": True, "subnet": subnet, "found": 0, "devices": [],
+        "error": None, "started_at": time.time()})
+
+    async def _job():
+        try:
+            # scan_sync hat eigenen Thread — to_thread hält den Event-Loop
+            # frei (MJPEG-Relay, Web-UI laufen weiter).
+            devs = await asyncio.to_thread(
+                scan_sync,
+                subnet=subnet,
+                multicast=bool(payload.get("multicast", True)),
+                user=payload.get("user") or None,
+                passwd=payload.get("password") or None,
+            )
+            _onvif_scan_state.update({
+                "found": len(devs), "devices": devs, "running": False})
+        except Exception as exc:
+            logger.warning("ONVIF-Scan fehlgeschlagen: %s", exc)
+            _onvif_scan_state.update({
+                "running": False, "error": str(exc)[:200]})
+
+    asyncio.create_task(_job())
+    return {"ok": True, "status": "started", "subnet": subnet}
+
+
+@app.get("/api/onvif/scan/status")
+async def onvif_scan_status():
+    """Fortschritt/Ergebnis des Scans (Polling für das Panel)."""
+    return _onvif_scan_state
+
+
+@app.post("/api/onvif/verify")
+async def onvif_verify(payload: dict):
+    """RTSP-URL echt prüfen (ffprobe) — vor dem Übernehmen.
+
+    Body: {"rtsp_url": "..."}. Verhindert die .61-Falle: ONVIF gut, RTSP stumm.
+    """
+    url = str(payload.get("rtsp_url", "")).strip()
+    if not url:
+        raise HTTPException(400, "rtsp_url fehlt")
+    return await _verify_rtsp(url)
 
 
 @app.get("/api/onvif/devices")

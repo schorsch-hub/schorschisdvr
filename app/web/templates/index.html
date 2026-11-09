@@ -48,6 +48,18 @@
          Das Formular stand vorher direkt in der Kamera-Spalte. -->
     <div class="add-panel">
       <h3>Kamera hinzufügen</h3>
+
+      <!-- Auto-Discovery (9.11.): ONVIF-Scan + Ergebnisliste + Übernehmen.
+           Reihenfolge: Discovery → Ergebnisliste mit echtem ffprobe-Check
+           je Eintrag → Übernehmen. Manuelles Feld bleibt als Alternative. -->
+      <div class="disc-controls">
+        <button id="disc-scan" type="button">🔍 Kameras suchen</button>
+        <input id="disc-subnet" placeholder="Subnetz (leer = aus Config)" size="18" title="z. B. 192.168.178.0/24 — leer = aus den Kameras ableiten">
+        <span id="disc-status" class="muted small">Läuft bei Klick…</span>
+      </div>
+      <div id="disc-list" class="disc-list"><p class="muted small">Noch nicht gesucht.</p></div>
+
+      <h4>oder manuell</h4>
       <form id="add-form" class="add-form">
         <input id="new-id" placeholder="ID (z.B. flur)" required>
         <input id="new-name" placeholder="Anzeigename (optional)">
@@ -649,6 +661,163 @@ async function removeCamera() {
 if ($("btn-add-camera")) $("btn-add-camera").onclick = () => {
   togglePanelModal("add-panel");
 };
+
+// --- Auto-Discovery beim Kamera-Hinzufügen (9.11.) ---------------------
+// ONVIF-Scan starten, Fortschritt pollen, Fundstellen mit echtem ffprobe-
+// Check zeigen, übernehmen. Läuft als Hintergrund-Scan auf dem Server —
+// ein blockierender Request hätte das Panel 90s im Leeren gelassen.
+const discState = { timer: null, devices: [] };
+
+function discEscape(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c =>
+    ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+
+async function discStart() {
+  const status = $("disc-status");
+  const list = $("disc-list");
+  const subnet = ($("disc-subnet").value || "").trim();
+  $("disc-scan").disabled = true;
+  if (status) status.textContent = "Scan läuft…";
+  if (list) list.innerHTML = "<p class='muted small'>Suche Kameras…</p>";
+  try {
+    const r = await api("POST", "/api/onvif/scan",
+                        subnet ? {subnet} : {});
+    if (list && r.status === "already-running") {
+      list.innerHTML = "<p class='muted small'>Scan läuft bereits…</p>";
+    }
+    discPoll();          // Fortschritt ab jetzt pollen
+  } catch (err) {
+    $("disc-scan").disabled = false;
+    if (status) status.textContent = "Fehler";
+    if (list) list.innerHTML =
+      `<p class='error'>${discEscape(err.message)}</p>`;
+  }
+}
+
+function discStop() {
+  if (discState.timer) {
+    clearInterval(discState.timer);
+    discState.timer = null;
+  }
+  $("disc-scan").disabled = false;
+}
+
+async function discPoll() {
+  // Polling nur solange das Panel offen ist — sonst fragt ein
+  // geschlossenes Fenster endlos den Server (Lektion vom ersten Versuch
+  // dieses Musters: Auto-Refresh braucht eine Selbstprüfung).
+  if (discState.timer) return;
+  discState.timer = setInterval(async () => {
+    const panel = document.querySelector(".add-panel");
+    if (!panel || !panel.classList.contains("open")) { discStop(); return; }
+    let st;
+    try { st = await api("GET", "/api/onvif/scan/status"); }
+    catch { return; }
+    if (st.running) {
+      const secs = st.started_at
+        ? Math.round(Date.now()/1000 - st.started_at) : 0;
+      const s = $("disc-status");
+      if (s) s.textContent = `läuft ${secs}s…`;
+      return;
+    }
+    discStop();                      // Scan fertig
+    const s = $("disc-status");
+    if (st.error) {
+      if (s) s.textContent = "Fehler";
+      $("disc-list").innerHTML =
+        `<p class='error'>${discEscape(st.error)}</p>`;
+      return;
+    }
+    if (s) s.textContent =
+      `${st.found || 0} gefunden · ${st.subnet || "?"}`;
+    discRender(st.devices || []);
+  }, 1500);
+}
+
+function discRender(devs) {
+  const el = $("disc-list");
+  discState.devices = devs;
+  if (!devs.length) {
+    el.innerHTML = "<p class='muted small'>Keine ONVIF-Kameras " +
+      "gefunden. (Subnetz prüfen — leer = aus der Kamera-Config.)</p>";
+    return;
+  }
+  el.innerHTML = "";
+  for (const d of devs) {
+    const row = document.createElement("div");
+    row.className = "disc-item";
+    const name = d.manufacturer && d.model
+      ? `${d.manufacturer} ${d.model}`
+      : (d.model || "ONVIF-Gerät");
+    const extra = [d.firmware, d.serial ? `SN ${d.serial}` : ""]
+      .filter(Boolean).join(" · ");
+    row.innerHTML = `
+      <div class="disc-info">
+        <strong>${discEscape(name)}</strong>
+        <span class="muted small">${discEscape(d.ip)}:${d.port}</span>
+        ${extra ? `<span class="muted small">${discEscape(extra)}</span>` : ""}
+        <span class="muted small disc-uri">${discEscape(d.stream_uri || "Stream-URI unbekannt")}</span>
+      </div>
+      <div class="disc-actions">
+        <button type="button" class="disc-check">RTSP prüfen</button>
+        <button type="button" class="disc-adopt">Übernehmen</button>
+      </div>`;
+    // --- RTSP-Prüfung: echtes ffprobe, nicht nur ONVIF-Treffer ---
+    // .61-Lektion: ONVIF artig, RTSP stumm → sonst übernimmt man eine
+    // Kamera, die nach dem Hinzufügen schwarz bleibt.
+    const checkBtn = row.querySelector(".disc-check");
+    checkBtn.onclick = async () => {
+      const url = d.stream_uri;
+      if (!url) {
+        alert("Keine Stream-URI bekannt — Kamera braucht Credentials. " +
+              "Kamera manuell hinzufügen.");
+        return;
+      }
+      checkBtn.disabled = true;
+      checkBtn.textContent = "prüft…";
+      try {
+        const v = await api("POST", "/api/onvif/verify",
+                           {rtsp_url: url});
+        checkBtn.textContent = v.ok ? "läuft ✅" : "tot ❌";
+        checkBtn.className = "disc-check " +
+          (v.ok ? "ok" : "err");
+        checkBtn.title = v.ok ? (v.stream || "") : (v.why || "");
+      } catch (err) {
+        checkBtn.textContent = "Fehler";
+        checkBtn.title = err.message;
+      }
+      checkBtn.disabled = false;
+    };
+    // --- Übernehmen ---
+    row.querySelector(".disc-adopt").onclick = async () => {
+      const url = d.stream_uri;
+      if (!url) {
+        alert("Keine Stream-URI bekannt — Kamera braucht Credentials. " +
+              "Kamera manuell hinzufügen.");
+        return;
+      }
+      const name = d.manufacturer && d.model
+        ? `${d.manufacturer} ${d.model}` : (d.model || d.ip);
+      if (!confirm(`Kamera „${name}" (${d.ip}) übernehmen?\n${url}`)) return;
+      try {
+        await api("POST", "/api/onvif/adopt", {
+          ip: d.ip, port: d.port, name,
+          rtsp_url: url,
+        });
+        await refresh();
+        if (typeof closePanelModal === "function") {
+          closePanelModal("add-panel");
+        }
+      } catch (err) {
+        alert("Übernehmen fehlgeschlagen: " + err.message);
+      }
+    };
+    el.appendChild(row);
+  }
+}
+
+if ($("disc-scan")) $("disc-scan").onclick = discStart;
 
 $("add-form").onsubmit = async (e) => {
   e.preventDefault();

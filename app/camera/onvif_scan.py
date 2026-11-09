@@ -159,12 +159,22 @@ async def discover_multicast(timeout: float = 4.0) -> Dict[str, Nvt]:
                 pass
 
     try:
+        # local_addr binden: Antworten der Geräte kommen als Unicast-UDP
+        # zurück an genau diesen Port (die Geräte antworten dem Absender).
         transport, _ = await loop.create_datagram_endpoint(
-            Proto, family=socket.AF_INET)
-        # Multicast senden
+            Proto, family=socket.AF_INET, local_addr=("0.0.0.0", 0))
+        # TTL am Socket setzen — setsockopt reicht der TransportSocket-Wrapper
+        # durch (nur sendto/recv blockiert er, siehe unten).
         sock = transport.get_extra_info("socket")
         sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
-        sock.sendto(PROBE_XML, (MCAST_GROUP, MCAST_PORT))
+        # FIX (9.11.): sock.sendto() warf "'TransportSocket' object has no
+        # attribute 'sendto'" — ab Python 3.12 blockt der Wrapper sendto,
+        # weil das die I/O-Verwaltung von asyncio zerstören würde.
+        # Die richtige API ist transport.sendto(data, addr): das Objekt, das
+        # den Socket besitzt und ihn korrekt für den Event-Loop benutzt.
+        # Genau daran starb die ganze Discovery-Phase: Fehler wurde gefangen
+        # (except unten), also lieferte der Scan stillschweigend 0 Geräte.
+        transport.sendto(PROBE_XML, (MCAST_GROUP, MCAST_PORT))
         await asyncio.sleep(timeout)
         transport.close()
     except Exception as exc:
