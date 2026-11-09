@@ -1,97 +1,76 @@
 # ROADMAP — SchorschisDVR
 
-Stand: 9. November 2026, ~03:00
+Stand: 9. November 2026, ~22:00
 
 ---
 
-## 📌 Offen: Auto-Discovery beim Kamera-Hinzufügen
+## ✅ Erledigt: Auto-Discovery beim Kamera-Hinzufügen
 
 **Wunsch (Mike, 9.11.):** Beim Hinzufügen einer Kamera soll das System
 selbstständig im Netz suchen, statt IP/URL/Pfad von Hand einzutippen.
 
-### Stand — es existiert schon zu ~70 %, läuft aber nicht
+### Ergebnis — live abgenommen gegen echte Hardware
 
-Vorhanden (seit Baustein 1, `camera/onvif_scan.py` + API):
-
-| Teil | Status |
-|---|---|
-| `onvif_scan.py` mit WS-Discovery (SOAP-Multicast) + Port-Scan | ✅ Code steht |
-| `Nvt` dataclass inkl. `identify()` (GetDeviceInformation) | ✅ |
-| `POST /api/onvif/scan` (Subnetz + Multicast-Flag) | ✅ Endpoint steht |
-| `GET /api/onvif/devices` (gecachte Fundliste) | ✅ |
-| `POST /api/onvif/adopt` (Kamera übernehmen, ID `onvif_<ip>`) | ✅ |
-| UI: irgendein Einstieg dafür | ❌ **keiner** — Add-Formular ist komplett manuell |
-
-**Der Befund, der die eigentliche Arbeit benennt** (live geprüft, 9.11. 02:57):
+Der Scan findet zuverlässig 5 Hosts im `/24` und identifiziert die echte
+`.59` vollständig:
 
 ```
-POST /api/onvif/scan  {}   →
-  {"detail": "subnet fehlt und lokale Adresse nicht ermittelbar"}
+found=5 · 192.168.178.1=(n.i.) · 192.168.178.57=(n.i.)
+        · 192.168.178.59=macro-video-soft IPCamera (SN 123456789)
+        · 192.168.178.61=GLY · 192.168.178.116=(n.i.)
 ```
 
-Der Scan verlangt ein explizites Subnetz und kann die eigene Adresse im
-Container nicht selbst ermitteln. Ohne Subnetz-Angabe geht **gar nichts** —
-genau daran hängt „Auto"-Discovery. Das ist Bug #1 und keine kleine
-Fehlanzeige, sondern der Kern.
+UI-E2E (Playwright, echt): Panel öffnet, Scan startet, 5 Ergebnisse in
+~72 s, `.59` mit Hersteller/Modell/**Seriennummer**, 3 davon als
+„nicht identifiziert" abgeschwächt markiert, „RTSP prüfen" → **läuft ✅**,
+„Übernehmen" wird erst nach bestätigtem Stream aktiv, 0 JS-Fehler.
 
-### Was zu tun ist
+### Was gebaut wurde (7 Commits)
 
-1. **Subnetz selbst ermitteln** (Bug #1). Im Container ist das nicht
-   trivial: Die üblichen Wege (`netifaces`, Routing-Tabelle parsen) stehen
-   dort nicht bereit. Robustester Weg ohne Zusatz-Abhängigkeit:
-   UDP-Socket zu einer beliebigen externen Adresse aufmachen und die lokal
-   gewählte Quelle ablesen (`socket.connect(("8.8.8.8", 80))` →
-   `getsockname()[0]`). Das funktioniert auch ohne echte Verbindung und
-   ohne Root. *Risiko:* Im Docker-Netzwerk ist das die Bridge-IP
-   (172.x.x.x), nicht das Host-Subnetz — damit würde der Multicast-Scan
-  /images ins Nichts laufen. Braucht eine Entscheidung (siehe unten).
-2. **Einstieg im UI.** Button „🔍 Kameras suchen" im Hinzufügen-Panel.
-   Gleiches Muster wie bei den anderen Panels: Modal + Refresh nur solange
-   offen (Selbstprüfung `classList.contains("open")`), sonst fragt ein
-   geschlossenes Fenster endlos den Server.
-3. **Ergebnisliste** mit dem was `identify()` liefert: Hersteller, Modell,
-   IP, und die gefundene RTSP-URL. Auswählbar, dann „Übernehmen".
-4. **RTSP-Verifikation VOR dem Übernehmen.** Das ist keine Kür, siehe
-   Stolpersteine.
-5. **Adopt-Feld anbinden** — Endpoint existiert, prüfen ob `identify()`
-   die richtige Stream-URI liefert oder ob ein zweiter Aufruf nötig ist.
+- **Hintergrund-Scan** statt blockierender Request: `POST /api/onvif/scan`
+  startet, `GET /api/onvif/scan/status` liefert Fortschritt. Ein 90-s-Scan
+  im Request hätte das Panel im Leeren gelassen.
+- **Subnetz aus der Kamera-Config ableiten** statt Container-IP — die
+  Bridge-IP (`172.x.x.x`) taugt dafür nicht; manuelles Feld als Override.
+- **RTSP-Pfad-Rater** `/api/onvif/probe-paths`: 15 gängige Pfade ×
+  Auth-Varianten, echt per ffprobe geprüft, parallel (6 s statt bis zu
+  9 min). War nötig, weil die `.59` per ONVIF **gar keine** Stream-URI
+  liefert (GetStreamUri gibt selbst mit Credentials nichts zurück).
+- **RTSP-Vorab-Check** `/api/onvif/verify`: nur was ffprobe bestätigt, ist
+  übernehmbar — die .61-Falle (ONVIF artig, RTSP stumm) ist damit
+  eingebaut, nicht nur dokumentiert.
+- **UI:** „🔍 Kameras suchen" + Subnetz-Feld + Ergebnisliste im
+  Kamera-hinzufügen-Panel; Polling nur solange geöffnet.
 
-### Stolpersteine aus der Vergangenheit (nicht nochmal reinlaufen)
+### Vier unterwegs gefundene Bugs (alle meine eigenen)
 
-- **.61 (GLY/NAV, AltoBeam-P2P):** ONVIF meldete sich artig —
-  WS-Security akzeptierte *jedes* Credential, `GetDeviceInformation`
-  antwortete. Der RTSP-Port blieb trotzdem stumm. **Lektion: ein
-  erfolgreicher ONVIF-Erfolg ist kein Beweis für einen nutzbaren Stream.**
-  Jede Fundstelle braucht eine echte ffprobe-Prüfung der RTSP-URL, bevor
-  die Kamera als „gefunden" gilt. Sonst bietet die UI Kameras an, die
-  nach dem Übernehmen schwarz bleiben — genau der Bug, der Mike heute
-  schon beim Stream-Abbruch getroffen hat.
-- **QR-Code (Mike schickte ein Foto vom Kamerabildschirm):** ~15
-  Dekodierverfahren (OpenCV, zbar, Warp, Otsu, adaptiv …) sind alle
-  gescheitert — ein Foto vom Display killt die Modulgrenzen. Ehrliches
-  Negativ statt Augenwischerei. Wer Auto-Discovery baut, sollte nicht
-  versprechen, dass damit auch Kameras ohne ONVIF gefunden werden.
-- **.59 (macro-video-soft, Seriennummer 123456789):** Wurde nur durch den
-  ONVIF-Scan gefunden, RTSP mit *leerem* Passwort unter `admin:`.
-  Beweis dass Discovery funktioniert — wenn das Subnetz stimmt.
+1. **Multicast war seit Baustein 1 tot:** `sock.sendto(...)` wirft ab
+   Python 3.12 (`TransportSocket` hat kein `sendto`) — die Exception wurde
+   gefangen, also lieferte der Scan stillschweigend 0 Geräte. Fix:
+   `transport.sendto()`.
+2. **Flakiness im Port-Scan:** 0,8-s-Connect-Timeout ist für P2P-Kameras
+   ein Fenster, das mal passt und mal nicht — der Scan fand mal die `.59`,
+   mal die `.61`, mal keine (immer 4 von 5 Hosts, wechselnd welche).
+   Fix: Zwei-Phasen-Scan (1,2 s, dann zweite Chance mit 3 s für reine
+   Timeouts; `refused` wird nie wiederholt).
+3. **Regression aus dem eigenen Umbau:** Als ich `except Exception` durch
+   klare Status-Werte ersetzte, fehlte die Falle für `EHOSTUNREACH`. Ein
+   einzelner toter Host im `/24` ließ `as_completed` die Ausnahme hochgehen
+   und der Scan brach komplett ab (`found=0`) — **schlimmer als das
+   vorherige Flakiness-Problem**. Fix: `OSError` → `unreachable`, der Rest
+   scant weiter.
+4. **Substring-Falle im Duplikat-Schutz:** `ip in rtsp_url` matcht
+   `192.168.178.5` auch in `...178.59/...` — eine `.59` wäre „schon
+   angelegt" gewesen, weil eine `.5` existiert. Fix: Host explizit aus der
+   URL lesen und vergleichen.
 
-### Vor dem Bauen zu klärende Entscheidungen
+### Lektion
 
-| Frage | Optionen | Tendenz |
-|---|---|---|
-| Multicast oder Subnetz-Sweep? | WS-Discovery (schnell, aber im Container-Netz oft blockiert) vs. Port-Scan auf 554/8899 pro IP (langsamer, aber zuverlässig) | **beides anbieten**, Multicast zuerst, Sweep als Fallback — `onvif_scan.py` kann schon beides |
-| Woher kommt das Subnetz? | Auto (siehe Bug #1) vs. manuelles Feld im Panel | Auto mit manuellem Override — im Container ist Auto notorisch unzuverlässig |
-| Credentials? | Behälter probieren vs. Feld im Panel | **Nicht probieren.** erscheint harmlos, ist es nicht. ONVIF beim Identifizieren ohne Auth versuchen, nur bei Bedarf nach Credentials fragen |
-| Docker-Netzwerk | Bridge-IP taugt nicht fürs Host-Subnetz → Scan läuft ins Leere | Prüfen ob `network_mode: host` nötig ist, oder Subnetz-Feld als Default aus der Config |
-
-### Test-Hinweis (Lektion aus dieser Woche)
-
-Discovery lässt sich **nicht** gegen eine Fixture testen — das geht nur
-gegen echte Hardware. Der ONVIF-Scan braucht antwortende Geräte; ein
-`testsrc`-Stream taugt dafür nicht. Erste Abnahme daher gegen die echte
-.59 laufen lassen, und die Negativfälle nicht vergessen: Kamera die ONVIF
-antwortet aber RTSP sperrt (das .61-Muster), Kamera die offline ist, Kamera
-die Auth verlangt.
+Discovery lässt sich **nicht** gegen eine Fixture testen — nur gegen echte
+Hardware, inklusive Negativfälle (`.61`: ONVIF gut, RTSP stumm; tote IP;
+Host mit offenem Port aber ohne ONVIF). Der Multicast-Pfad ist bei
+AgentDVR (flutet alle 0,5 s) unzuverlässig — **Port-Scan ist der
+Hauptweg**, Multicast bleibt Best-Effort.
 
 ---
 
@@ -115,13 +94,12 @@ wieder zurückbaut.
 
 - **Opset-Konvertierung ist der klassische Stolz.** Wer nur
   `pip install` + Modell-Kopie macht, bekommt beim ersten Start einen
-  laden Fehler statt einer Kamera. Weg steht in MEMORY.md
+  Laden-Fehler statt einer Kamera. Weg steht in MEMORY.md
   (`onnx` Paket + `version_converter.convert_version(model, 21)`).
 - **OpenCV kann YOLO11 nicht importieren** (Concat-Node-Fehler) →
   onnxruntime statt `cv2.dnn`, sonst läuft der KI-Pfad nicht.
 - **ffprobe-Prüfung beim ersten Stream** — ein Install ohne echte Kamera
-  ist nicht verifiziert. Abnahme braucht Hardware (gleiche Lektion wie
-  ONVIF: `testsrc` reicht nicht).
+  ist nicht verifiziert. Abnahme braucht Hardware.
 
 ### Was das Script leisten sollte
 
@@ -129,12 +107,12 @@ wieder zurückbaut.
 richtig installieren → mediamtx beschaffen (gepinnte Version) → Modell
 beschaffen **und konvertieren** → Verzeichnisse anlegen → ersten
 Health-Check fahren. Jeder Schritt mit sprechendem Fehler statt
-traceback.
+Traceback.
 
 **Uninstall:** erst **alle** laufenden Prozesse stoppen (uvicorn,
 Watchdogs, KI-Loops, mediamtx, Test-Publisher) — sonst bleiben Waisen wie
-der 3-Tage-ffmpeg von vorgestern hängen → optional Aufnahmen/Config
-erhalten → auf Wunsch das Arbeitsverzeichnis mit weg.
+der 3-Tage-ffmpeg hängen → optional Aufnahmen/Config erhalten → auf
+Wunsch das Arbeitsverzeichnis mit weg.
 
 **Nebst der Ablage:** Im Container-Wurzelverzeichnis liegen Testskripte
 aus vergangenen Sessions (`qr_decode.py`, `ki_ui_test.py`,
@@ -153,3 +131,5 @@ zum Inventar.
 - Multi-KI mit fairer CPU-Aufteilung · MJPEG-Fan-out (2+ Clients)
 - Auto-Probe + Auto-Play bei Kamerawechsel · Kamera-hinzufügen als Modal
 - App-Log-Panel · Stream-Lebensdauer · Alarm-Checkbox-Fix
+- **Auto-Discovery beim Kamera-Hinzufügen** (ONVIF-Scan, RTSP-Pfad-Rater,
+  RTSP-Vorab-Check, Duplikat-Schutz)
