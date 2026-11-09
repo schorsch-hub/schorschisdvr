@@ -995,6 +995,22 @@ async def onvif_adopt(payload: dict):
     if not rtsp_url:
         raise HTTPException(400, "rtsp_url fehlt (und konnte nicht per ONVIF geholt werden)")
 
+    # Duplikat-Schutz über die IP, nicht nur die abgeleitete ID (9.11.).
+    # Vorher wurde nur `onvif_<ip>` geprüft — die .59 ist aber als
+    # `macrovideo59` konfiguriert, hätte also einen ZWEITEN Eintrag für
+    # dieselbe Hardware bekommen. Zwei Einträge = zwei RTSP-Verbindungen zur
+    # selben P2P-Kamera, und die kann in ihre Verbindungsgrenze laufen.
+    # ACHTUNG Substring-Falle: `ip in url` matcht "192.168.178.5" auch in
+    # "...178.59/..." — dann wäre eine .59 plötzlich „schon angelegt", weil
+    # eine .5 existiert. Deshalb den Host explizit rauslesen und vergleichen.
+    for cam in manager.list_cameras():
+        m = re.search(r"//(?:[^/@]*@)?(\d+\.\d+\.\d+\.\d+)",
+                      cam.rtsp_url or "")
+        if m and m.group(1) == ip:
+            raise HTTPException(409, (
+                f"IP {ip} ist bereits Kamera {cam.id} "
+                f"({cam.name}) — nicht doppelt anlegen"))
+
     cam_id = f"onvif_{ip.replace('.', '_')}"
     if manager.get_camera(cam_id):
         raise HTTPException(409, f"Kamera {cam_id} existiert bereits")
