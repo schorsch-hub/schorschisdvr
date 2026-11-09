@@ -85,6 +85,32 @@
       </div>
     </div>
 
+    <!-- App-Log (9.11.): schneller Blick in die Server-Diagnose ohne
+         SSH. Filter + Zeilenzahl, Inhalt kommt von /api/log. -->
+    <div class="log-panel">
+      <h3>App-Log <span id="log-size" class="badge muted">–</span></h3>
+      <div class="log-controls">
+        <label>Zeilen
+          <select id="log-lines">
+            <option value="100">100</option>
+            <option value="300" selected>300</option>
+            <option value="1000">1000</option>
+          </select>
+        </label>
+        <label>Level
+          <select id="log-level">
+            <option value="" selected>alle</option>
+            <option value="INFO">INFO</option>
+            <option value="WARNING">WARNING</option>
+            <option value="ERROR">ERROR</option>
+          </select>
+        </label>
+        <button id="log-refresh">Aktualisieren</button>
+      </div>
+      <pre id="log-output" class="log-output">Lade…</pre>
+      <p class="muted small">Zeigt die letzten Zeilen von <code>/tmp/schorschisdvr-app.log</code> im Container. Auto-Aktualisierung alle 5 s, solange das Panel offen ist.</p>
+    </div>
+
     <div class="ptz-panel">
       <h3>PTZ-Steuerung <span id="ptz-state" class="badge">prüfe…</span></h3>
       <div class="ptz-controls">
@@ -299,6 +325,7 @@ const MODAL_PANELS = [
   { cls: "zones-panel",    label: "Zonen",       icon: "🗺️" },
   { cls: "grid-panel",     label: "Raster",      icon: "🖼️" },
   { cls: "storage-panel",  label: "Speicher",    icon: "💾" },
+  { cls: "log-panel",      label: "Log",         icon: "📜" },
 ];
 
 // Button-Leiste aufbauen
@@ -355,9 +382,15 @@ function openPanelModal(cls) {
     "zones-panel":   () => typeof zLoad === "function" && zLoad(),
     "grid-panel":    () => typeof gridRefresh === "function" && gridRefresh(),
     "storage-panel": () => typeof stRefresh === "function" && stRefresh(),
+    "log-panel":     () => typeof logLoad === "function" && logLoad(),
   };
   const fn = PANEL_REFRESH[cls];
   if (fn) { try { fn(); } catch (e) { /* Panel-Refresh optional */ } }
+  // Auto-Refresh NUR für Panels, die einen haben. Ohne diesen Aufruf würde
+  // das Log-Panel den Timer nie starten und nur beim ersten Öffnen laden.
+  if (cls === "log-panel") {
+    try { logAutoStart(); } catch (e) { /* optional */ }
+  }
   // Backdrop
   let bd = document.getElementById("panel-backdrop");
   if (!bd) {
@@ -1133,6 +1166,60 @@ function stRenderEvents(events) {
     el.appendChild(row);
   }
 }
+
+// --- App-Log-Panel (9.11.) ------------------------------------------
+// Zeigt die letzten Zeilen von /tmp/schorschisdvr-app.log. Filter und
+// Zeilenzahl aus den Auswahlfeldern; plain text, damit der Rohinhalt
+// unverfälscht lesbar bleibt.
+const logState = { timer: null };
+
+async function logLoad() {
+  const out = $("log-output");
+  if (!out) return;
+  const lines = $("log-lines") ? $("log-lines").value : "300";
+  const level = $("log-level") ? $("log-level").value : "";
+  const sz = $("log-size");
+  if (sz) sz.textContent = "lädt…";
+  try {
+    // api() parst JSON — für reinen Text nehmen wir fetch direkt.
+    const res = await fetch(
+      `/api/log?lines=${encodeURIComponent(lines)}&level=${encodeURIComponent(level)}`,
+      { headers: { "Cache-Control": "no-store" } });
+    const text = await res.text();
+    out.textContent = text || "(leer)";
+    const zeilen = text ? text.split("\n").length : 0;
+    if (sz) {
+      sz.textContent = `${zeilen} Zeilen`;
+      sz.className = "badge " + (zeilen > 0 ? "ok" : "muted");
+    }
+    // Immer ans Ende springen — die neuesten Zeilen sind unten.
+    out.scrollTop = out.scrollHeight;
+  } catch (err) {
+    out.textContent = `Log nicht ladbar: ${err.message}`;
+    if (sz) { sz.textContent = "Fehler"; sz.className = "badge err"; }
+  }
+}
+
+// Auto-Aktualisierung nur solange das Panel offen ist (sonst fragt ein
+// geschlossenes Fenster endlos den Server — genau das war der Fehler vom
+// ersten Versuch dieses Musters).
+function logAutoStart() {
+  if (logState.timer) return;
+  logLoad();
+  logState.timer = setInterval(() => {
+    const p = document.querySelector(".log-panel");
+    if (!p || !p.classList.contains("open")) { logAutoStop(); return; }
+    logLoad();
+  }, 5000);
+}
+
+function logAutoStop() {
+  if (logState.timer) { clearInterval(logState.timer); logState.timer = null; }
+}
+
+if ($("log-refresh")) $("log-refresh").onclick = logLoad;
+if ($("log-lines")) $("log-lines").onchange = logLoad;
+if ($("log-level")) $("log-level").onchange = logLoad;
 
 async function stRefresh() {
   try {

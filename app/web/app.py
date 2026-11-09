@@ -45,6 +45,10 @@ CONFIG_PATH = Path(os.environ.get("CONFIG_PATH", BASE_DIR / "config.json"))
 RECORDINGS_DIR = Path(os.environ.get("RECORDINGS_DIR", BASE_DIR.parent / "recordings"))
 MAX_WIDTH = int(os.environ.get("STREAM_MAX_WIDTH", "1280"))
 
+# App-Log für das Log-Panel (9.11.). Derselbe Pfad wie in start.sh —
+# steht absichtlich NICHT im Repo (läuft im Container).
+LOG_PATH = Path(os.environ.get("APP_LOG_PATH", "/tmp/schorschisdvr-app.log"))
+
 # Multi-KI (8.11.): Wie viele Kameras dürfen gleichzeitig inferenzieren.
 # Default = Kerne, denn jede KI-Instanz braucht mindestens 1 Inferenz-Thread.
 # CPU_BUDGET (Env KI_CPU_BUDGET) teilt die Threads fair auf — steht es unter
@@ -188,6 +192,36 @@ async def index():
 @app.get("/api/health")
 async def health():
     return {"status": "ok", "cameras": len(manager.cameras), "time": time.time()}
+
+
+@app.get("/api/log")
+async def api_log(lines: int = 200, level: str = ""):
+    """App-Log als Text (für das Log-Panel, 9.11.).
+
+    Liefert die letzten Zeilen, optional nach Level gefiltert
+    (INFO/WARNING/ERROR). Bewusst plain text, nicht JSON: das Panel zeigt
+    den Rohinhalt an, damit auch Zeilen mit eigenem JSON-Format lesbar
+    bleiben.
+    """
+    lines = max(10, min(int(lines), 2000))
+    level = (level or "").strip().upper()
+    try:
+        if not LOG_PATH.exists():
+            return Response(f"(kein Log: {LOG_PATH} existiert nicht)",
+                            media_type="text/plain")
+        with open(LOG_PATH, "r", errors="replace") as fh:
+            inhalt = fh.read().splitlines()
+        if level:
+            inhalt = [l for l in inhalt if level in l]
+        rueck = "\n".join(inhalt[-lines:])
+        return Response(
+            rueck or (f"(keine Zeilen mit Level '{level}')"),
+            media_type="text/plain",
+            headers={"Cache-Control": "no-store"},
+        )
+    except Exception as exc:
+        return Response(f"Log nicht lesbar: {exc}",
+                        media_type="text/plain", status_code=500)
 
 
 @app.get("/api/cameras")
