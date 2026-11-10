@@ -139,6 +139,29 @@ def _xml_tokens(text: str) -> List[str]:
     """Alle token-Attribute eines XML-Dokuments (für GetProfiles)."""
     return re.findall(r'<[^>]*\btoken="([^"]{1,120})"', text or "")
 
+def _sanitize_for_log(text: str, limit: int = 400) -> str:
+    """Text fuer Logs schwaerzen (Query-Secrets + Credentials in URIs).
+
+    Warum (10.11., GLY/NAV): Die Stream-URI dieser Kamera enthaelt ein
+    zeitlich begrenztes Token — rtsp://host:554/live/ch0?token=AbCdEf123456.
+    Wer es hat, kann den Stream ansehen. Rohe SOAP-Antworten gehoeren also
+    NICHT ungefiltert ins Log: das Token wuerde sonst in der Log-Datei und
+    im Log-Panel landen (das Panel ist fuer andere sichtbar, sobald man den
+    Bildschirm teilt).
+
+    Geschwaerzt werden Query-Parameter (token/pwd/passwd/password/pass/key/
+    apikey/api_key/session/auth) sowie userinfo (rtsp://user:pass@host).
+    """
+    if not text:
+        return ""
+    out = re.sub(
+        r"([?&](?:token|pwd|passwd|password|pass|key|apikey|api_key"
+        r"|session|auth)=)[^&\s<]{1,400}",
+        r"\1***", text, flags=re.IGNORECASE)
+    out = re.sub(r"(://)[^/\s@]+:[^/\s@]+@", r"\1***:***@", out)
+    return out[:limit]
+
+
 
 def _soap_post(ip: str, port: int, path: str, envelope: bytes,
                timeout: float = 8.0) -> str:
@@ -353,11 +376,12 @@ async def identify(ip: str, port: int = 8899,
                         # fand. Ohne diesen Log wäre das nicht zu klären.
                         logger.warning(
                             "ONVIF %s: GetStreamUri(%s) via %s ohne Uri — Antwort: %s",
-                            ip, token, path, (resp or "")[:400])
+                            ip, token, path, _sanitize_for_log(resp))
                     except Exception as exc:
                         logger.warning(
                             "ONVIF %s: GetStreamUri(%s) via %s fehlgeschlagen: %s: %s",
-                            ip, token, path, type(exc).__name__, exc)
+                            ip, token, path, type(exc).__name__,
+                            _sanitize_for_log(str(exc)))
                         continue
                 if nvt.stream_uri:
                     break
