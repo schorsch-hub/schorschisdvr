@@ -30,6 +30,16 @@ ONVIF_PORTS = (8899, 80, 8080, 8000, 2020)
 MCAST_GROUP = "239.255.255.250"
 MCAST_PORT = 3702
 
+# Media-Service-Pfade für GetProfiles/GetStreamUri (10.11.). Reihenfolge:
+# Hikvision/Dahua-typisch zuerst, NoName hinten. GetProfiles liefert das
+# echte ProfileToken, das GetStreamUri dann braucht.
+MEDIA_PATHS = (
+    "/onvif/media_service",
+    "/onvif/Media",
+    "/onvif/media",
+    "/onvif/device_service",
+)
+
 PROBE_XML = f"""<?xml version="1.0" encoding="UTF-8"?>
 <e:Envelope xmlns:e="http://www.w3.org/2003/05/soap-envelope"
             xmlns:w="http://schemas.xmlsoap.org/ws/2004/08/addressing"
@@ -115,8 +125,19 @@ def _soap_envelope(body: str, user: Optional[str] = None,
 
 
 def _xml_tag(text: str, tag: str) -> Optional[str]:
-    m = re.search(rf"<[^>]*{tag}[^>]*>([^<]{{1,160}})", text or "")
+    """Ersten Textinhalt eines Tags holen (ohne Namensraum-Präfix).
+
+    Länge 300 statt 160 (seit 10.11.): Stream-URIs enthalten oft
+    Query-Parameter und kommen so über die alte Grenze hinaus — sie wurden
+    stillschweigend abgeschnitten und die URI war unbrauchbar.
+    """
+    m = re.search(rf"<[^>]*{tag}[^>]*>([^<]{{1,300}})", text or "")
     return m.group(1).strip() if m else None
+
+
+def _xml_tokens(text: str) -> List[str]:
+    """Alle token-Attribute eines XML-Dokuments (für GetProfiles)."""
+    return re.findall(r'<[^>]*\btoken="([^"]{1,120})"', text or "")
 
 
 def _soap_post(ip: str, port: int, path: str, envelope: bytes,
@@ -288,27 +309,45 @@ async def identify(ip: str, port: int = 8899,
     if not ok and nvt.error is None:
         nvt.error = "no onvif device_service response"
 
-    # Stream-URI nur mit Credentials
+    # Stream-URI nur mit Credentials (BEIDE nötig: _wsse_header rechnet mit
+    # passwd.encode() — None würde hier crashen).
+    #
+    # WICHTIG (10.11., .61-/GLY-NAV-Fund): Die korrekte ONVIF-Sequenz ist
+    # erst GetProfiles → echtes Token → GetStreamUri. Vorher stand hier ein
+    # hardcoded 'Profile_token1' — das akzeptieren die wenigsten Kameras
+    # (GLY/NAV antwortete mit 200, aber ohne Uri). Was die Kamera selbst
+    # als Token hergibt, akzeptiert sie auch.
     if ok and user and passwd:
-        try:
-            body = _soap_envelope(
-                "<trt:GetStreamUri>"
-                "<trt:ProfileToken>Profile_token1</trt:ProfileToken>"
-                "<trt:StreamSetup><tt:Stream>RTP-Unicast</tt:Stream>"
-                "<tt:Transport><tt:Protocol>RTSP</tt:Transport>"
-                "</trt:StreamSetup></trt:GetStreamUri>", user, passwd)
-            for path in ("/onvif/media_service", "/onvif/Media"):
-                try:
-                    resp = await asyncio.get_running_loop().run_in_executor(
-                        None, _soap_post, ip, port, path, body, 10.0)
-                    uri = _xml_tag(resp, "Uri")
-                    if uri:
-                        nvt.stream_uri = uri
-                        break
-                except Exception:
-                    continue
-        except Exception:
-            pass
+        tokens: List[str] = []
+        for path in MEDIA_PATHS:
+            try:
+                resp = _soap_post(ip, port, path,
+                                  _soap_envelope("<trt:GetProfiles/>", user, passwd), 10.0)
+                tokens += _xml_tokens(resp)
+                if tokens:
+                    break
+            except Exception:
+                continue
+        if tokens:
+            logger.info("ONVIF %s: Profile-Tokens: %s", ip, tokens)
+            for token in tokens:
+                body = _soap_envelope(
+                    "<trt:GetStreamUri>"
+                    f"<trt:ProfileToken>{token}</trt:ProfileToken>"
+                    "<trt:StreamSetup><tt:Stream>RTP-Unicast</tt:Stream>"
+                    "<tt:Transport><tt:Protocol>RTSP</tt:Transport>"
+                    "</trt:StreamSetup></trt:GetStreamUri>", user, passwd)
+                for path in MEDIA_PATHS:
+                    try:
+                        resp = _soap_post(ip, port, path, body, 10.0)
+                        uri = _xml_tag(resp, "Uri")
+                        if uri:
+                            nvt.stream_uri = uri
+                            break
+                    except Exception:
+                        continue
+                if nvt.stream_uri:
+                    break
     return nvt
 
 
