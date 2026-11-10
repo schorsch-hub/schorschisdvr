@@ -34,6 +34,8 @@ cd "$PROJECT_DIR" || { echo "FEHLER: Projektverzeichnis nicht gefunden"; exit 1;
 CONTAINER="${CONTAINER:-agentzero}"
 REMOTE_DIR="${REMOTE_DIR:-/a0/usr/workdir/schorschisdvr}"
 APP_PORT="${APP_PORT:-8091}"
+# Log-Datei im Container — wird für die Neustart-Bestätigung gebraucht (s.u.)
+APP_LOG_CONTAINER="${APP_LOG_CONTAINER:-/tmp/schorschisdvr-app.log}"
 BACKUP_BASE="${BACKUP_BASE:-/tmp/schorschisdvr-deploy-backup}"
 
 export SUDO_ASKPASS="${SUDO_ASKPASS:-/home/tecci/.openclaw/scripts/sudo-askpass.sh}"
@@ -267,8 +269,45 @@ fi
 # =====================================================================
 say "Stufe 5/7: Neustart"
 
+# Zeilenzahl des App-Logs VOR dem Neustart. Danach zaehlen nur die NEUEN
+# Zeilen — timezone-sicher, ohne Zeit-Strings zu parsen.
+#
+# Zwei Fallen steckten in diesem Check (beide vom 10.11., beide erst durch
+# den Test gefunden):
+#   1) Zeitmarken-Vergleich: date +%s ist UTC, das Log ist Lokalzeit
+#      (UTC+1) — ein Deploy nahe Mitternacht haette frische Zeilen als
+#      "alt" verworfen. Zeilenzaehlen kennt das Problem nicht.
+#   2) Falsches Signal: gesucht wurde "started (PID …)" — das schreibt
+#      start.sh aber auf seine STDOUT, nicht ins App-Log. Ein echter
+#      Neustart wurde damit nie bestaetigt. Richtig ist uvicorns eigene
+#      Zeile "Started server process", die wirklich im Log landet.
+LOG_ZEILEN_VORHER=$(docker exec "$CONTAINER" bash -c "wc -l < '$APP_LOG_CONTAINER' 2>/dev/null || echo 0" | tr -dc '0-9')
+LOG_ZEILEN_VORHER=${LOG_ZEILEN_VORHER:-0}
+
 docker exec "$CONTAINER" bash -c "cd '$REMOTE_DIR' && ./start.sh" 2>&1 | sed 's/^/       /'
 START_RC=${PIPESTATUS[0]}
+
+if [ "$START_RC" -ne 0 ]; then
+  fail "Neustart-Script scheiterte (rc=$START_RC) — neue Datei ist NICHT aktiv"
+else
+  # Kurz nachfassen: die neue Zeile kann einen Moment brauchen, bis sie
+  # geschrieben ist (start.sh wartet zwar auf /api/health, aber der
+  # Log-Eintrag kommt aus einem anderen Prozess).
+  START_EVIDENZ=0
+  for _ in 1 2 3 4 5 6; do
+    CAND=$(docker exec "$CONTAINER" bash -c \
+      "tail -n +$((LOG_ZEILEN_VORHER+1)) '$APP_LOG_CONTAINER' 2>/dev/null" \
+      | grep -c 'Started server process' || true)
+    if [ "${CAND:-0}" -ge 1 ]; then START_EVIDENZ=$CAND; break; fi
+    sleep 1
+  done
+  if [ "${START_EVIDENZ:-0}" -ge 1 ]; then
+    ok "Neustart bestaetigt ($START_EVIDENZ frische Server-Start-Zeile(n) im Log)"
+  else
+    fail "Kein frische Server-Start im Log ($APP_LOG_CONTAINER)"
+    fail "start.sh hat nicht durchgeschaltet — neue Datei ist NICHT aktiv"
+  fi
+fi
 
 # =====================================================================
 # STUFE 6 — Health-Check
@@ -311,7 +350,14 @@ done
 DEPLOY_OK=1
 if ! echo "$HEALTH" | grep -q '"status"'; then DEPLOY_OK=0; fi
 if [ "$MISMATCH" -gt 0 ]; then DEPLOY_OK=0; fi
-if [ "$START_RC" -ne 0 ] && [ "$COPIED" -eq 0 ]; then DEPLOY_OK=0; fi
+# Harte Bedingungen statt der toten Abfrage von vorher: Der Neustart MUSS
+# geglückt sein (Exit-Code 0 UND ein "started (PID" im App-Log). Vorher
+# prüfte das Script nur `START_RC != 0 && COPIED == 0` — im Normalfall
+# (Dateien wurden kopiert) wurde ein gescheiterter Neustart komplett
+# ignoriert und als Erfolg gemeldet, weil der Health-Check danach gegen
+# die ALTE App prüfte und die antwortete.
+if [ "$START_RC" -ne 0 ]; then DEPLOY_OK=0; fi
+if [ "${START_EVIDENZ:-0}" -eq 0 ]; then DEPLOY_OK=0; fi
 
 if [ "$DEPLOY_OK" -eq 1 ]; then
   ELAPSED=$(( $(date +%s) - DEPLOY_START ))
