@@ -106,21 +106,43 @@ Uebergabe an den naechsten Tag.
   absichtlich nicht auslesbar; `openclaw secrets store get` liest nur
   env-Werte).
 - Verifikationsskript liegt im Container:
-  `/a0/usr/workdir/schorschisdvr/verify_onvif_61.py`
+  `/a0/usr/workdir/schorschisdvr/verify_61.py`
 - Es liest das Passwort zur **Laufzeit** aus der Umgebungsvariable `PW`
   (plus `USER_61`), sodass es nie im Skript, Repo oder der Prozessliste
   landet.
 
-### Fertiger Befehl fuer den naechsten Tag
+### **Update (10.11. ~22:00): Ursache gefunden, Fix committet (`c6b44fe`)**
 
-```bash
-docker exec -e PW='PASSWORT' -e USER_61=ohZ1AvMX agentzero \
-  /opt/venv-a0/bin/python /a0/usr/workdir/schorschisdvr/verify_onvif_61.py
+Der wesentliche Hinweis kam aus Mikes eigenem Debug-Lauf: `GetProfiles`
+liefert 14 Tokens, und der manuell nachgebaute `GetStreamUri`-Call
+bekommt die URI zurück — nur `identify()` nicht.
+
+**Der Bug war ein fehlendes Closing-Tag** in meinem `GetStreamUri`-Body:
+
+```python
+"<tt:Transport><tt:Protocol>RTSP</tt:Transport>"    # ← malformed
+"<tt:Transport><tt:Protocol>RTSP</tt:Protocol>"    # ← Fix
+"</tt:Transport></trt:StreamSetup></trt:GetStreamUri>"
 ```
 
-Das Skript prueft identify() (neue Sequenz) gegen 192.168.178.61:8899 und
-macht bei gefundener URI direkt einen ffprobe-Check. Ausgaben:
-Hersteller, Modell, Firmware, Serial, Stream-URI, Fehler + Stream-Status.
+`<tt:Protocol>` wurde geöffnet und mit `</tt:Transport>` geschlossen —
+die Kamera verwarf das stillschweigend. Fix deployed, App läuft.
+
+Statisch verifiziert (gegen den deployeden Code): XML-Parse grün,
+Tag-Balance 1/1 für alle vier Tags.
+
+### Fertiger Befehl für den echten E2E-Test
+
+```bash
+docker exec -e PW='PASSWORT' agentzero \
+  /opt/venv-a0/bin/python /a0/usr/workdir/schorschisdvr/verify_61.py
+```
+
+(`USER_61` ist optional, Default `ohZ1AvMX`.)
+
+Das Skript prüft `identify()` gegen 192.168.178.61:8899, schwärzt das
+Stream-Token in der Ausgabe und macht bei gefundener URI direkt einen
+ffprobe-Check mit Credentials.
 
 ### Stolpersteine
 
