@@ -358,8 +358,8 @@ async def identify(ip: str, port: int = 8899,
                     "<trt:GetStreamUri>"
                     f"<trt:ProfileToken>{token}</trt:ProfileToken>"
                     "<trt:StreamSetup><tt:Stream>RTP-Unicast</tt:Stream>"
-                    "<tt:Transport><tt:Protocol>RTSP</tt:Transport>"
-                    "</trt:StreamSetup></trt:GetStreamUri>", user, passwd)
+                    "<tt:Transport><tt:Protocol>RTSP</tt:Protocol>"
+                    "</tt:Transport></trt:StreamSetup></trt:GetStreamUri>", user, passwd)
                 for path in MEDIA_PATHS:
                     try:
                         resp = _soap_post(ip, port, path, body, 10.0)
