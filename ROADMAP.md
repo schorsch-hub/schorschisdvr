@@ -37,8 +37,12 @@ UI-E2E (Playwright, echt): Panel öffnet, Scan startet, 5 Ergebnisse in
   9 min). War nötig, weil die `.59` per ONVIF **gar keine** Stream-URI
   liefert (GetStreamUri gibt selbst mit Credentials nichts zurück).
 - **RTSP-Vorab-Check** `/api/onvif/verify`: nur was ffprobe bestätigt, ist
-  übernehmbar — die .61-Falle (ONVIF artig, RTSP stumm) ist damit
-  eingebaut, nicht nur dokumentiert.
+  übernehmbar. **⚠️ Korrektur (Mike, 10.11. ~03:15) zur .61:** „RTSP stumm"
+  war **keine Hardware-Eigenschaft, sondern unser Fehler** — `onvif_scan.py`
+  ruft GetStreamUri nur mit `user` UND `passwd` auf (Zeile 292:
+  `if ok and user and passwd`). Scans ohne Credentials liefern daher keine
+  Stream-URI. Mikes Erkenntnis: **die GLY/NAV-Kamera braucht Credentials für
+  die Service-URL — dann kommt man auch an die Streams.**
 - **UI:** „🔍 Kameras suchen" + Subnetz-Feld + Ergebnisliste im
   Kamera-hinzufügen-Panel; Polling nur solange geöffnet.
 
@@ -67,9 +71,11 @@ UI-E2E (Playwright, echt): Panel öffnet, Scan startet, 5 Ergebnisse in
 ### Lektion
 
 Discovery lässt sich **nicht** gegen eine Fixture testen — nur gegen echte
-Hardware, inklusive Negativfälle (`.61`: ONVIF gut, RTSP stumm; tote IP;
-Host mit offenem Port aber ohne ONVIF). Der Multicast-Pfad ist bei
-AgentDVR (flutet alle 0,5 s) unzuverlässig — **Port-Scan ist der
+Hardware, inklusive Negativfälle (`.61`: ONVIF antwortet, aber ohne
+Credentials keine Stream-URI — **korrigiert 10.11.: das ist unser Scan-Modus,
+nicht die Hardware**; tote IP; Host mit offenem Port aber ohne ONVIF). Der
+Multicast-Pfad ist bei AgentDVR (flutet alle 0,5 s) unzuverlässig —
+**Port-Scan ist der
 Hauptweg**, Multicast bleibt Best-Effort.
 
 ---
