@@ -6,7 +6,7 @@
 #   2. Commit     : dirty Tree wird automatisch committet (oder --no-commit)
 #   3. Backup     : deploybare Quelldateien aus dem Container sichern
 #   4. Deploy     : docker cp der geänderten/neuen Dateien
-#   5. Neustart   : start.sh im Container (tötet alte Instanz + ffmpeg-Kinder)
+#   5. Neustart   : supervisorctl restart (Fallback: start.sh)
 #   6. Health     : /api/health im Container
 #   7. Abgleich   : md5 lokal vs. Container (beweist, dass die Kopie ankam)
 #   8. Rollback   : bei Health-Fehler → Backup zurück + Neustart + Re-Check
@@ -96,6 +96,25 @@ host_to_remote() {
     app/*) echo "$REMOTE_DIR/${1#app/}" ;;
     *)     echo "$REMOTE_DIR/$1" ;;
   esac
+}
+
+# --- App-Neustart: Supervisor-bewusst (10.11.) -----------------------
+# Läuft die App unter supervisord (Autostart beim Container-Start, seit
+# 10.11.), MUSS supervisorctl restart benutzt werden. Würde weiter
+# ./start.sh gerufen, killte das jeden web.app:app-Prozess — inklusive den
+# beaufsichtigten. Supervisor würde sofort neu starten, danach startete
+# start.sh seinen eigenen Daemon → Port-Konflikt, und am Ende läge wieder
+# eine unbetreute Instanz da. Der nächste Container-Neustart hätte die App
+# dann erneut sang- und klanglos verloren — genau der Bug vom 10.11.
+app_restart() {
+  if docker exec "$CONTAINER" supervisorctl status run_schorschisdvr 2>/dev/null \
+      | grep -qE '^run_schorschisdvr[[:space:]]'; then
+    echo "Neustart via supervisorctl (App ist beaufsichtigt)"
+    docker exec "$CONTAINER" supervisorctl restart run_schorschisdvr
+  else
+    echo "Neustart via start.sh (kein Supervisor-Eintrag)"
+    docker exec "$CONTAINER" bash -c "cd '$REMOTE_DIR' && ./start.sh"
+  fi
 }
 
 DEPLOY_START=$(date +%s)
@@ -284,7 +303,7 @@ say "Stufe 5/7: Neustart"
 LOG_ZEILEN_VORHER=$(docker exec "$CONTAINER" bash -c "wc -l < '$APP_LOG_CONTAINER' 2>/dev/null || echo 0" | tr -dc '0-9')
 LOG_ZEILEN_VORHER=${LOG_ZEILEN_VORHER:-0}
 
-docker exec "$CONTAINER" bash -c "cd '$REMOTE_DIR' && ./start.sh" 2>&1 | sed 's/^/       /'
+app_restart 2>&1 | sed 's/^/       /'
 START_RC=${PIPESTATUS[0]}
 
 if [ "$START_RC" -ne 0 ]; then
@@ -392,7 +411,7 @@ for f in "${DEPLOY_FILES[@]}"; do
 done
 ok "$RESTORED Dateien zurückgespielt"
 
-docker exec "$CONTAINER" bash -c "cd '$REMOTE_DIR' && ./start.sh" >/dev/null 2>&1
+app_restart >/dev/null 2>&1
 sleep 2
 HEALTH2=$(docker exec "$CONTAINER" curl -s --max-time 5 \
   "http://localhost:$APP_PORT/api/health" 2>/dev/null || true)

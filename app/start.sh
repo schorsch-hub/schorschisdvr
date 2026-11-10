@@ -9,6 +9,19 @@
 PORT="${PORT:-8091}"
 LOG=/tmp/schorschisdvr-app.log
 
+# Supervisor-bewusst (10.11.): Läuft die App unter supervisord, darf dieses
+# Script sie NICHT selbst killen und als Daemon neu starten — es würde den
+# beaufsichtigten Prozess töten (Supervisor startet sofort neu), danach aber
+# einen zweiten, unbetreuten Daemon starten → Port-Konflikt. Stattdessen an
+# Supervisor delegieren: der verwaltet Prozess UND ffmpeg-Kinder (stopasgroup).
+# Kontext: Vor dem 10.11. gab es keinen Autostart — beim Container-Neustart
+# (01:38) war die App sang- und klanglos weg.
+if supervisorctl status run_schorschisdvr 2>/dev/null | grep -qE '^run_schorschisdvr[[:space:]]'; then
+  echo "App läuft unter Supervisor — delegiere an supervisorctl restart"
+  supervisorctl restart run_schorschisdvr
+  exit $?
+fi
+
 echo "=== alter Instanz(en) beenden ==="
 MY_PID=$$
 # Alle uvicorn-Prozesse dieser App finden (PID + Kinder)

@@ -1,0 +1,118 @@
+[supervisord]
+nodaemon=true
+user=root
+logfile=/dev/stdout
+logfile_maxbytes=0
+pidfile=/var/run/supervisord.pid
+exitcodes=0,2
+directory=/
+
+[unix_http_server]
+file=/var/run/supervisor.sock
+chmod=0777
+
+[rpcinterface:supervisor]
+supervisor.rpcinterface_factory = supervisor.rpcinterface:make_main_rpcinterface
+
+[supervisorctl]
+serverurl=unix:///var/run/supervisor.sock
+
+[program:run_sshd]
+command=/usr/sbin/sshd -D
+environment=
+stopwaitsecs=1
+stdout_logfile=/dev/stdout
+stdout_logfile_maxbytes=0
+stderr_logfile=/dev/stderr
+stderr_logfile_maxbytes=0
+autorestart=true
+startretries=3
+stopasgroup=true
+killasgroup=true
+
+[program:run_cron]
+command=/usr/sbin/cron -f
+environment=
+stopwaitsecs=1
+stdout_logfile=/dev/stdout
+stdout_logfile_maxbytes=0
+stderr_logfile=/dev/stderr
+stderr_logfile_maxbytes=0
+autorestart=true
+startretries=3
+stopasgroup=true
+killasgroup=true
+
+[program:run_searxng]
+command=/exe/run_searxng.sh
+environment=SEARXNG_SETTINGS_PATH=/etc/searxng/settings.yml
+user=searxng
+directory=/usr/local/searxng/searxng-src
+stopwaitsecs=1
+stdout_logfile=/dev/stdout
+stdout_logfile_maxbytes=0
+stderr_logfile=/dev/stderr
+stderr_logfile_maxbytes=0
+autorestart=true
+startretries=3
+stopasgroup=true
+killasgroup=true
+
+[program:run_ui]
+command=/exe/run_A0.sh
+environment=
+user=root
+stopwaitsecs=60
+stdout_logfile=/dev/stdout
+stdout_logfile_maxbytes=0
+stderr_logfile=/dev/stderr
+stderr_logfile_maxbytes=0
+autorestart=true
+startretries=3
+stopasgroup=true
+killasgroup=true
+
+[program:run_tunnel_api]
+command=/exe/run_tunnel_api.sh
+environment=
+user=root
+stopwaitsecs=60
+stdout_logfile=/dev/stdout
+stdout_logfile_maxbytes=0
+stderr_logfile=/dev/stderr
+stderr_logfile_maxbytes=0
+autorestart=true
+startretries=3
+stopasgroup=true
+killasgroup=true
+
+[eventlistener:the_listener]
+command=python3 /exe/supervisor_event_listener.py
+events=PROCESS_STATE_FATAL
+stdout_logfile=/dev/stdout
+stdout_logfile_maxbytes=0
+stderr_logfile=/dev/stderr
+stderr_logfile_maxbytes=0
+
+; SchorschisDVR (10.11.): App laeuft im Vordergrund unter Supervisor-Aufsicht.
+; WARUM: Vorher wurde sie per start.sh als Daemon gestartet — beim Container-
+; Neustart (01:38) gab es keinen Autostart, die App war sang- und klanglos weg.
+; Vordergrund statt Daemon: Supervisor sieht den echten Prozess, autorestart
+; und stopasgroup/killasgroup greifen (ffmpeg-Kinder sterben mit).
+; Log-Pfad absichtlich gleich wie vorher (/tmp/schorschisdvr-app.log): das
+; Log-Panel und die deploy.sh-Neustart-Pruefung lesen genau diese Datei.
+[program:run_schorschisdvr]
+command=/opt/venv-a0/bin/python -m uvicorn web.app:app --host 0.0.0.0 --port 8091
+environment=RECORDINGS_DIR=/a0/usr/workdir/schorschisdvr/recordings,CONFIG_PATH=/a0/usr/workdir/schorschisdvr/config.json,STREAM_MAX_WIDTH=1280
+user=root
+directory=/a0/usr/workdir/schorschisdvr
+stopwaitsecs=30
+startsecs=2
+stdout_logfile=/tmp/schorschisdvr-app.log
+stdout_logfile_maxbytes=0
+stderr_logfile=/tmp/schorschisdvr-app.log
+stderr_logfile_maxbytes=0
+autorestart=true
+startretries=3
+stopasgroup=true
+killasgroup=true
