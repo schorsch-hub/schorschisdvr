@@ -344,7 +344,20 @@ async def identify(ip: str, port: int = 8899,
                         if uri:
                             nvt.stream_uri = uri
                             break
-                    except Exception:
+                        # Diagnose (10.11., GLY/NAV-Fund): Vorher war hier
+                        # "except Exception: continue" ohne jede Spur — eine
+                        # Kamera, die auf GetStreamUri schweigt oder faultet,
+                        # war nicht von "kein Token" unterscheidbar.
+                        # Hintergrund: identify() lieferte auf der .61 None,
+                        # während die manuell nachgebaute Sequenz die URI
+                        # fand. Ohne diesen Log wäre das nicht zu klären.
+                        logger.warning(
+                            "ONVIF %s: GetStreamUri(%s) via %s ohne Uri — Antwort: %s",
+                            ip, token, path, (resp or "")[:400])
+                    except Exception as exc:
+                        logger.warning(
+                            "ONVIF %s: GetStreamUri(%s) via %s fehlgeschlagen: %s: %s",
+                            ip, token, path, type(exc).__name__, exc)
                         continue
                 if nvt.stream_uri:
                     break
