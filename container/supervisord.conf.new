@@ -116,3 +116,50 @@ autorestart=true
 startretries=3
 stopasgroup=true
 killasgroup=true
+
+; mediamtx (10.11.): RTSP-Test-Server für die Kameras 'kitest'/'kitest169'.
+; Läuft im Vordergrund (mediamtx ist selbst ein Daemon-fähiges Binary, aber
+; im Vordergrund sieht Supervisor den echten Prozess). vormals manuell
+; gestartet → beim Container-Neustart tot, jede Stream-Prüfung schlug fehl
+; mit "rc=8" und man suchte den Fehler im App-Code, wo keiner war.
+; Log absichtlich nach /tmp/mediamtx.log (die alten Diagnose-Greps zielen
+; genau dorthin).
+[program:run_mediamtx]
+command=/a0/usr/workdir/schorschisdvr/mediamtx mediamtx.yml
+user=root
+directory=/a0/usr/workdir/schorschisdvr
+stopwaitsecs=10
+startsecs=2
+stdout_logfile=/tmp/mediamtx.log
+stdout_logfile_maxbytes=0
+stderr_logfile=/tmp/mediamtx.log
+stderr_logfile_maxbytes=0
+autorestart=true
+startretries=3
+stopasgroup=true
+killasgroup=true
+
+; Test-Publisher für 'kitest' (10.11.): ffmpeg schleift ein Standbild als
+; RTSP-Stream. Vorher manuell via teststream.sh → beim Container-Neustart tot.
+; WICHTIG: NICHT 'teststream.sh start' rufen — das nutzt setsid+nohup
+; (Daemon-Muster), Supervisor würde den Wrapper als sofort beendet werten
+; und mit autorestart=true endlos neue Publisher spawnen. Stattdessen den
+; supervise-Modus: exec ersetzt die Shell durch ffmpeg, Supervisor sieht den
+; echten Prozess und kann ihn per stopasgroup/killasgroup sauber beenden.
+; Kurzes GOP (-g 15 -keyint_min 15 -sc_threshold 0) statt default: sonst nur
+; alle ~16,7s ein Keyframe → frisch gestartete Leser verpassen das
+; IDR-Fenster → 0 Frames, 292-Byte-MP4 (nur Header), stillschweigend.
+[program:run_kitest_publisher]
+command=/a0/usr/workdir/schorschisdvr/teststream.sh supervise
+user=root
+directory=/a0/usr/workdir/schorschisdvr
+stopwaitsecs=10
+startsecs=3
+stdout_logfile=/tmp/kitest_pub.log
+stdout_logfile_maxbytes=0
+stderr_logfile=/tmp/kitest_pub.log
+stderr_logfile_maxbytes=0
+autorestart=true
+startretries=3
+stopasgroup=true
+killasgroup=true

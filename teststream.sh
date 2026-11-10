@@ -27,6 +27,13 @@
 set -u
 
 IMG=/tmp/kitest_img.jpg
+# Persistenten Ort bevorzugen (10.11.): /tmp überlebt einen Container-Restart,
+# aber keinen Recreate. lag das Bild nur in /tmp, stieg der Publisher nach
+# jedem Recreate mit "FEHLER: Testbild fehlt" aus — der Autostart wäre dann
+# wirkungslos. Workdir-Pfad zuerst, /tmp als Fallback für Alt-Bestände.
+if [ -f /a0/usr/workdir/schorschisdvr/kitest_img.jpg ]; then
+  IMG=/a0/usr/workdir/schorschisdvr/kitest_img.jpg
+fi
 LOG=/tmp/kitest_pub.log
 RTSP=rtsp://localhost:8554/kitest
 
@@ -104,9 +111,39 @@ status() {
   exit 1
 }
 
+# Vordergrund-Modus für supervisord: ffmpeg wird per exec zum Shell-
+# Prozess. Kein setsid/nohup — das wäre wieder ein Daemon-Muster, bei dem
+# Supervisor den Wrapper als sofort beendet wertet.
+supervise() {
+  if [ ! -f "$IMG" ]; then
+    echo "FEHLER: Testbild fehlt: $IMG"
+    exit 1
+  fi
+  local pids; pids=$(find_publishers)
+  if [ -n "$pids" ]; then
+    echo "läuft schon:$pids — übernehme bestehenden Prozess nicht"
+    # Im supervise-Modus trotzdem "laufend" bleiben: sonst restartet
+    # Supervisor endlos. Ein Sheriff schläft, solange der Job läuft.
+    while :; do sleep 30; done
+  fi
+  exec ffmpeg -hide_banner -loglevel error \
+    -re -loop 1 -i "$IMG" \
+    -c:v libx264 -preset ultrafast -tune zerolatency \
+    -g 15 -keyint_min 15 -sc_threshold 0 \
+    -pix_fmt yuv420p -r 15 \
+    -f rtsp -rtsp_transport tcp \
+    "$RTSP"
+}
+
 case "${1:-start}" in
   start)  start ;;
   stop)   stop ;;
   status) status ;;
-  *) echo "Aufruf: $0 [start|stop|status]"; exit 2 ;;
+  # Vordergrund-Modus für supervisord (10.11.). start() nutzt setsid+nohup —
+  # ein Daemon-Muster. Supervisor würde den Wrapper als "sofort beendet"
+  # werten und mit autorestart=true endlos neue Publisher spawnen. exec
+  # ersetzt die Shell durch ffmpeg: Supervisor sieht den echten Prozess,
+  # stopasgroup/killasgroup greifen sauber.
+  supervise) supervise ;;
+  *) echo "Aufruf: $0 [start|stop|status|supervise]"; exit 2 ;;
 esac
