@@ -1,6 +1,6 @@
 # ROADMAP — SchorschisDVR
 
-Stand: 9. November 2026, ~22:00
+Stand: 10. November 2026, ~04:45
 
 ---
 
@@ -77,6 +77,60 @@ nicht die Hardware**; tote IP; Host mit offenem Port aber ohne ONVIF). Der
 Multicast-Pfad ist bei AgentDVR (flutet alle 0,5 s) unzuverlässig —
 **Port-Scan ist der
 Hauptweg**, Multicast bleibt Best-Effort.
+
+---
+
+## 📌 Offen: GLY/NAV (.61) mit echten Credentials verifizieren
+
+**Wunsch (Mike, 10.11.):** Die GLY/NAV-Kamera liefert mit richtigen
+Credentials ihre Stream-URI; dann kommt man auch an die Streams.
+Uebergabe an den naechsten Tag.
+
+### Stand
+
+- **Neue ONVIF-Sequenz ist gebaut und per Mock bewiesen** (`f7170fe`):
+  GetProfiles → echtes Profile-Token → GetStreamUri (vorher hardcoded
+  `Profile_token1` — dasselbe Muster wie beim PTZ-Fund vom 7.11.).
+- **Live-Befund (10.11. ~04:00, Credentials teilweise maskiert):**
+  Identifikation laeuft (GLY / NAV / FW 01.10716.11.39 /
+  Serial WVCG1KPNVRCFVGUJ), aber `GetProfiles` antwortete mit **HTTP 400**
+  und direkte RTSP-Versuche mit **401 Unauthorized** — mit dem Wert, der
+  uebermittelt wurde, also keine Streams.
+- **Wichtig:** Das Passwort kam maskiert an (`***`). Falls es maskiert war,
+  sagt der 401-Test **nichts** ueber die echten Credentials aus — es wurde
+  mit einem falschen Wert getestet. Diese Frage ist offen.
+
+### Was vorbereitet ist
+
+- Passwort liegt im Secrets-Store als `GLYNAV61_PASSWORD` (write-only —
+  absichtlich nicht auslesbar; `openclaw secrets store get` liest nur
+  env-Werte).
+- Verifikationsskript liegt im Container:
+  `/a0/usr/workdir/schorschisdvr/verify_onvif_61.py`
+- Es liest das Passwort zur **Laufzeit** aus der Umgebungsvariable `PW`
+  (plus `USER_61`), sodass es nie im Skript, Repo oder der Prozessliste
+  landet.
+
+### Fertiger Befehl fuer den naechsten Tag
+
+```bash
+docker exec -e PW='PASSWORT' -e USER_61=ohZ1AvMX agentzero \
+  /opt/venv-a0/bin/python /a0/usr/workdir/schorschisdvr/verify_onvif_61.py
+```
+
+Das Skript prueft identify() (neue Sequenz) gegen 192.168.178.61:8899 und
+macht bei gefundener URI direkt einen ffprobe-Check. Ausgaben:
+Hersteller, Modell, Firmware, Serial, Stream-URI, Fehler + Stream-Status.
+
+### Stolpersteine
+
+- `.61` ist eine **AltoBeam-P2P-Kamera**: ONVIF meldet sich artig, aber
+  nicht alles was ONVIF sagt ist nutzbar (frueherer Fund). Der
+  RTSP-Vorab-Check (`/api/onvif/verify`) schuetzt davor, eine unbrauchbare
+  Kamera zu uebernehmen.
+- Die RTSP-Pfad-Suche (`/api/onvif/probe-paths`) sucht gaengige Pfade
+  mit und ohne Auth — falls ONVIF gar keine URI liefert, ist das der
+  zweite Weg.
 
 ---
 
