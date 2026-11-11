@@ -1041,9 +1041,17 @@ async def onvif_adopt(payload: dict):
     if manager.get_camera(cam_id):
         raise HTTPException(409, f"Kamera {cam_id} existiert bereits")
 
-    t_ip = ip
+    # Token-Refresh nur fuer Kameras, die befristete Tokens nutzen —
+    # erkannt an 'token=' in der URI (so liefert die .61 ihre Streams).
+    # Ohne diesen Guard wuerde JEDE adoptierte Kamera einen Refresh
+    # versuchen und dabei die .61-Credentials gegen fremde Geraete schicken
+    # (Fehlversuche, Last, unnoetige Auth-Anfragen). Payload kann es erzwingen.
+    needs_refresh = bool(re.search(r"[?&]token=", rtsp_url))
+    if "token_refresh" in payload:
+        needs_refresh = bool(payload.get("token_refresh"))
+    t_ip = ip if needs_refresh else None
     t_port = int(payload.get("port", 8899))
-    t_cred = TOKEN_CRED_FILE
+    t_cred = TOKEN_CRED_FILE if needs_refresh else None
     manager.add_camera(cam_id, name, rtsp_url,
                        token_ip=t_ip, token_port=t_port,
                        token_cred_file=t_cred)
