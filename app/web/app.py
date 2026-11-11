@@ -47,6 +47,12 @@ CONFIG_PATH = Path(os.environ.get("CONFIG_PATH", BASE_DIR / "config.json"))
 RECORDINGS_DIR = Path(os.environ.get("RECORDINGS_DIR", BASE_DIR.parent / "recordings"))
 MAX_WIDTH = int(os.environ.get("STREAM_MAX_WIDTH", "1280"))
 
+# Wohin setup_creds.sh Kamerapasswörter schreibt (11.11., Token-Refresh).
+# Liegt im Container, chmod 600, nicht im Repo.
+TOKEN_CRED_FILE = "/root/.glynav.env"
+# Erreichbar auch per Env (z. B. fuer Tests / anderes File).
+TOKEN_CRED_FILE = os.environ.get("GLYNAV_CRED_FILE", TOKEN_CRED_FILE)
+
 # App-Log für das Log-Panel (9.11.). Derselbe Pfad wie in start.sh —
 # steht absichtlich NICHT im Repo (läuft im Container).
 LOG_PATH = Path(os.environ.get("APP_LOG_PATH", "/tmp/schorschisdvr-app.log"))
@@ -69,10 +75,15 @@ def load_config() -> list:
     if CONFIG_PATH.exists():
         try:
             data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                return data.get("cameras", [])
-            if isinstance(data, list):
-                return data
+            cameras = data.get("cameras", []) if isinstance(data, dict) else (
+                data if isinstance(data, list) else [])
+            # Token-Refresh-Felder (11.11.): Defaults ergaenzen, damit ältere
+            # Configs ohne diese Felder weiterhin laden (idempotent).
+            for entry in cameras:
+                entry.setdefault("token_ip", None)
+                entry.setdefault("token_port", 8899)
+                entry.setdefault("token_cred_file", None)
+            return cameras
         except Exception as exc:
             logger.error("Config nicht lesbar (%s): %s", CONFIG_PATH, exc)
     return []
@@ -83,6 +94,21 @@ def save_config(cameras: list) -> None:
     tmp = CONFIG_PATH.with_suffix(".tmp")
     tmp.write_text(json.dumps({"cameras": cameras}, indent=2, ensure_ascii=False), encoding="utf-8")
     tmp.replace(CONFIG_PATH)
+
+
+def camera_config(cam) -> dict:
+    """Kamera als Config-Eintrag (inkl. Token-Refresh-Felder, 11.11.).
+
+    Vorher bauten drei Stellen von Hand {"id", "name", "rtsp_url"} — die
+    Token-Felder wären beim ersten Speichern verworfen worden und der
+    Refresh still aufgegeben. Ein Helfer statt drei Kopien.
+    """
+    entry = {"id": cam.id, "name": cam.name, "rtsp_url": cam.rtsp_url}
+    if cam.token_ip:
+        entry["token_ip"] = cam.token_ip
+        entry["token_port"] = cam.token_port
+        entry["token_cred_file"] = cam.token_cred_file
+    return entry
 
 
 manager = CameraManager(recordings_dir=RECORDINGS_DIR, max_width=MAX_WIDTH,
@@ -138,7 +164,13 @@ yolo_mgr.on_event = on_ki_event
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     for entry in load_config():
-        manager.add_camera(entry["id"], entry.get("name", entry["id"]), entry["rtsp_url"])
+        t_ip = entry.get("token_ip")
+        t_port = int(entry.get("token_port") or 8899)
+        t_cred = entry.get("token_cred_file")
+        manager.add_camera(entry["id"], entry.get("name", entry["id"]),
+                           entry["rtsp_url"],
+                           token_ip=t_ip, token_port=t_port,
+                           token_cred_file=t_cred)
         logger.info("Kamera geladen: %s", entry.get("name", entry["id"]))
     storage_mgr.start()  # Auto-Cleanup mit Retention-Policy
     yield
@@ -241,10 +273,7 @@ async def add_camera(payload: dict):
     if not rtsp_url.startswith(("rtsp://", "rtsps://", "rtmp://")):
         raise HTTPException(400, "URL muss mit rtsp://, rtsps:// oder rtmp:// beginnen")
     manager.add_camera(cam_id, name, rtsp_url)
-    save_config([
-        {"id": c.id, "name": c.name, "rtsp_url": c.rtsp_url}
-        for c in manager.list_cameras()
-    ])
+    save_config([camera_config(c) for c in manager.list_cameras()])
     return {"ok": True, "id": cam_id}
 
 
@@ -256,10 +285,7 @@ async def remove_camera(cam_id: str):
     await manager.stop_mjpeg(cam_id)
     await manager.stop_hls(cam_id)
     manager.remove_camera(cam_id)   # entsorgt auch den Watchdog
-    save_config([
-        {"id": c.id, "name": c.name, "rtsp_url": c.rtsp_url}
-        for c in manager.list_cameras()
-    ])
+    save_config([camera_config(c) for c in manager.list_cameras()])
     return {"ok": True}
 
 
@@ -1015,9 +1041,13 @@ async def onvif_adopt(payload: dict):
     if manager.get_camera(cam_id):
         raise HTTPException(409, f"Kamera {cam_id} existiert bereits")
 
-    manager.add_camera(cam_id, name, rtsp_url)
-    save_config([{"id": c.id, "name": c.name, "rtsp_url": c.rtsp_url}
-                 for c in manager.list_cameras()])
+    t_ip = ip
+    t_port = int(payload.get("port", 8899))
+    t_cred = TOKEN_CRED_FILE
+    manager.add_camera(cam_id, name, rtsp_url,
+                       token_ip=t_ip, token_port=t_port,
+                       token_cred_file=t_cred)
+    save_config([camera_config(c) for c in manager.list_cameras()])
     _onvif_cache[cam_id] = {"ip": ip, "name": name, "rtsp_url": rtsp_url,
                              "adopted_at": time.time()}
     return {"ok": True, "cam_id": cam_id, "rtsp_url": rtsp_url}

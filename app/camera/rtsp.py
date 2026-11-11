@@ -75,6 +75,17 @@ class Camera:
     # Verbindung offen) als "Kamera hängt" fehlgedeutet → sinnloser
     # Restart-Churn, und die Kamere irgendwann "voll".
     active_clients: int = 0
+    # Token-Refresh (11.11., GLY/NAV .61): Manche ONVIF-Kameras liefern eine
+    # Stream-URI mit Token, das nur befristet gilt (.61: 50 Minuten). Ein
+    # adoptierter Eintrag mit statischer URL würde still aussteigen, sobald
+    # das Token ausläuft. Steht hier eine IP, holt _spawn_mjpeg vor jedem
+    # Start eine frische URI (GetProfiles → Token → GetStreamUri).
+    # token_cred_file: Datei mit PW=/USER_61=-Zeilen, chmod 600, NICHT im
+    # Repo (siehe setup_creds.sh). Schlägt der Refresh fehl, läuft der Start
+    # mit der alten URI weiter (fail-open, lieber degradiert als kein Bild).
+    token_ip: Optional[str] = None
+    token_port: int = 8899
+    token_cred_file: Optional[str] = None
 
 
 def _ffmpeg_path() -> str:
@@ -250,10 +261,53 @@ class CameraManager:
             "segments_on_disk": segs,
         }
 
-    def add_camera(self, cam_id: str, name: str, rtsp_url: str) -> Camera:
-        cam = Camera(id=cam_id, name=name, rtsp_url=rtsp_url)
+    def add_camera(self, cam_id: str, name: str, rtsp_url: str,
+                   token_ip: Optional[str] = None, token_port: int = 8899,
+                   token_cred_file: Optional[str] = None) -> Camera:
+        cam = Camera(id=cam_id, name=name, rtsp_url=rtsp_url,
+                     token_ip=token_ip, token_port=token_port,
+                     token_cred_file=token_cred_file)
         self.cameras[cam_id] = cam
         return cam
+
+    async def _refresh_token(self, cam: "Camera") -> None:
+        """Frische ONVIF-Stream-URI holen, wenn die Kamera befristete Token nutzt.
+
+        Ruft vor jedem ffmpeg-Spawn auf (also auch bei jedem Watchdog-
+        Neustart). Ohne token_ip ist es ein No-Op. Fehler sind nicht fatal:
+        der Stream startet dann mit der vorhandenen URI (fail-open) — lieber
+        ein degradierter Start als gar keiner.
+        """
+        if not cam.token_ip:
+            return
+        try:
+            from camera.token_refresh import (
+                load_credential,
+                log_refreshed,
+                refresh_uri,
+            )
+            user = load_credential(cam.token_cred_file or "", "USER_61", "")
+            passwd = load_credential(cam.token_cred_file or "", "PW", "")
+            if not user or not passwd:
+                logger.warning(
+                    "Token-Refresh %s: keine Credentials in %s",
+                    cam.name, cam.token_cred_file)
+                return
+            # refresh_uri (nicht roh fetch_uri): der Wrapper hat ein
+            # Gesamt-Timeout. Ohne das würde ein haengendes ONVIF-Geraet den
+            # Stream-Start beliebig lange blockieren — genau dieses Muster
+            # hat dieses Projekt schon mehrfach gebissen (30-s-POST-Hang,
+            # wait()-Hang im Stop-Pfad). Fehler sind nicht fatal: der Start
+            # laeuft dann mit der vorhandenen URI weiter (fail-open).
+            fresh = await refresh_uri(
+                cam.token_ip, cam.token_port, user, passwd)
+            if fresh and fresh != cam.rtsp_url:
+                cam.rtsp_url = fresh
+                log_refreshed(cam.id, fresh)
+        except Exception as exc:
+            # Nie den Stream-Start killen — nur protokollieren.
+            logger.warning("Token-Refresh %s fehlgeschlagen: %s",
+                           cam.name, exc)
 
     def get_camera(self, cam_id: str) -> Optional[Camera]:
         return self.cameras.get(cam_id)
@@ -297,6 +351,10 @@ class CameraManager:
             return False
         cam.state = StreamState.CONNECTING
         cam.error = None
+        # Token-Refresh (11.11.): bei Kameras mit befristeter ONVIF-URI
+        # VOR dem Spawn eine frische holen. Schlägt das fehl, läuft der
+        # Start mit der vorhandenen URL weiter (fail-open).
+        await self._refresh_token(cam)
         try:
             cmd = [
                 _ffmpeg_path(),
