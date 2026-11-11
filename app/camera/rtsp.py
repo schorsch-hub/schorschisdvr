@@ -1177,41 +1177,48 @@ class CameraManager:
                     await self._spawn_hls(cam_id)
                     await asyncio.sleep(1)
                     continue
-                # Segment-Uhr pflegen: das Mtime des neuesten Segments ist
-                # der Fortschrittsbeweis. Wird es beim Pollen frisch ge-
-                # sehen, einmalig in hls_last_segment_at übernehmen.
-                newest = self._hls_newest_segment_mtime(cam_id)
-                if newest is not None and (cam.hls_last_segment_at is None
-                                           or newest > cam.hls_last_segment_at):
-                    cam.hls_last_segment_at = newest
                 abbruch = None
                 while True:
                     if proc.returncode is not None:
                         abbruch = "tod"
                         break
                     jetzt = time.time()
-                    # Fall 3 (Idle) ZUERST und unabhängig von Segmenten —
-                    # genau der Bug aus dem 8.11.-Live-Test war, dass die
-                    # Idle-Prüfung im Stall-Zweig verschachtelt war.
-                    if (cam.hls_client_seen_at is not None and
-                            jetzt - cam.hls_client_seen_at
-                            > self.idle_no_client_s):
+                    # Segment-Uhr bei JEDEM Poll auffrischen. Steht sie nur
+                    # außen vor der Schleife, würde ein Stream, der brav
+                    # Segmente schreibt, als Stall erkannt: die innere
+                    # Schleife läuft bis zu stall_timeout_s, ohne die Uhr
+                    # zu aktualisieren — das war der Fehler im ersten
+                    # Entwurf und hätte kill+restart-Churn erzeugt.
+                    newest = self._hls_newest_segment_mtime(cam_id)
+                    if newest is not None and (cam.hls_last_segment_at is None
+                                               or newest > cam.hls_last_segment_at):
+                        cam.hls_last_segment_at = newest
+                    # Fall 3 (Idle): kein Client seit idle_no_client_s. Bezug
+                    # ist die letzte Client-Sichtung ODER der HLS-Start —
+                    # sonst würde ein Stream, den nie jemand angesehen hat,
+                    # ewig im Stall-Churn kreisen statt freizugeben werden.
+                    idle_ref = cam.hls_client_seen_at or cam.hls_started_at
+                    if (idle_ref is not None
+                            and jetzt - idle_ref > self.idle_no_client_s):
                         abbruch = "idle"
                         break
-                    # Fall 2 (Stall): kein neues Segment. Bezug ist das
-                    # jüngste Segment ODER der Startzeitpunkt — sonst würde
-                    # ein von Anfang an stummer HLS-Start nie auffallen.
+                    # Fall 2 (Stall): kein neues Segment — aber NUR wenn
+                    # jemand zusieht. Ohne Client ist das Churn (kill +
+                    # restart in Endlosschleife), genau wie beim MJPEG die
+                    # Bedingung active_clients > 0 verlangt.
                     stall_ref = cam.hls_last_segment_at or cam.hls_started_at
-                    if (stall_ref is not None
+                    if (cam.hls_client_seen_at is not None
+                            and stall_ref is not None
                             and jetzt - stall_ref > self.stall_timeout_s):
                         abbruch = "stall"
                         break
                     await asyncio.sleep(2.0)
                 # Fall 3: niemand schaut zu → HLS beenden, kein Restart.
                 if abbruch == "idle":
+                    idle_ref = cam.hls_client_seen_at or cam.hls_started_at
                     logger.info("HLS-Watchdog %s: kein Client seit %.0fs — "
                                 "HLS beendet, Kamera freigegeben", cam_id,
-                                time.time() - cam.hls_client_seen_at)
+                                time.time() - (idle_ref or time.time()))
                     # NICHT stop_hls() rufen: cancel()+await auf DIESEN Task.
                     self._hls_watchdog_wanted[cam_id] = False
                     await self._cleanup_hls(cam_id)
