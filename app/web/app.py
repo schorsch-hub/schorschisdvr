@@ -27,7 +27,8 @@ from fastapi.responses import (
 )
 from fastapi.staticfiles import StaticFiles
 
-from camera.rtsp import CameraManager, probe_stream, StreamState
+from camera.rtsp import (CameraManager, probe_stream, StreamState,
+                       rtsp_args, rtsp_url_with_creds)
 from camera.motion import MotionManager, MotionConfig
 from camera.record import RecordingManager, RecordConfig
 from camera.timeline import TimelineIndex, paginate, slot_nav
@@ -83,6 +84,7 @@ def load_config() -> list:
                 entry.setdefault("token_ip", None)
                 entry.setdefault("token_port", 8899)
                 entry.setdefault("token_cred_file", None)
+                entry.setdefault("rtsp_transport", "tcp")
             return cameras
         except Exception as exc:
             logger.error("Config nicht lesbar (%s): %s", CONFIG_PATH, exc)
@@ -108,6 +110,8 @@ def camera_config(cam) -> dict:
         entry["token_ip"] = cam.token_ip
         entry["token_port"] = cam.token_port
         entry["token_cred_file"] = cam.token_cred_file
+    # Transport immer mitschreiben (kurz, und macht Migrationen explizit)
+    entry["rtsp_transport"] = cam.rtsp_transport or "tcp"
     return entry
 
 
@@ -167,10 +171,12 @@ async def lifespan(app: FastAPI):
         t_ip = entry.get("token_ip")
         t_port = int(entry.get("token_port") or 8899)
         t_cred = entry.get("token_cred_file")
+        t_trans = (entry.get("rtsp_transport") or "tcp").lower()
         manager.add_camera(entry["id"], entry.get("name", entry["id"]),
                            entry["rtsp_url"],
                            token_ip=t_ip, token_port=t_port,
-                           token_cred_file=t_cred)
+                           token_cred_file=t_cred,
+                           rtsp_transport=t_trans)
         logger.info("Kamera geladen: %s", entry.get("name", entry["id"]))
     storage_mgr.start()  # Auto-Cleanup mit Retention-Policy
     yield
@@ -294,7 +300,7 @@ async def probe_camera(cam_id: str):
     cam = manager.get_camera(cam_id)
     if not cam:
         raise HTTPException(404, "Kamera nicht gefunden")
-    info = await probe_stream(cam.rtsp_url)
+    info = await probe_stream(rtsp_url_with_creds(cam))
     cam.info = info
     return {
         "id": cam_id,
@@ -747,8 +753,8 @@ async def camera_snapshot(cam_id: str):
     try:
         proc = await asyncio.create_subprocess_exec(
             "ffmpeg", "-hide_banner", "-loglevel", "error",
-            "-rtsp_transport", "tcp",
-            "-i", cam.rtsp_url,
+            *rtsp_args(cam),
+            "-i", rtsp_url_with_creds(cam),
             "-frames:v", "1",
             "-q:v", "3",
             str(tmp),
@@ -1065,13 +1071,24 @@ async def onvif_adopt(payload: dict):
     t_ip = ip if needs_refresh else None
     t_port = int(payload.get("port", 8899))
     t_cred = TOKEN_CRED_FILE if needs_refresh else None
+    # Transport explizit aus Payload, sonst Auto-Empfehlung:
+    # .61 braucht UDP (volle Diagnose: TCP → refused/invalid, UDP →
+    # 2304x1296). Bei Token-Kameras daher UDP empfohlen; .59/mediamtx
+    # bleiben auf TCP.
+    t_trans = payload.get("rtsp_transport")
+    if not t_trans:
+        t_trans = "udp" if needs_refresh else "tcp"
+    t_trans = (t_trans or "tcp").lower()
     manager.add_camera(cam_id, name, rtsp_url,
                        token_ip=t_ip, token_port=t_port,
-                       token_cred_file=t_cred)
+                       token_cred_file=t_cred, rtsp_transport=t_trans)
     save_config([camera_config(c) for c in manager.list_cameras()])
     _onvif_cache[cam_id] = {"ip": ip, "name": name, "rtsp_url": rtsp_url,
+                             "token_refresh": needs_refresh,
+                             "rtsp_transport": t_trans,
                              "adopted_at": time.time()}
-    return {"ok": True, "cam_id": cam_id, "rtsp_url": rtsp_url}
+    return {"ok": True, "cam_id": cam_id, "rtsp_url": rtsp_url,
+            "token_refresh": needs_refresh, "rtsp_transport": t_trans}
 
 
 # ------------------------------------------------------------------ Storage
@@ -1252,7 +1269,8 @@ async def ki_detect(cam_id: str, payload: Optional[dict] = None):
     try:
         proc = await _a.create_subprocess_exec(
             "ffmpeg", "-hide_banner", "-loglevel", "error",
-            "-rtsp_transport", "tcp", "-i", cam.rtsp_url,
+            *rtsp_args(cam),
+            "-i", rtsp_url_with_creds(cam),
             "-frames:v", "1", "-q:v", "3", str(tmp),
             stdout=_a.subprocess.DEVNULL, stderr=_a.subprocess.PIPE)
         await _a.wait_for(proc.wait(), timeout=20)

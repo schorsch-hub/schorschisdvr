@@ -193,8 +193,10 @@ def rtsp_url_with_creds(cam: "Camera") -> str:
 def rtsp_args(cam: "Camera") -> list:
     """Transport-Argumente für ffmpeg/ffprobe je Kamera.
 
-    Default TCP (stabil mit .59 und mediamtx). Die .61 braucht UDP —
-    globales UDP wäre ein Rückschritt für die anderen, also pro Kamera.
+    Default TCP (stabil mit .59 und mediamtx). Die .61 läuft ebenfalls über
+    TCP — der 11.11.-Fund war fehlende Userinfo, NICHT der Transport
+    (TCP und UDP liefern beide 2304x1296, sobald user:pw@ in der URI steht).
+    Pro Kamera umschaltbar für Fälle, die UDP brauchen.
     """
     transport = (cam.rtsp_transport or "tcp").lower()
     if transport not in ("tcp", "udp", "udp_multicast", "http"):
@@ -308,10 +310,12 @@ class CameraManager:
 
     def add_camera(self, cam_id: str, name: str, rtsp_url: str,
                    token_ip: Optional[str] = None, token_port: int = 8899,
-                   token_cred_file: Optional[str] = None) -> Camera:
+                   token_cred_file: Optional[str] = None,
+                   rtsp_transport: str = "tcp") -> Camera:
         cam = Camera(id=cam_id, name=name, rtsp_url=rtsp_url,
                      token_ip=token_ip, token_port=token_port,
-                     token_cred_file=token_cred_file)
+                     token_cred_file=token_cred_file,
+                     rtsp_transport=(rtsp_transport or "tcp").lower())
         self.cameras[cam_id] = cam
         return cam
 
@@ -401,12 +405,19 @@ class CameraManager:
         # Start mit der vorhandenen URL weiter (fail-open).
         await self._refresh_token(cam)
         try:
+            # Transport + Credentials je Kamera (11.11., GLY/NAV-Fund):
+            # die .61 liefert über GetStreamUri eine URI mit Token, aber OHNE
+            # Credentials. Ohne user:pw@ lehnt sie den Stream ab (rc=145),
+            # mit user:pw@ liefert sie 2304x1296 — über TCP *und* UDP
+            # (beides live gegeneinander bewiesen, 11.11.). rtsp_args() und
+            # rtsp_url_with_creds() bauen das pro Kamera. Default TCP, .59 und
+            # mediamtx laufen damit unverändert weiter.
             cmd = [
                 _ffmpeg_path(),
                 "-hide_banner",
                 "-loglevel", "error",
-                "-rtsp_transport", "tcp",
-                "-i", cam.rtsp_url,
+            ] + rtsp_args(cam) + [
+                "-i", rtsp_url_with_creds(cam),
                 "-vf", f"scale={self.max_width}:-2",
                 "-q:v", "5",
                 "-f", "mpjpeg",
@@ -919,7 +930,7 @@ class CameraManager:
             if old.suffix in (".ts", ".m3u8"):
                 old.unlink(missing_ok=True)
 
-        has_audio = await self._stream_has_audio(cam.rtsp_url)
+        has_audio = await self._stream_has_audio(rtsp_url_with_creds(cam))
         w = self.max_width                       # 1280 (oder kleiner)
         filter_c = (
             f"[0:v]split=2[v1][v2];"
@@ -929,8 +940,8 @@ class CameraManager:
         cmd = [
             _ffmpeg_path(),
             "-hide_banner", "-loglevel", "error",
-            "-rtsp_transport", "tcp",
-            "-i", cam.rtsp_url,
+        ] + rtsp_args(cam) + [
+            "-i", rtsp_url_with_creds(cam),
             "-filter_complex", filter_c,
             "-map", "[v1out]", "-map", "[v2out]",
         ]
