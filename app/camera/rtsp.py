@@ -18,6 +18,8 @@ from enum import Enum
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from camera.token_refresh import load_credential  # noqa: E402
+
 logger = logging.getLogger("camera")
 
 
@@ -86,6 +88,12 @@ class Camera:
     token_ip: Optional[str] = None
     token_port: int = 8899
     token_cred_file: Optional[str] = None
+    # RTSP-Transport (11.11., .61-Fund): Die GLY/NAV liefert über TCP nur
+    # "Connection refused" / "Invalid data", über UDP dagegen 2304x1296
+    # (volle ffprobe-Diagnose). Default TCP — die .59 und mediamtx laufen
+    # damit stabil. Pro Kamera umschaltbar via 'rtsp_transport' in der
+    # Config (".61" läuft seit dem Fund per UDP).
+    rtsp_transport: str = "tcp"
 
 
 def _ffmpeg_path() -> str:
@@ -155,6 +163,43 @@ async def probe_stream(rtsp_url: str, timeout: float = 8.0) -> StreamInfo:
     except Exception as exc:
         logger.warning("ffprobe Fehler für %s: %s", rtsp_url, exc)
     return info
+
+
+def rtsp_url_with_creds(cam: "Camera") -> str:
+    """Stream-URI einer Kamera, bei Bedarf mit Credentials als Userinfo.
+
+    Hintergrund (GLY/NAV .61, 11.11.): Die Kamera liefert über GetStreamUri
+    eine URI MIT Token, aber OHNE Credentials. Ohne user:pw@ lehnt sie den
+    Stream ab (rc=145/183 über TCP, und auch über UDP). Der erfolgreiche
+    ffprobe-Lauf hatte die Credentials in der URI.
+
+    WICHTIG: cam.rtsp_url selbst bleibt OHNE Credentials — sonst würden sie
+    beim nächsten save_config in die config.json geschrieben. Hier wird nur
+    ein lokaler String für den ffmpeg-Aufruf gebaut.
+
+    Kameras ohne token_cred_file (also ohne ONVIF-Credentials) bekommen ihre
+    URL unverändert zurück.
+    """
+    url = cam.rtsp_url or ""
+    if not cam.token_cred_file or "@" in url:
+        return url
+    user = load_credential(cam.token_cred_file, "USER_61", "")
+    passwd = load_credential(cam.token_cred_file, "PW", "")
+    if not user or not passwd:
+        return url
+    return url.replace("rtsp://", "rtsp://" + user + ":" + passwd + "@", 1)
+
+
+def rtsp_args(cam: "Camera") -> list:
+    """Transport-Argumente für ffmpeg/ffprobe je Kamera.
+
+    Default TCP (stabil mit .59 und mediamtx). Die .61 braucht UDP —
+    globales UDP wäre ein Rückschritt für die anderen, also pro Kamera.
+    """
+    transport = (cam.rtsp_transport or "tcp").lower()
+    if transport not in ("tcp", "udp", "udp_multicast", "http"):
+        transport = "tcp"
+    return ["-rtsp_transport", transport]
 
 
 class CameraManager:
