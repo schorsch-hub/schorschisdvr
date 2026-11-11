@@ -2,6 +2,9 @@
 
 Stand: 11. November 2026, ~04:00 — .61-E2E vollständig bewiesen
 
+> **Neu (12.11. ~00:15):** PTZ-Befund zur .61 — siehe Abschnitt
+> „PTZ: .61 hat keinen PTZ-Service" unten.
+
 ---
 
 ## ✅ Erledigt: Auto-Discovery beim Kamera-Hinzufügen
@@ -337,7 +340,61 @@ alter Prozess weg, 0 Waisen.
 
 ---
 
-## 📌 Offen: Install- / Uninstall-Script
+## ✅ Erledigt: PTZ-Befund zur .61 (11./12.11. ~23:45–00:20)
+
+**Mikes Beobachtung:** „PTZ bei der .61 geht nicht obwohl ich einen
+config-token gesehen hab."
+
+### Die Antwort: Der Token ist eine Deklaration, kein Dienst
+
+Die .61 liefert in ihren **Media-Profilen** tatsächlich ein
+`tt:PTZConfiguration token="PTZConf1"` — genau das, was Mike gesehen hat.
+Aber das ist ONVIF-Boilerplate: die Kamera *deklariert* damit einen Slot
+im Profil, **nicht** dass ein PTZ-Dienst läuft. Der entscheidende
+Unterschied:
+
+| | .59 | .61 (GLY/NAV) |
+|---|---|---|
+| `GetDeviceInformation` | 200 | 200 |
+| `GetProfiles` / `GetStreamUri` | 200 | 200 |
+| `GetServiceCapabilities` (PTZ) | **200, 1722B** | Connection closed |
+| `GetNodes` (PTZ) | **200, 3666B** | 400 |
+| `GetPresets` | **200, PTZPreset** | — |
+| Media-Profil-Tokens | `PROFILE_000` + `PTZCFG_000` | `Profile_token1/2` + `PTZConf1` |
+| PTZ-Nodes | `PTZNODE_000`, 100 Presets, Home | **keine** |
+
+**Diskriminator (damit „400" nicht falsch gedeutet wird):** Müll auf dem
+PTZ-Pfad bekommt genauso 400 wie `GetNodes` — in Isolation sagt 400 also
+*nichts*. Zwei Auffälligkeiten entscheiden: (a) `GetServiceCapabilities`
+bekommt als **einzige** Aktion „Connection closed" statt 400, (b) auf
+`device_service` liefert `GetDeviceInformation` 200, `GetServices` aber
+400. Die .61 implementiert genau zwei Dinge: Geräte-Info und
+Media/StreamUri. **Kein PTZ-Service.**
+
+> Damit ist das **kein** Token-Fund wie am 7.11. bei der .59 (dort ging
+> der Config-Token nicht, der Profil-Token schon). Hier scheitert es eine
+> Ebene davor: es gibt keinen Dienst, der irgendein Token annähme.
+> „PTZConf1" im Profil != PTZ-Fähigkeit.
+
+### Zwei echte Code-Funde auf dem Weg (`52e0efd`)
+
+1. **`detect()` war flapblind.** Die .59 lieferte heute einmal
+   `supported:false` und drei Läufe später 3× `True` (`PTZNODE_000`,
+   100 Presets) — ein Einzeltreffer sah also aus wie „kein PTZ" (P2P-
+   Flap). `detect()` macht jetzt zwei Versuche und trennt Flap von
+   echtem Nicht-Vorhandensein. Zusätzlich `GetNodes` als zweite Aktion:
+   manche Kisten implementieren `GetServiceCapabilities` nicht, `GetNodes`
+   dagegen — ohne den Zweig wäre echtes PTZ ein False Negative.
+2. **PTZ-Credentials kamen nicht bei ONVIF-Token-Kameras an.**
+   `_ptz_for_camera` liest `user:pw@` aus `cam.rtsp_url` — aber genau dort
+   steht bei der .61 absichtlich **keins** (würde sonst bei `save_config`
+   in die `config.json` wandern). Jetzt Fallback auf `cam.token_cred_file`
+   wie bei den ffmpeg-Spawns. Auf der .59 fiel das nicht auf: ihre URL
+   lautet `rtsp://admin:@…` — leeres Passwort, das ohnehin prüft.
+
+**Status:** .59 → `supported:true` (stabil). .61 → `supported:false`
+(konsistent über 3 Abfragen, kein Flap). Falls die .61 PTZ kann, muss es
+über die Hersteller-App gehen, nicht über ONVIF.
 
 ---
 
