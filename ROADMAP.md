@@ -318,3 +318,39 @@ zum Inventar.
 - App-Log-Panel · Stream-Lebensdauer · Alarm-Checkbox-Fix
 - **Auto-Discovery beim Kamera-Hinzufügen** (ONVIF-Scan, RTSP-Pfad-Rater,
   RTSP-Vorab-Check, Duplikat-Schutz)
+- **.61-E2E-Beweis** (11.11.): Adopt → MJPEG → Snapshot → HLS → KI alles live
+  gegen echte Hardware
+- **Multi-KI auf echter .61** (11.11. ~18:40–19:30): 3 Instanzen parallel,
+  faire Thread-Aufteilung (4 → 2 → 1), .61 verträgt MJPEG + KI gleichzeitig
+  (13 MB / 166 Frames in 8 s)
+
+---
+
+## ✅ Multi-KI-Abnahme (11.11.) — Details
+
+**Fairness nachweisbar:** 1 Kamera → 4 Threads, 2 Kameras → 2, 3 Kameras → 1
+(Log „KI-Detektion gestartet: … (N Threads, X/4 aktiv)"). Limit-Pfad und
+429-Verhalten im Code, `capacity()` liefert `running/max_concurrent/
+thread_share_now/free_slots`.
+
+**Wichtigste Erkenntnis: CPU ist das reale Limit, nicht das KI-Budget.**
+3 Instanzen à 640px + MJPEG-Streams auf 4 Kernen → Load Average **9–12**
+(gemessen). mediamtx meldete daraufhin in `/tmp/mediamtx.log`:
+
+```
+WAR [RTSP] [session …] connection is too slow, discarding 112 frames
+INF [RTSP] [session …] destroyed: write tcp: i/o timeout
+```
+
+Die zwei Testkameras starben dadurch still (EOF im Reader). **Kein
+Hardware-Problem — die Box war am Limit.** Für 4+ Kameras im Dauerbetrieb:
+Detektions-Auflösung oder Intervall senken, `KI_MAX_CONCURRENT` nicht erhöhen.
+
+> Merke: mediamtx loggt nach `/tmp/mediamtx.log`, nicht ins App-Log. Und
+> „connection is too slow, discarding N frames" ist ein **CPU-Sättigungs-
+> signal**, kein Netzwerkfehler.
+
+**Zwei Commits daraus:** `33557d3` (Credentials + Transport an ALLEN
+ffmpeg-Spawns — KI, Motion, Record; die fünfte Stelle war der KI-eigene
+Spawn) und `46af81d` (KI-Loop loggt ffmpeg-EOF statt still zu sterben).
+Ein stilles Loop-Ende ohne Log-Zeile war die Diagnose-Falle des Abends.
