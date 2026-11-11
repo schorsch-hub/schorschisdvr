@@ -134,8 +134,10 @@ async def on_motion_event(cam_id: str, coverage: float) -> None:
         return
     # Ringpuffer sicherstellen (Pre-Buffer sonst leer)
     if not recorder.rolling_active(cam_id):
-        await recorder.start_rolling(cam_id, cam.rtsp_url)
-    result = await recorder.trigger(cam_id, cam.rtsp_url, reason="motion")
+        await recorder.start_rolling(cam_id, rtsp_url_with_creds(cam),
+                                    rtsp_args=rtsp_args(cam))
+    result = await recorder.trigger(cam_id, rtsp_url_with_creds(cam),
+                                   reason="motion", rtsp_args=rtsp_args(cam))
     if result.get("ok"):
         logger.info("Auto-Aufnahme ausgelöst: %s (coverage=%.2f%%)",
                     result["event_id"], coverage * 100)
@@ -154,8 +156,10 @@ async def on_ki_event(cam_id: str, objects: list) -> None:
         return
     # Ringpuffer sicherstellen (Pre-Buffer sonst leer)
     if not recorder.rolling_active(cam_id):
-        await recorder.start_rolling(cam_id, cam.rtsp_url)
-    result = await recorder.trigger(cam_id, cam.rtsp_url, reason="ki")
+        await recorder.start_rolling(cam_id, rtsp_url_with_creds(cam),
+                                    rtsp_args=rtsp_args(cam))
+    result = await recorder.trigger(cam_id, rtsp_url_with_creds(cam),
+                                   reason="ki", rtsp_args=rtsp_args(cam))
     if result.get("ok"):
         klassen = ", ".join(o["class"] for o in objects)
         logger.info("KI-Alarm ausgelöst: %s (%s)", result["event_id"], klassen)
@@ -502,7 +506,8 @@ async def motion_start(cam_id: str, payload: Optional[dict] = None):
         raise HTTPException(400, f"Ungültige Parameter: {exc}")
     if not 1 <= cfg.sensitivity <= 100:
         raise HTTPException(400, "sensitivity muss 1-100 sein")
-    ok = await motion.start(cam_id, cam.rtsp_url, cfg)
+    ok = await motion.start(cam_id, rtsp_url_with_creds(cam), cfg,
+                            rtsp_args=rtsp_args(cam))
     return {"ok": ok, "status": "running" if ok else "failed"}
 
 
@@ -578,7 +583,8 @@ async def record_rolling_start(cam_id: str, payload: Optional[dict] = None):
     if not cam:
         raise HTTPException(404, "Kamera nicht gefunden")
     recorder.configure(cam_id, RecordConfig())
-    ok = await recorder.start_rolling(cam_id, cam.rtsp_url)
+    ok = await recorder.start_rolling(cam_id, rtsp_url_with_creds(cam),
+                                     rtsp_args=rtsp_args(cam))
     return {"ok": ok, "rolling": recorder.rolling_active(cam_id)}
 
 
@@ -595,9 +601,10 @@ async def record_trigger(cam_id: str, payload: Optional[dict] = None):
         raise HTTPException(404, "Kamera nicht gefunden")
     payload = payload or {}
     return await recorder.trigger(
-        cam_id, cam.rtsp_url,
+        cam_id, rtsp_url_with_creds(cam),
         reason=str(payload.get("reason", "manual")),
         post_buffer_s=payload.get("post_buffer_s"),
+        rtsp_args=rtsp_args(cam),
     )
 
 
@@ -1198,12 +1205,13 @@ async def ki_start(cam_id: str, payload: Optional[dict] = None):
     payload = payload or {}
     classes = payload.get("classes")
     tc = payload.get("trigger_classes")
-    ok = await yolo_mgr.start(cam_id, cam.rtsp_url, {
+    ok = await yolo_mgr.start(cam_id, rtsp_url_with_creds(cam), {
         "conf": float(payload.get("conf", 0.4)),
         "classes": classes if isinstance(classes, list) else None,
         "cooldown_s": float(payload.get("cooldown_s", 5.0)),
         "auto_record": bool(payload.get("auto_record", False)),
         "trigger_classes": tc if isinstance(tc, list) else None,
+        "rtsp_args": rtsp_args(cam),
     })
     return {"ok": ok, "status": "running" if ok else "failed"}
 

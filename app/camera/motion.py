@@ -158,7 +158,8 @@ class MotionManager:
     # --- Start/Stop -----------------------------------------------------
 
     async def start(
-        self, cam_id: str, rtsp_url: str, config: Optional[MotionConfig] = None
+        self, cam_id: str, rtsp_url: str, config: Optional[MotionConfig] = None,
+        rtsp_args: Optional[List[str]] = None
     ) -> bool:
         if self.is_running(cam_id):
             return False
@@ -182,7 +183,7 @@ class MotionManager:
 
         cmd = [
             "ffmpeg", "-hide_banner", "-loglevel", "error",
-            "-rtsp_transport", "tcp",
+        ] + list(rtsp_args or ["-rtsp_transport", "tcp"]) + [
             "-i", rtsp_url,
             "-vf", f"scale={self.detector_width}:-2",
             "-q:v", "5",

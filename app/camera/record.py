@@ -43,10 +43,10 @@ class ActiveRecording:
     error: Optional[str] = None
 
 
-def _ffmpeg_base(rtsp_url: str) -> List[str]:
+def _ffmpeg_base(rtsp_url: str, rtsp_args: Optional[List[str]] = None) -> List[str]:
     return [
         FFMPEG, "-hide_banner", "-loglevel", "error",
-        "-rtsp_transport", "tcp",
+    ] + list(rtsp_args or ["-rtsp_transport", "tcp"]) + [
         "-i", rtsp_url,
     ]
 
@@ -93,7 +93,8 @@ class RecordingManager:
     # --- Ringpuffer-Segmentierer ----------------------------------------
 
     async def start_rolling(self, cam_id: str, rtsp_url: str,
-                            config: Optional[RecordConfig] = None) -> bool:
+                            config: Optional[RecordConfig] = None,
+                            rtsp_args: Optional[List[str]] = None) -> bool:
         if self.rolling_active(cam_id):
             return True
         if config is not None:
@@ -104,7 +105,7 @@ class RecordingManager:
         for old in buf.glob("seg_*.ts"):
             old.unlink(missing_ok=True)
 
-        cmd = _ffmpeg_base(rtsp_url) + [
+        cmd = _ffmpeg_base(rtsp_url, rtsp_args) + [
             "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
             "-g", "48", "-pix_fmt", "yuv420p",
             "-c:a", "aac",
@@ -151,7 +152,8 @@ class RecordingManager:
     # --- Alarm-Aufzeichnung ----------------------------------------------
 
     async def trigger(self, cam_id: str, rtsp_url: str, reason: str = "motion",
-                      post_buffer_s: Optional[float] = None) -> dict:
+                      post_buffer_s: Optional[float] = None,
+                      rtsp_args: Optional[List[str]] = None) -> dict:
         cfg = self.configs.setdefault(cam_id, RecordConfig())
         post = float(post_buffer_s if post_buffer_s is not None else cfg.post_buffer_s)
 
@@ -161,7 +163,7 @@ class RecordingManager:
 
         # Ringpuffer muss laufen, sonst gibt es keinen Pre-Buffer
         if not self.rolling_active(cam_id):
-            await self.start_rolling(cam_id, rtsp_url, cfg)
+            await self.start_rolling(cam_id, rtsp_url, cfg, rtsp_args=rtsp_args)
 
         ts = time.strftime("%Y%m%d_%H%M%S", time.localtime())
         event_id = f"{cam_id}_{ts}_{int(time.time())}"
@@ -194,7 +196,7 @@ class RecordingManager:
 
         # Post-Buffer als MP4 aufnehmen
         post_name = "post_buffer.mp4"
-        cmd = _ffmpeg_base(rtsp_url) + [
+        cmd = _ffmpeg_base(rtsp_url, rtsp_args) + [
             "-t", str(post),
             "-c:v", "libx264", "-preset", "veryfast",
             "-g", "48", "-pix_fmt", "yuv420p",

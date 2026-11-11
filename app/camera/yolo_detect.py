@@ -364,7 +364,8 @@ class YoloManager:
 
         cmd = [
             "ffmpeg", "-hide_banner", "-loglevel", "error",
-            "-rtsp_transport", "tcp", "-i", rtsp_url,
+        ] + list(config.get("rtsp_args") or ["-rtsp_transport", "tcp"]) + [
+            "-i", rtsp_url,
             "-vf", f"scale={self.detector_width}:-2",
             "-q:v", "5", "-f", "mpjpeg", "-",
         ]
