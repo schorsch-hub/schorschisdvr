@@ -946,15 +946,22 @@ class CameraManager:
             "-map", "[v1out]", "-map", "[v2out]",
         ]
         if has_audio:
-            cmd += ["-map", "0:a:0", "-c:a", "aac", "-b:a", "128k"]
+            # Trailing '?' statt hart '0:a:0': hat die Kamera wider Erwarten
+            # doch keine Spur, scheitert der Start nicht komplett.
+            cmd += ["-map", "0:a:0?", "-c:a", "aac", "-b:a", "128k"]
         cmd += [
             "-c:v", "libx264",
             "-preset", "ultrafast", "-tune", "zerolatency",
             "-b:v:0", "800k",
             "-b:v:1", str(max(1200, w * 2)) + "k",
             "-g", "48", "-sc_threshold", "0",
+            # Audio NUR in Variante 0 (11.11., E2E-Fund .61): ffmpeg lehnt
+            # dieselbe Audiospur in zwei Varianten ab mit "Same elementary
+            # stream found more than once in two different variant
+            # definitions" (rc=234) — kein Header, keine Playlist. Ohne
+            # Audio (mediamtx, .59) bleibt es bei "v:0 v:1".
             "-var_stream_map",
-            "v:0,a:0 v:1,a:0" if has_audio else "v:0 v:1",
+            "v:0,a:0 v:1" if has_audio else "v:0 v:1",
             "-master_pl_name", "index.m3u8",
             "-f", "hls",
             "-hls_time", str(self.hls_segment_time),
