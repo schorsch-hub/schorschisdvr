@@ -1338,7 +1338,22 @@ def _ptz_for_camera(cam_id: str) -> Optional[PtzController]:
     import re as _re
     m = _re.match(r"rtsp://([^:@/]+):([^@/]+)@", cam.rtsp_url)
     from camera.ptz import PtzCredentials
-    creds = PtzCredentials(m.group(1), m.group(2)) if m else None
+    if m:
+        creds = PtzCredentials(m.group(1), m.group(2))
+    elif cam.token_cred_file:
+        # 11.11. (PTZ-Fund .61): ONVIF-Token-Kameras speichern ihre
+        # Credentials ABSICHTLICH nicht in der URL — sonst würden sie beim
+        # nächsten save_config in die config.json geschrieben (deshalb
+        # rtsp_url_with_creds() erst beim Spawn). Folge ohne diesen
+        # Fallback: PTZ ging mit admin/"" raus statt mit den echten
+        # Credentials aus setup_creds.sh — dieselbe Lücke wie bei den
+        # ffmpeg-Spawns (KI/Motion/Record), nur eine Stelle weiter.
+        from camera.token_refresh import load_credential
+        _u = load_credential(cam.token_cred_file, "USER_61", "")
+        _w = load_credential(cam.token_cred_file, "PW", "")
+        creds = PtzCredentials(_u, _w) if (_u and _w) else None
+    else:
+        creds = None
     ctrl = PtzController(ip=ip, port=8899, creds=creds)
     _ptz_controllers[cam_id] = ctrl
     return ctrl

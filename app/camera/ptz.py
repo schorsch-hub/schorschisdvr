@@ -87,12 +87,30 @@ class PtzController:
     # --- Fähigkeiten ----------------------------------------------------
     def detect(self) -> bool:
         """True wenn PTZ geht. Findet Service-Pfad UND Media-Profil-Token."""
-        for path in ("/onvif/ptz_service", "/onvif/PTZ", "/onvif/ptz"):
-            st, body = self._soap(path, "<tptz:GetServiceCapabilities/>", 5.0)
-            if st == 200 and "ServiceCapabilities" in body:
-                self._ptz_service_path = path
+        # Zwei Versuche (11.11.): P2P-Kameras flappen. Die .59 lieferte heute
+        # einmal supported:false und drei Läufe später 3x True
+        # (PTZNODE_000, 100 Presets) — ein Einzeltreffer sah also aus wie
+        # "kein PTZ". Der zweite Versuch kostet < 1s und trennt Flap von
+        # echtem Nicht-Vorhandensein.
+        #
+        # Pro Pfad zwei Aktionen: manche Kasten implementieren
+        # GetServiceCapabilities NICHT, dafür GetNodes. Ohne den zweiten
+        # Zweig sähe echtes PTZ aus wie "kein PTZ" (False Negative).
+        gefunden = False
+        for _ in (1, 2):
+            for path in ("/onvif/ptz_service", "/onvif/PTZ", "/onvif/ptz"):
+                for aktion in ("GetServiceCapabilities", "GetNodes"):
+                    st, body = self._soap(path, f"<tptz:{aktion}/>", 5.0)
+                    if st == 200 and ("ServiceCapabilities" in body
+                                      or "PTZNode" in body):
+                        self._ptz_service_path = path
+                        gefunden = True
+                        break
+                if gefunden:
+                    break
+            if gefunden:
                 break
-        else:
+        if not gefunden:
             self._detect_done = False
             return False
         # Media-Profil-Token holen (PTZ-Config-Token bewegt die Kamera nicht)
