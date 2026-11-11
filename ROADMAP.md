@@ -362,11 +362,56 @@ Unterschied:
 | `GetPresets` | **200, PTZPreset** | — |
 | Media-Profil-Tokens | `PROFILE_000` + `PTZCFG_000` | `Profile_token1/2` + `PTZConf1` |
 | PTZ-Nodes | `PTZNODE_000`, 100 Presets, Home | **keine** |
+| **`GetServices` (Dienst-Liste)** | **200, 6 Namespaces — `ver20/ptz/wsdl` dabei** | **HTTP 400** |
 
-**Diskriminator (damit „400" nicht falsch gedeutet wird):** Müll auf dem
+### Update (12.11. ~00:50): Mikes Hardware-Hinweis + belastbarer Diskriminator
+
+**Mikes Fund (GALAYOU/Gly Y4):** ONVIF muss in der Smartphone-App erst
+eingeschaltet werden — *Einstellungen → Lokale Anwendung → ONVIF*,
+dazu ein *Lokales Konto* (User/Passwort). Der ONVIF-Port kann **80** statt
+8899 sein. Kein optischer Zoom (nur digital per App). Das ist ein
+autoritativer Hinweis: Bei Gerät+Media ja, PTZ nein kann das auch ein
+**Konfigurations-Zustand** statt fehlender Hardware sein.
+
+Port 80 auf der .61 ist offen, flapt aber (`Connection reset` mitten im
+Probe). Was dort ankommt, ist identisch: `GetDeviceInformation`/`GetProfiles`
+200, alle PTZ-Aktionen verweigert. Ein Port-Wechsel ändert also nichts.
+
+**Korrektur an meiner eigenen Methodik:** Ich hatte zunächst
+`GetCapabilities(Category=PTZ)` als Diskriminator benutzt und „keine
+PTZ-XAddr = kein PTZ" geschlossen. Der Kontroll-Lauf (v10) hat das
+widerlegt: **die .59 antwortet dort genauso 200 ohne PTZ-Block** — der
+Call diskriminiert nicht. Dazu war mein Auswertungs-Check ein
+`"XAddr" in body`-Substring-Treffer statt eines Elements; er schloss
+fälschlich „beide haben PTZ”. Zweimal dieselbe Falle wie im Projekt
+schon dokumentiert (Harness statt Code, Regex statt Parse).
+
+**Belastbar ist nur, was beide Kameras unterschiedlich tun** — mit grüner
+Kontrolle (`GetDeviceInformation`: beide 200) im selben Lauf:
+
+| Aufruf | .59 | .61 |
+|---|---|---|
+| `GetServices` (device_service) | 200, **6 Namespaces inkl. `ver20/ptz/wsdl`** | **400** |
+| `GetNodes` (ptz_service) | 200, `PTZNODE_000` | 400 |
+
+Die .59 *nennt ihren PTZ-Dienst selbst* in der autoritativen Liste; die
+.61 tut es nicht. Das ist der Unterschied, der trägt.
+
+### Was das für Mike bedeutet
+
+Das Bild ist konsistent: die .61 betreibt Geräte-Info und Media/Stream,
+aber **keinen PTZ-Dienst**. Da der Hersteller PTZ kann (335°/90°) und
+laut Dokumentation ONVIF-PTZ über `onvif-zeep` läuft, ist die
+wahrscheinlichste Ursache: **ONVIF ist in der App nicht (vollständig)
+eingeschaltet** — Mike muss in der GALAYOU-App einmal
+*Lokale Anwendung → ONVIF* aktivieren und ein lokales Konto anlegen.
+Danach den Test wiederholen; `detect()` hat mit dem Zwischenstand
+keinen Defekt mehr.
+
+**Diskriminator (damit „400” nicht falsch gedeutet wird):** Müll auf dem
 PTZ-Pfad bekommt genauso 400 wie `GetNodes` — in Isolation sagt 400 also
 *nichts*. Zwei Auffälligkeiten entscheiden: (a) `GetServiceCapabilities`
-bekommt als **einzige** Aktion „Connection closed" statt 400, (b) auf
+bekommt als **einzige** Aktion „Connection closed” statt 400, (b) auf
 `device_service` liefert `GetDeviceInformation` 200, `GetServices` aber
 400. Die .61 implementiert genau zwei Dinge: Geräte-Info und
 Media/StreamUri. **Kein PTZ-Service.**
