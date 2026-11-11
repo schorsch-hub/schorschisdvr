@@ -397,16 +397,47 @@ Kontrolle (`GetDeviceInformation`: beide 200) im selben Lauf:
 Die .59 *nennt ihren PTZ-Dienst selbst* in der autoritativen Liste; die
 .61 tut es nicht. Das ist der Unterschied, der trägt.
 
+### Abschluss (12.11. ~01:00): onvif-zeep als zweite Instanz + Port-Scan
+
+**onvif-zeep installiert** (`onvif-zeep 0.2.12` + `zeep 4.3.3`) und gegen die
+echte Kamera gefahren. Die Bibliothek arbeitet WSDL-basiert — ein komplett
+anderer Codepfad als mein rohes SOAP, also eine echte zweite Instanz:
+
+```
+[1] ONVIFCamera konstruiert
+[3] media -> GetProfiles: OK, 2 Profile (Profile_token1/2)
+[4] ptz -> create_ptz_service(): ERREICHT
+[5] ptz -> GetNodes:            ONVIFError: Service Not Supported
+[5] ptz -> GetPresets:          ONVIFError: Service Not Supported
+[6] ContinuousMove:             ONVIFError: Missing Attribute
+```
+
+Wichtig: `create_ptz_service()` gelingen ist **kein Beweis** — die Bibliothek
+baut nur einen Proxy. Der Funktionsaufruf sagt dann klar „Service Not
+Supported”. Mein SOAP-Code ist damit entlastet (der Verdacht „lag es an
+meinem Code” ist verneint).
+
+**Port-Scan (36 Ports) + Port-80-Statistik:** nur **80, 554, 8899** offen —
+kein alternativer ONVIF-Port. Port 80 ist tot: **6/6 `Connection reset`**,
+selbst auf ein plain `GET /`. Mikes Doku-Port (`PORT = 80`) ist an dieser
+Kamera nicht nutzbar.
+
+**Fazit:** Gerät + Media + StreamUri gehen, PTZ wird von der Kamera selbst
+abgelehnt — über beide Ports und über beide Codepfade. Bei Hardware, die
+laut Hersteller 335° Pan / 90° Tilt kann und ein lokales ONVIF-Konto hat,
+ist das am ehesten eine Firmware-Einschränkung: „ONVIF an” deckt hier wohl
+nur Streaming, nicht PTZ.
+
 ### Was das für Mike bedeutet
 
 Das Bild ist konsistent: die .61 betreibt Geräte-Info und Media/Stream,
 aber **keinen PTZ-Dienst**. Da der Hersteller PTZ kann (335°/90°) und
-laut Dokumentation ONVIF-PTZ über `onvif-zeep` läuft, ist die
-wahrscheinlichste Ursache: **ONVIF ist in der App nicht (vollständig)
-eingeschaltet** — Mike muss in der GALAYOU-App einmal
-*Lokale Anwendung → ONVIF* aktivieren und ein lokales Konto anlegen.
-Danach den Test wiederholen; `detect()` hat mit dem Zwischenstand
-keinen Defekt mehr.
+laut Dokumentation ONVIF-PTZ über `onvif-zeep` läuft, aber App-Schalter,
+lokales Konto und beide Codepfade grün sind, ist die wahrscheinlichste
+Ursache: **Firmware dieser Kamera implementiert ONVIF-PTZ nicht**
+(FW 01.10716.11.39). Optionen: PTZ über die Hersteller-App belassen, auf
+ein Firmware-Update hoffen, oder ein proprietäres lokales Protokoll
+suchen (manche GALAYOU/Wansview-Kisten haben eins — eigenes Projekt).
 
 **Diskriminator (damit „400” nicht falsch gedeutet wird):** Müll auf dem
 PTZ-Pfad bekommt genauso 400 wie `GetNodes` — in Isolation sagt 400 also
