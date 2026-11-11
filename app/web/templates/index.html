@@ -495,10 +495,18 @@ function renderList(cams) {
     row.className = "camera-row" + (cam.id === state.selected ? " selected" : "");
     // Watchdog-Indikator: nur wenn aktiv; Restarts nur wenn > 0
     const wd = cam.watchdog_active
-      ? `<span class="wd-badge" title="Auto-Restart aktiv">🛡</span>`
+      ? `<span class="wd-badge" title="Auto-Restart aktiv (MJPEG)">🛡</span>`
       : "";
     const rc = cam.restart_count > 0
       ? `<span class="wd-restarts" title="${cam.restart_count}× neu gestartet">↻${cam.restart_count}</span>`
+      : "";
+    // HLS-Watchdog (11.11.): eigenes Badge — der MJPEG-Schild sagt nichts
+    // über HLS. 📺 statt 🛡, damit im UI sichtbar ist, WELCHER Kanal läuft.
+    const hwd = cam.hls_watchdog_active
+      ? `<span class="wd-badge" title="Auto-Restart aktiv (HLS)">📺</span>`
+      : "";
+    const hrc = cam.hls_restart_count > 0
+      ? `<span class="wd-restarts" title="HLS ${cam.hls_restart_count}× neu gestartet">↻${cam.hls_restart_count}</span>`
       : "";
     row.innerHTML = `
       <div>
@@ -506,7 +514,7 @@ function renderList(cams) {
         <span class="muted small">${escapeHtml(cam.id)}</span>
       </div>
       <div class="state">
-        <span class="dot ${cam.state}"></span>${cam.state} ${wd}${rc}
+        <span class="dot ${cam.state}"></span>${cam.state} ${wd}${rc}${hwd}${hrc}
         <span class="muted small">${cam.info?.resolution || "?"} · ${cam.info?.fps || "?"} fps · ${cam.info?.codec || "?"}</span>
       </div>`;
     row.onclick = () => select(cam.id);

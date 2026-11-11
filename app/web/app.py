@@ -462,6 +462,11 @@ async def hls_playlist(cam_id: str):
     playlist = manager.hls_dir / cam_id / "index.m3u8"
     if not playlist.exists():
         raise HTTPException(404, "HLS-Stream nicht aktiv (erst /hls/start aufrufen)")
+    # HLS-Watchdog (11.11.): ein Playlist-Abruf ist der lebendigste Beweis
+    # für einen zuschauenden Client. Ohne das würde der Idle-Timer einen
+    # laufenden Stream abschießen, während jemand zusieht — genau der Fehler
+    # war beim MJPEG schon mal (62-Sekunden-Bug).
+    manager.note_hls_client_seen(cam_id)
     return FileResponse(playlist, media_type="application/vnd.apple.mpegurl")
 
 
@@ -479,6 +484,9 @@ async def hls_segment(cam_id: str, segment: str):
     path = manager.hls_dir / cam_id / safe_name
     if not path.exists():
         raise HTTPException(404, "Segment nicht gefunden")
+    # HLS-Watchdog (11.11.): Segment-Abruf = Client schaut zu. hls.js holt
+    # im Dauerbetrieb alle ~2s ein Segment — das hält den Idle-Timer frisch.
+    manager.note_hls_client_seen(cam_id)
     media = "video/mp2t" if safe_name.endswith(".ts") else "application/vnd.apple.mpegurl"
     return FileResponse(path, media_type=media)
 
