@@ -259,6 +259,44 @@ ffprobe-Check mit Credentials.
 
 ---
 
+## 📌 Offen: Kleinigkeiten (11.11. nach Multi-KI-Abnahme notiert)
+
+1. **HLS-Watchdog fehlt** — nur MJPEG hat Auto-Restart. `hls_process`
+   wird vom Watchdog-Task nicht überwacht: bricht der HLS-Stream, bleibt
+   er tot bis zum manuellen Neustart / App-Neustart. Echte Lücke im
+   Dauerbetrieb (→ eigener Abschnitt unten).
+2. **Testskript-Müll im Container** (25 Dateien im Arbeitsverzeichnis):
+   `qr_decode.py`, `ki_ui_test.py`, `accordion_test.py`, `playwright_shot.py`,
+   `verify_61.py`, `diag61.py`, `test_helpers*.py`, `which_url.py` …
+   Gehören nicht zum Inventar. Aufräumen eigenständig oder als Teil des
+   Uninstall-Scripts.
+3. **`kitest169`-Publisher nur ad hoc** — läuft nicht per Supervisor.
+   `teststream.sh` ist auf `kitest` hardcoded; wer `kitest169` braucht,
+   startet den Publisher von Hand (mehrfach passiert, u. a. beim
+   Multi-KI-Test). Generalisieren, falls der Pfad öfter gebraucht wird.
+4. **`.59` offline** (Hardware, kein Softwarefehler): `macrovideo59` seit
+   9.11. still — Port 554 zu.
+
+---
+
+## 📌 Offen: HLS-Watchdog (11.11.)
+
+**Befund:** MJPEG hat seit 8.11. einen Watchdog (Tod / Stall / Idle,
+62-Sekunden-Bug behoben). HLS hat keinen — `start_hls()` spawnt den
+ffmpeg-Prozess, aber **niemand** überwacht `cam.hls_process`:
+
+- `_watchdogs[cam_id]` wird nur in `_spawn_mjpeg` erzeugt (Zeile ~392)
+- `_watchdog()` prüft ausschließlich `mjpeg_process`
+- stirbt der HLS-Prozess, gibt es keinen Restart und **keine Log-Zeile**
+  (das stille-Loop-Ende-Muster wie beim KI-Loop)
+
+**Ziel:** HLS bekommt denselben Schutz wie MJPEG — eigener Watchdog-Task,
+Restart mit Backoff, Status in `watchdog_status()`, sichtbar in der UI.
+Gemeinsame Logik nutzen, statt sie zu kopieren (die MJPEG-Variante hat
+ihre Fallen — Stall/Idle-Buchhaltung, `wanted`-Flag — live gelernt).
+
+---
+
 ## 📌 Offen: Install- / Uninstall-Script
 
 **Wunsch (Mike, 9.11.):** Ein Script, das das Projekt sauber aufsetzt und
