@@ -1010,6 +1010,19 @@ async def onvif_adopt(payload: dict):
     passwd = payload.get("password")
     rtsp_url = payload.get("rtsp_url")
 
+    # Fallback: Credentials aus Datei (setup_creds.sh). Damit funktioniert
+    # der UI-Adopt ohne Passwort-Eingabe — einmal eingerichtet, nie wieder
+    # tippen. Datei ist root-only; die App läuft als root (gleiche
+    # Vertrauens-Grenze wie der Refresh selbst).
+    if not user:
+        from camera.token_refresh import load_credential
+        _u = load_credential(TOKEN_CRED_FILE, "USER_61", "")
+        _w = load_credential(TOKEN_CRED_FILE, "PW", "")
+        if _u:
+            user = _u
+        if _w:
+            passwd = _w
+
     if not rtsp_url and user and passwd:
         from camera.onvif_scan import identify
         info = await identify(ip, int(payload.get("port", 8899)), user, passwd)
