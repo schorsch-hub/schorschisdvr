@@ -434,6 +434,16 @@ class YoloManager:
             while proc.returncode is None:
                 chunk = await proc.stdout.read(8192)
                 if not chunk:
+                    # EOF des ffmpeg. Vorher brach der Loop hier STILL aus —
+                    # genau das war die Diagnose-Falle am 11.11.: eine tote
+                    # Kamera (mediamtx "i/o timeout") liess den KI-Loop ohne
+                    # EINE Log-Zeile enden, und ich suchte den Fehler in der
+                    # CPU statt in der Verbindung. Die Ursache bleibt
+                    # ffmpeg-seitig, aber das Ende wird jetzt sichtbar.
+                    logger.warning(
+                        "KI-Loop Ende %s: ffmpeg-Stream beendet (EOF, rc=%s)"
+                        " — Kamera liefert keine Frames mehr",
+                        cam_id, proc.returncode)
                     break
                 buffer += chunk
                 while True:
