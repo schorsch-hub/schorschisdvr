@@ -1,6 +1,6 @@
 # ROADMAP — SchorschisDVR
 
-Stand: 10. November 2026, ~04:45
+Stand: 11. November 2026, ~04:00 — .61-E2E vollständig bewiesen
 
 ---
 
@@ -80,7 +80,7 @@ Hauptweg**, Multicast bleibt Best-Effort.
 
 ---
 
-## 📌 Offen: GLY/NAV (.61) mit echten Credentials verifizieren
+## ✅ Erledigt: GLY/NAV (.61) mit echten Credentials verifiziert — E2E bewiesen (11.11. ~03:00–04:00)
 
 **Wunsch (Mike, 10.11.):** Die GLY/NAV-Kamera liefert mit richtigen
 Credentials ihre Stream-URI; dann kommt man auch an die Streams.
@@ -130,6 +130,109 @@ die Kamera verwarf das stillschweigend. Fix deployed, App läuft.
 
 Statisch verifiziert (gegen den deployeden Code): XML-Parse grün,
 Tag-Balance 1/1 für alle vier Tags.
+
+### 🟢 E2E-BEWEIS ERBRACHT (11.11. ~03:15–03:50) — komplett, gegen echte Kamera
+
+#### 1) ONVIF + Stream (Stufe 1, Hardware-Nähe)
+
+```
+identify() → GLY / NAV / FW 01.10716.11.39 / Serial WVCG1KPNVRCFVGUJ
+  Stream-URI: rtsp://…61:554/live/ch0?token=***  · Fehler: None
+ffprobe mit Credentials → ✅ video,2304,1296 + audio
+```
+
+Die offene Frage aus „Stand" ist damit beantwortet: die hinterlegten
+Credentials (PW 16 Zeichen, USER 61 8 Zeichen) sind die echten — der
+401-Test vom 10.11. lief gegen einen maskierten/anderen Wert und sagte
+nichts über die echten. Das XML-Closing-Tag-Fix (`c6b44fe`) wirkt.
+
+**Korrektur meiner eigenen UDP-Diagnose:** TCP *und* UDP liefern beide
+2304×1296, sobald `user:pw@` in der URI steht (live gegeneinander
+vermessen). Der Auslöser war **fehlende Userinfo**, nicht der Transport.
+Die nächtliche Behauptung „.61 braucht UDP" war falsch und ist im Code
+kommentar korrigiert.
+
+#### 2) DER WICHTIGSTE FUND: Der nächtliche Fix war nie deployed
+
+Der E2E begann mit `restart_count: 4, Fehler: Stream abgebrochen (rc=145)`.
+Ursache: der nächtliche Fix (`4dd13ca`) lag im Repo, aber die **laufende
+App hatte ihn nicht** — `camera/rtsp.py` im Container kannte die Helfer
+`rtsp_args()`/`rtsp_url_with_creds()` **als Definition, rief sie aber an
+keiner Spawn-Stelle auf**. `_spawn_mjpeg` baute weiter hartverdrahtet
+`-rtsp_transport tcp -i cam.rtsp_url` (ohne Credentials) — die Kamera
+lehnt ab, rc=145/183 im 3–4-Sekunden-Takt.
+
+> **Lektion: „Repo committed" ist nicht „Produktion deployed."** Mein
+> nächtlicher Bericht behauptete, der MJPEG-Pfad sei verdrahtet — richtig
+> im Repo, unwirksam im Container. Vor jedem E2E/Abnahme-Bericht: deployed
+> Stand gegen Repo diffen. `deploy.sh` hat den Unterschied eine Sekunde
+> nach dem Deploy selbst bewiesen („2 Dateien deployt").
+
+Nach dem Deploy: **kein einziger rc=145/183 mehr** — Stream lief 60 s
+sauber und endete nur über den Idle-Timer („kein Client seit 60s").
+
+#### 3) Beweis durch die App (echte Bytes, nicht nur Prozess-Status)
+
+| Pfad | Beweis | Ergebnis |
+|---|---|---|
+| MJPEG | 10 s Frames über die App gezogen | **5.849.136 Bytes, 180 JPEG-Frames** (SOI-Marker == EOI-Marker, 180:180) |
+| ffmpeg-Call | `ps` im Container | `-rtsp_transport tcp -i rtsp://***:***@192.168.178.61:554/live/ch0?token=…` — beide Helfer live wirksam |
+| Watchdog | API | `state: running, mjpeg_alive: true, restart_count: 0, sec_since_frame: 0.1` |
+| Snapshot | `/snapshot.jpg` | **129.663 Bytes, JPEG 2304×1296** (vorher: 503, weil diese Spawn-Stelle noch roh `cam.rtsp_url` benutzte) |
+| HLS | `/hls/info` + Segment | Playlist mit 2 Varianten (854×480 + 1280×720), **306.816 Bytes echtes .ts-Segment**, Audio (`mp4a.40.2`) nur in Variante 0 |
+| KI-Detect | `/ki/detect` | 243,9 ms Inferenz, `objects: []` — Erkennung **lief**, aber das Balkon-Bild enthält keine COCO-Klasse (kein False-Positive) |
+
+Zusätzliche Lücke, die der E2E selbst fand und die ich mit gefixt habe
+(`33ac34f`): **vier** Spawn-Stellen gingen roh auf `cam.rtsp_url` — HLS,
+Snapshot, KI-Detect und `probe_stream`. Der Fix im MJPEG-Pfad allein
+hätte den Rest unbemerkt kaputt gelassen.
+
+#### 4) HLS: rc=234 — zweiter echter Bug, per Isolation bewiesen
+
+HLS startete zunächst nicht: ffmpeg starb, bevor die Playlist entstand.
+Der Isolationstest (gleicher Graph, andere Quellen) isolierte den Täter
+eindeutig — **nicht die Kamera**:
+
+```
+BUG (deployter Stand): testsrc+sine + var_stream_map "v:0,a:0 v:1,a:0"
+  rc=234 · Playlist=False · 0 Segmente
+  stderr: [hls] Same elementary stream found more than once in two
+          different variant definitions #0 and #1
+          Variant stream info update failed
+          Could not write header (incorrect codec parameters ?)
+```
+
+Vier getrennte ffmpeg-Läufe gegen dieselbe Frage belegten es:
+`testsrc+split` ohne Audio ✅ · `mit Audio, Bug-Map` ❌ · `mit Audio,
+Fix-Map "v:0,a:0 v:1"` ✅ (38 Segmente, Audio in Playlist) · `ohne
+Audio` ✅. Fix (`81d157a`): Audio nur in Variante 0, plus `-map 0:a:0?`
+statt hart `0:a:0` (toleriert Kameras ohne Spur).
+
+#### 5) Drei eigene Harness-Fehler auf dem Weg (jeder hätte falsch geschlossen)
+
+| Fehler im Testwerkzeug | Falscher Schluss, den er provoziert hätte |
+|---|---|
+| `subprocess.run(capture_output=True, stdout=DEVNULL)` → ValueError | „HLS-Test geht nicht" — dabei war der Test ungültig |
+| `-map 0:a:0` gegen lavfi-Video-only-Input → „matches no streams" | „Bug liegt in der Kamera/nicht in var_stream_map" |
+| `.ts`-Segmente als UTF-8 gelesen → UnicodeDecodeError | Abbruch mitten im Fix-Beweis — der Bug-Lauf darüber stand, der Fix-Lauf fehlte |
+
+Viertens: mein v1-Diagnose-Skript druckte `rc`, las aber **nie stderr** —
+genau die Zeile, die die Ursache enthielt.
+
+> **Lektion (die vierte dieser Art):** Gegenproben in BEIDE Richtungen
+> (Bug reproduziert / Fix trägt / Gegenfall ohne Audio) — und wenn die
+> Ursache im stderr steht, stderr lesen, nicht interpretieren.
+
+#### Ergebnis
+
+Die `.61` (GLY/NAV Balkon) ist vollständig abgenommen: **Adopt → MJPEG →
+Snapshot → HLS (mit Audio) → KI**, alles live gegen echte Hardware, mit
+Credentials aus der Datei (nie im Repo, nie in der Prozessliste).
+
+Commits: `33ac34f` (Helfer an allen Spawn-Stellen) · `81d157a` (HLS-Audio).
+Testartefakte im Container und /tmp entfernt, 0 ffmpeg-Waisen, App läuft.
+
+---
 
 ### Fertiger Befehl für den echten E2E-Test
 
