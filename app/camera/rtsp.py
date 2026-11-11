@@ -1055,6 +1055,10 @@ class CameraManager:
             for _ in range(40):  # bis 20s (40 x 0.5s)
                 if playlist.exists() and playlist.stat().st_size > 0:
                     cam.hls_started_at = time.time()
+                    # State ehrlich setzen: vorher blieb er "stopped",
+                    # während HLS aktiv streamte — das UI zeigte dem Nutzer
+                    # eine stehende Kamera mit laufendem 📺-Badge.
+                    cam.state = StreamState.RUNNING
                     return True
                 if proc.returncode is not None:
                     cam.hls_error = "FFmpeg beendet sich vor dem Schreiben der Playlist"
