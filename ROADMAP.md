@@ -261,10 +261,8 @@ ffprobe-Check mit Credentials.
 
 ## 📌 Offen: Kleinigkeiten (11.11. nach Multi-KI-Abnahme notiert)
 
-1. **HLS-Watchdog fehlt** — nur MJPEG hat Auto-Restart. `hls_process`
-   wird vom Watchdog-Task nicht überwacht: bricht der HLS-Stream, bleibt
-   er tot bis zum manuellen Neustart / App-Neustart. Echte Lücke im
-   Dauerbetrieb (→ eigener Abschnitt unten).
+1. ~~**HLS-Watchdog fehlt**~~ — ✅ **erledigt 11.11. ~20:00** (eigener
+   Abschnitt unten).
 2. **Testskript-Müll im Container** (25 Dateien im Arbeitsverzeichnis):
    `qr_decode.py`, `ki_ui_test.py`, `accordion_test.py`, `playwright_shot.py`,
    `verify_61.py`, `diag61.py`, `test_helpers*.py`, `which_url.py` …
@@ -279,21 +277,67 @@ ffprobe-Check mit Credentials.
 
 ---
 
-## 📌 Offen: HLS-Watchdog (11.11.)
+## ✅ Erledigt: HLS-Watchdog (11.11. ~20:00–20:10)
 
-**Befund:** MJPEG hat seit 8.11. einen Watchdog (Tod / Stall / Idle,
-62-Sekunden-Bug behoben). HLS hat keinen — `start_hls()` spawnt den
-ffmpeg-Prozess, aber **niemand** überwacht `cam.hls_process`:
+**Befund (Ausgangslage):** MJPEG hat seit 8.11. einen Watchdog (Tod /
+Stall / Idle, 62-Sekunden-Bug behoben). HLS hatte keinen —
+`start_hls()` spawnt den ffmpeg-Prozess, aber niemand überwachte
+`cam.hls_process`. Starb der HLS-Stream, gab es keinen Restart **und keine
+Log-Zeile** (dasselbe stille-Ende-Muster wie beim KI-Loop).
 
-- `_watchdogs[cam_id]` wird nur in `_spawn_mjpeg` erzeugt (Zeile ~392)
-- `_watchdog()` prüft ausschließlich `mjpeg_process`
-- stirbt der HLS-Prozess, gibt es keinen Restart und **keine Log-Zeile**
-  (das stille-Loop-Ende-Muster wie beim KI-Loop)
+### Was gebaut wurde (`48ab8ea`, `05c067c`, `765d866`)
 
-**Ziel:** HLS bekommt denselben Schutz wie MJPEG — eigener Watchdog-Task,
-Restart mit Backoff, Status in `watchdog_status()`, sichtbar in der UI.
-Gemeinsame Logik nutzen, statt sie zu kopieren (die MJPEG-Variante hat
-ihre Fallen — Stall/Idle-Buchhaltung, `wanted`-Flag — live gelernt).
+**Getrennte Infrastruktur, nicht mit MJPEG vereint.** Die MJPEG-Variante hat
+ihre Fallen live gelernt (Idle vor Stall, `wanted`-Flag, eigener Task) — ein
+gemeinsamer Loop hätte sie gefährdet. HLS bekommt deshalb `_hls_watchdogs`,
+`_hls_watchdog_wanted`, `_hls_restart_counts` und eigene Statusfelder.
+
+- **Drei Abbruch-Arten** wie beim MJPEG: Prozess tot, kein neues Segment
+  (Stall), kein Client (Idle). Segment-Mtime statt Frames in einer Pipe.
+- **`_spawn_hls()` vs `start_hls()` getrennt** — der Watchdog ruft nur
+  `_spawn_hls`. `start_hls` würde über `stop_hls` den eigenen Task canceln
+  („Task cannot await on itself"), genau die Falle, die beim MJPEG schon
+  dokumentiert ist.
+- **`stop_hls()` teilt sich** in Watchdog-Abschaltung + `_cleanup_hls()`,
+  damit der Idle-Pfad killen kann ohne sich selbst zu canceln.
+- **UI:** eigenes 📺-Badge für HLS neben 🛡 für MJPEG — sonst weiß man nicht,
+  welcher Kanal läuft. Status via `/watchdog` (`hls_watchdog_active`,
+  `hls_restart_count`, `hls_sec_since_segment`, `hls_error`).
+- **State-Fix:** lief HLS, zeigte die Liste weiter `stopped`. Jetzt
+  `Running` sobald die Playlist steht — das war ein echter UI-Widerspruch.
+
+### Zwei eigene Fehler vor dem Live-Test gefunden und korrigiert
+
+1. **Segment-Uhr stand außerhalb der Poll-Schleife.** Die innere Schleife
+   läuft bis zu 30 s ohne die Uhr aufzufrischen — ein Stream, der brav
+   Segmente schreibt, wäre als Stall erkannt worden: kill+restart-Churn,
+   genau der Fehler, gegen den der Schutz gebaut war.
+2. **Stall ohne Client-Bedingung.** Ein Stream ohne Zuschauer wäre ewig im
+   kill+restart-Churn gekreist statt per Idle freigegeben zu werden. Jetzt
+   wie beim MJPEG: Stall nur wenn `hls_client_seen_at` gesetzt ist; Idle
+   zusätzlich mit `hls_started_at` als Bezug, damit ein nie gesehener Stream
+   auch freigegeben wird.
+
+### Live bewiesen (alle drei Fälle, echte .61)
+
+| Fall | Auslöser | Log-Zeile |
+|---|---|---|
+| Tod | `kill -9` auf den HLS-ffmpeg | `ffmpeg beendet rc=-9 — Neustart #1 in 1s` → läuft wieder |
+| Stall | `SIGSTOP` (Prozess lebt, schreibt keine Segmente) + Zuschauer per Poll | `kein neues Segment seit 31s (Schwelle 30s) — kill + Neustart #1 in 1s` |
+| Idle | HLS läuft, kein Client | `kein Client seit 60s — HLS beendet, Kamera freigegeben` |
+
+Verifikation danach: neuer HLS-ffmpeg, `hls_alive: true`,
+`hls_restart_count: 1`, Playlist + echtes 366.976-Byte-Segment über die App,
+alter Prozess weg, 0 Waisen.
+
+> **Merke:** Ein Schutz, der im Erfolgsfall Churn erzeugt, ist keine
+> Verbesserung. Beide Korrekturen oben habe ich am Code gesehen, **bevor**
+> der Test sie live produzieren konnte — genau die Lektion aus dem
+> Idle-Timer vom 8.11.
+
+---
+
+## 📌 Offen: Install- / Uninstall-Script
 
 ---
 
@@ -352,6 +396,8 @@ zum Inventar.
 - KI-Objekterkennung (YOLO11) · KI→Alarm-Kopplung · Auslöser-Dropdown
 - MJPEG-Auto-Restart (Tod / Stall / Idle) — 62-Sekunden-Bug behoben
 - Multi-KI mit fairer CPU-Aufteilung · MJPEG-Fan-out (2+ Clients)
+- HLS-Watchdog (Auto-Restart für HLS: Tod / Stall / Idle) — 11.11., live
+  gegen echte .61 in allen drei Fällen bewiesen
 - Auto-Probe + Auto-Play bei Kamerawechsel · Kamera-hinzufügen als Modal
 - App-Log-Panel · Stream-Lebensdauer · Alarm-Checkbox-Fix
 - **Auto-Discovery beim Kamera-Hinzufügen** (ONVIF-Scan, RTSP-Pfad-Rater,
