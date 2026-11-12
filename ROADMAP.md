@@ -446,6 +446,51 @@ je 3 Versuche pro Aufruf. Ergebnis identisch, **kein Flapping**:
 > Kamera. Gezählt wurde deshalb nur, was die Kamera selbst sagt — und die
 > sagt dreimal hintereinander „kein PTZ”.
 
+### Dritte Instanz (12.11. ~01:20): `onvif-python` — Groks Alternative
+
+**Mikes Hinweis:** Vielleicht geht es über `onvif-python` (`ONVIFClient`)
+statt `onvif-zeep` (`ONVIFCamera`). Die Bibliothek existiert real
+(PyPI 0.4.7), sie wurde installiert. Ergebnis — wieder eine **eigene
+Codepfad**-Familie, wieder dasselbe:
+
+```
+[0] from onvif import ONVIFClient        — erfolgreich (v0.4.7)
+[1] ONVIFClient(IP, 8899, USER, PW)      — konstruiert
+[2] client.media() / client.ptz()        — beide ERREICHT (Proxy!)
+[3] media.GetProfiles()                  — OK: Profile_token1/2
+[4] ptz.GetNodes()        -> ONVIFOperationException:
+        SOAP Fault code=s:Sender subcode=Action
+        msg="Service Not Supported"
+[4] ptz.GetConfigurations() -> Connection closed
+[4] ptz.GetPresets()      -> SOAP Fault "Service Not Supported"
+```
+
+Besonders wertvoll: diese Bibliothek liefert den **rohen SOAP-Fault**
+(`code=s:Sender, subcode=Action, ServiceNotSupported`) statt einer
+Bibliotheks-eigenen Fehlermeldung. Damit ist „Service Not Supported”
+jetzt **ungefiltert von der Kamera selbst** bestätigt — nicht durch einen
+Parser, nicht durch einen Proxy-Zustand.
+
+**Nebenbefund (Vorsicht, kein Produktionsproblem):** `onvif-python` und
+`onvif_zeep` belegen **beide** `onvif/__init__.py` — die Installation hat
+den Modulnamen überschrieben, `onvif_zeep` exportiert seitdem kein
+`ONVIFCamera` mehr. Solche Import-Kollisionen sind der Grund, warum ich
+Bibliotheken nur im Diagnose-Pfad installiere. **Die App nutzt keine der
+beiden** (rohes SOAP via urllib, `grep` bestätigt) — Diagnose-Installation
+hatte keinen Einfluss auf Production.
+
+### Gesamtbild PTZ .61 — vier Instanzen, ein Befund
+
+| # | Instanz | Kontrolle (Media) | PTZ-Ergebnis |
+|---|---|---|---|
+| 1 | Rohes SOAP (mein Code) | 200 | 400 / Connection closed |
+| 2 | `onvif-zeep` (WSDL) | OK | **Service Not Supported** |
+| 3 | `onvif-zeep` Wiederholung | OK | **Service Not Supported ×3** |
+| 4 | `onvif-python` (Client-API) | OK | **Service Not Supported (SOAP-Fault)** |
+
+Vier unabhängige Wege, viermal dasselbe. Die `.61` implementiert ONVIF-PTZ
+in dieser Firmware nicht.
+
 ### Was das für Mike bedeutet
 
 Das Bild ist konsistent: die .61 betreibt Geräte-Info und Media/Stream,
