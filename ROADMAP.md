@@ -550,6 +550,80 @@ Media/StreamUri. **Kein PTZ-Service.**
 
 ---
 
+## ✅ Erledigt: Audio-Steuerung im Live-View (12.11. ~01:50–02:25)
+
+**Mikes Wunsch:** Ein Button für An/Aus, einer für Lautstärke, und wenn im
+Stream Audio ist, soll es auch abgespielt werden (z. B. im Live-View).
+
+### Die technische Grenze, die die UI respektieren muss
+
+**MJPEG kann kein Audio übertragen** — nur JPEG-Frames im `<img>`. Audio
+gibt es nur über HLS (`<video>`). Deshalb:
+
+- Im MJPEG-Modus bleiben die Audio-Controls **deaktiviert** — statt etwas
+  anzubieten, was nicht kommen kann.
+- Der Hinweis dazu steht als `title` am Button. Wer Ton will, nimmt HLS.
+
+### Was gebaut wurde
+
+- **Zwei harte Gates statt blindem Regler:**
+  1. `_stream_has_audio()` prüft beim Start, ob die Kamera Ton liefert
+     (ffprobe auf `0:a`).
+  2. `hls_info` liefert neu ein **`audio`-Feld** — und nicht nur global,
+     sondern **pro Variante**, gelesen aus der `CODECS=`-Zeile der
+     Master-Playlist (`mp4a` = AAC-Spur).
+  Damit sind die Buttons nur aktiv, wenn wirklich Ton kommt: mediamtx und
+  `kitest` sind video-only → Controls gesperrt. `.59` **und** `.61`
+  liefern `mp4a` → Controls frei.
+
+- **UI:** 🔇/🔊-Toggle + Lautstärke-Slider in der Viewer-Leiste, nur im
+  HLS-Modus sichtbar. Default ist stumm (Browser blockieren Autoplay mit
+  Ton ohnehin) — Mike dreht selbst auf.
+
+- **Kennzeichnung im UI:** `📺`-Badge für HLS-Watchdog, `🛡` für MJPEG.
+
+### Zwei echte Funde auf dem Weg (beide vom UI-Test gefunden)
+
+1. **Audio war nur in der 480p-Variante** (`cf11c9a`, sofort behoben).
+   Der ursprüngliche Fix (`v:0,a:0 v:1`) legte Ton nur in Variante 0 —
+   schaltete hls.js auf 720p, war der Stream still. Lösung: die Spur per
+   `asplit=2` in zwei eigenständige Streams teilen, je Variante einen
+   mappen (`v:0,a:0 v:1,a:1`). Deterministisch bewiesen: alt → nur
+   Variante 0 mit Ton, neu → **beide Varianten mit Ton**, video-only
+   unverändert.
+
+2. **Der HLS-Watchdog schoss frisch gestartete Streams ab** (`152ea8a`,
+   vom gleichen Test aufgedeckt). `_spawn_hls` setzte
+   `hls_started_at` zurück, aber **nicht** `hls_client_seen_at` — ein
+   frischer Stream erbte den stale Client-Timestamp der Vorsitzung und
+   wurde nach 3 s per Idle gekillt. Beleg im Log:
+   ```
+   02:02:05  Multi-Variant-HLS gestartet: .59
+   02:02:08  HLS-Watchdog: kein Client seit 358s — HLS beendet
+   ```
+   Nach dem Reset (`hls_client_seen_at = None`) fällt der Idle-Check
+   korrekt auf `hls_started_at` zurück. Live bestätigt: Stream
+   überlebt, 16+ Segmente.
+
+### Live bewiesen (Playwright, echte .59 + kitest + .61)
+
+```
+1) .59 → HLS          Buttons FREI, Default 🔇                    [OK]
+2) Ton anschalten     Symbol 🔊, vid.muted = false                [OK]
+3) Lautstärke         volume = 0.42, Aufdrehen nimmt Stumm zurück  [OK]
+4) kitest             Buttons GESPERRT (video-only)               [OK]
+5) MJPEG-Modus        Buttons GESPERRT (kein Audio im Protokoll)  [OK]
+6) JS-Fehler          keine                                       [OK]
+                    ERGEBNIS: 14/14 grün
+```
+
+### Commits
+
+`d1c0082` UI-Audio-Controls · `152ea8a` Watchdog-Reset ·
+`cf11c9a` Audio in beiden Varianten · `2710296` ROADMAP
+
+---
+
 ## 📌 Offen: Install- / Uninstall-Script
 
 **Wunsch (Mike, 9.11.):** Ein Script, das das Projekt sauber aufsetzt und
