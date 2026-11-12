@@ -149,6 +149,8 @@ killasgroup=true
 ; Kurzes GOP (-g 15 -keyint_min 15 -sc_threshold 0) statt default: sonst nur
 ; alle ~16,7s ein Keyframe → frisch gestartete Leser verpassen das
 ; IDR-Fenster → 0 Frames, 292-Byte-MP4 (nur Header), stillschweigend.
+; Der Aufruf ohne Kamera-ID ist seit 12.11. weiterhin gültig: das Skript
+; defaultet auf 'kitest' (Rückwärtskompatibilität).
 [program:run_kitest_publisher]
 command=/a0/usr/workdir/schorschisdvr/teststream.sh supervise
 user=root
@@ -158,6 +160,28 @@ startsecs=3
 stdout_logfile=/tmp/kitest_pub.log
 stdout_logfile_maxbytes=0
 stderr_logfile=/tmp/kitest_pub.log
+stderr_logfile_maxbytes=0
+autorestart=true
+startretries=3
+stopasgroup=true
+killasgroup=true
+
+; Test-Publisher für 'kitest169' (12.11.): die 16:9-Fixture (960×540).
+; WARUM EIN ZWEITER EINTRAG: 'kitest169' hatte keinen Publisher-Eintrag —
+; wer die 16:9-Quelle brauchte,startete sie von Hand (teststream.sh
+; kitest169), und beim Container-Neustart war sie weg: jede 16:9-Prüfung
+; scheiterte mit rc=8. Genau dieses Ad-hoc-Starten ist mehrfach passiert
+; (u. a. Multi-KI-Test 11.11.). Das Skript ist seit 12.11. generalisiert
+; (Kamera-ID als Parameter); der Eintrag ruft nur den supervise-Modus auf.
+[program:run_kitest169_publisher]
+command=/a0/usr/workdir/schorschisdvr/teststream.sh kitest169 supervise
+user=root
+directory=/a0/usr/workdir/schorschisdvr
+stopwaitsecs=10
+startsecs=3
+stdout_logfile=/tmp/kitest169_pub.log
+stdout_logfile_maxbytes=0
+stderr_logfile=/tmp/kitest169_pub.log
 stderr_logfile_maxbytes=0
 autorestart=true
 startretries=3
