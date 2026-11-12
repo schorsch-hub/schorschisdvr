@@ -428,6 +428,24 @@ laut Hersteller 335° Pan / 90° Tilt kann und ein lokales ONVIF-Konto hat,
 ist das am ehesten eine Firmware-Einschränkung: „ONVIF an” deckt hier wohl
 nur Streaming, nicht PTZ.
 
+**Wiederholungs-Test (12.11. ~01:05, Bestätigung):** Nochmal gegen 8899,
+je 3 Versuche pro Aufruf. Ergebnis identisch, **kein Flapping**:
+
+| Aufruf | 3× Ergebnis |
+|---|---|
+| `media.GetProfiles` (Kontrolle) | OK — `Profile_token1`, `Profile_token2` |
+| `ptz.GetNodes` | **Service Not Supported ×3** |
+| `ptz.GetPresets` | **Service Not Supported ×3** |
+| `ptz.GetConfigurations` | Connection closed ×3 |
+
+> **Methodik-Notiz zur Beweislast:** Nicht jeder Fehler ist eine
+> Kameraussage. `GetServices` („Missing element IncludeCapability”) und
+> `GetCapabilities` („Missing Attribute”) sind **zeep-seitige Parse-Fehler** —
+> die Antwort kam, die Bibliothek konnte sie nur nicht mappen. Nur ein
+> sauberer ONVIF-Fault wie **„Service Not Supported”** stammt von der
+> Kamera. Gezählt wurde deshalb nur, was die Kamera selbst sagt — und die
+> sagt dreimal hintereinander „kein PTZ”.
+
 ### Was das für Mike bedeutet
 
 Das Bild ist konsistent: die .61 betreibt Geräte-Info und Media/Stream,
