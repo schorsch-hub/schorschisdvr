@@ -1048,8 +1048,20 @@ class CameraManager:
             cam.hls_process = proc
             # Watchdog-Bezugszeiten (11.11.): ohne die kann der HLS-Watchdog
             # weder Stall (kein neues Segment) noch Startverzug erkennen.
+            #
+            # hls_client_seen_at MUSS mit zurückgesetzt werden — das war ein
+            # echter Bug, den der Audio-Test am 12.11. aufgedeckt hat: ohne
+            # das Reset erbte ein frisch gestarteter Stream den STALE
+            # Client-Zeitstempel der Vorsitzung, und der Watchdog schoss ihn
+            # 3 s nach dem Start ab. Beleg aus dem App-Log:
+            #   02:02:05  Multi-Variant-HLS gestartet: .59
+            #   02:02:08  HLS-Watchdog: kein Client seit 358s
+            # Der Idle-Check fällt danach auf hls_started_at zurück (frisch),
+            # und ein NIEMALS gesehener Stream wird nach idle_no_client_s
+            # korrekt freigegeben statt sofort gekillt.
             cam.hls_started_at = time.time()
             cam.hls_last_segment_at = None
+            cam.hls_client_seen_at = None
             cam.hls_error = None
             logger.info(
                 "Multi-Variant-HLS gestartet: %s (480p+%dp, %ds Fenster"
