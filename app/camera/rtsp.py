@@ -1001,36 +1001,52 @@ class CameraManager:
 
         has_audio = await self._stream_has_audio(rtsp_url_with_creds(cam))
         w = self.max_width                       # 1280 (oder kleiner)
-        filter_c = (
-            f"[0:v]split=2[v1][v2];"
-            f"[v1]scale=854:480[v1out];"
-            f"[v2]scale={w}:{w * 9 // 16}[v2out]"
-        )
+        maps = ["[v1out]", "[v2out]"]
+        if has_audio:
+            # 12.11. (UI-Audio): Die Audiospur per asplit in ZWEI
+            # eigenstaendige Streams teilen und je Variante einen davon
+            # mappen. Vorher lag Ton nur in Variante 0 — schaltete hls.js
+            # auf 720p hoch, war der Stream still. ffmpeg lehnt dieselbe
+            # Spur in zwei Varianten ab ("Same elementary stream found more
+            # than once", rc=234), deshalb asplit statt Zweifach-Map.
+            # Deterministisch bewiesen (testsrc+sine): alt → nur Variante 0
+            # mit Ton, neu → beide Varianten mit Ton, video-only laeuft
+            # unveraendert weiter.
+            filter_c = (
+                "[0:v]split=2[v1][v2];[0:a]asplit=2[a1][a2];"
+                f"[v1]scale=854:480[v1out];"
+                f"[v2]scale={w}:{w * 9 // 16}[v2out]"
+            )
+            maps += ["[a1]", "[a2]"]
+        else:
+            filter_c = (
+                "[0:v]split=2[v1][v2];"
+                f"[v1]scale=854:480[v1out];"
+                f"[v2]scale={w}:{w * 9 // 16}[v2out]"
+            )
         cmd = [
             _ffmpeg_path(),
             "-hide_banner", "-loglevel", "error",
         ] + rtsp_args(cam) + [
             "-i", rtsp_url_with_creds(cam),
             "-filter_complex", filter_c,
-            "-map", "[v1out]", "-map", "[v2out]",
         ]
+        for m in maps:
+            cmd += ["-map", m]
         if has_audio:
-            # Trailing '?' statt hart '0:a:0': hat die Kamera wider Erwarten
-            # doch keine Spur, scheitert der Start nicht komplett.
-            cmd += ["-map", "0:a:0?", "-c:a", "aac", "-b:a", "128k"]
+            cmd += ["-c:a", "aac", "-b:a", "128k"]
         cmd += [
             "-c:v", "libx264",
             "-preset", "ultrafast", "-tune", "zerolatency",
             "-b:v:0", "800k",
             "-b:v:1", str(max(1200, w * 2)) + "k",
             "-g", "48", "-sc_threshold", "0",
-            # Audio NUR in Variante 0 (11.11., E2E-Fund .61): ffmpeg lehnt
-            # dieselbe Audiospur in zwei Varianten ab mit "Same elementary
-            # stream found more than once in two different variant
-            # definitions" (rc=234) — kein Header, keine Playlist. Ohne
-            # Audio (mediamtx, .59) bleibt es bei "v:0 v:1".
+            # Audio in BEIDEN Varianten (12.11.): v:0,a:0 v:1,a:1 — je
+            # Variante ein eigener Audio-Strom aus dem asplit oben. Alt war
+            # "v:0,a:0 v:1" (Ton nur in Variante 0). Video-only (mediamtx,
+            # .59) bleibt bei "v:0 v:1".
             "-var_stream_map",
-            "v:0,a:0 v:1" if has_audio else "v:0 v:1",
+            "v:0,a:0 v:1,a:1" if has_audio else "v:0 v:1",
             "-master_pl_name", "index.m3u8",
             "-f", "hls",
             "-hls_time", str(self.hls_segment_time),
