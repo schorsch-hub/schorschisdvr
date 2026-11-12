@@ -32,6 +32,8 @@
         <button id="btn-play" disabled>Play</button>
         <button id="btn-hls" disabled>HLS</button>
         <button id="btn-stop" disabled>Stop</button>
+        <button id="btn-audio-on" disabled title="Ton an/aus (nur HLS — MJPEG überträgt kein Audio)">🔇</button>
+        <input id="audio-vol" type="range" min="0" max="100" value="100" disabled title="Lautstärke (nur HLS)" style="width:76px; align-self:center">
         <button id="btn-motion" disabled>Motion</button>
         <button id="btn-motion-stop" disabled class="muted-btn">Motion-Aus</button>
         <button id="btn-delete" disabled class="danger">Löschen</button>
@@ -573,7 +575,56 @@ function stopView() {
   vid.removeAttribute("src");   // src="" allein cleared in manchen Browsern nicht
   try { vid.load(); } catch {}
   ph.style.display = "block";
+  // Audio-Controls in den Ausgangszustand (12.11.): der nächste View
+  // entscheidet neu, ob es überhaupt Ton gibt.
+  $("btn-audio-on").textContent = "🔇";
+  $("audio-vol").value = 100;
+  const v = $("hls"); v.volume = 1; v.muted = true;
+  $("btn-audio-on").disabled = true;
+  $("audio-vol").disabled = true;
 }
+
+// --- Audio-Steuerung (12.11., Mikes Wunsch) -----------------------------
+// Zwei harte technische Grenzen, die die UI respektieren muss:
+//   1) MJPEG überträgt KEIN Audio — nur JPEG-Frames im <img>. Die Controls
+//      bleiben in diesem Modus deaktiviert, statt etwas zu bewerben, was
+//      nicht kommt.
+//   2) Nicht jede Kamera liefert Ton: .59 und .61 tun es (mp4a/aac in der
+//      Master-Playlist), mediamtx/kitest NICHT. playHls() fragt deshalb
+//      hls_info ab und gibt die Controls nur bei echtem Audio frei —
+//      sonst dreht Mike den Regler und hört nichts.
+//
+// Default ist stumm: Browser blockieren Autoplay MIT Ton. Ein ungefragtes
+// Aufdrehen käme also ohnehin nicht an — der User dreht selbst auf.
+async function audioAvailable() {
+  if (!state.selected) return false;
+  try {
+    const info = await api("GET", `/api/cameras/${state.selected}/hls/info`);
+    return !!info.audio;
+  } catch { return false; }
+}
+
+function audioEnable(hasAudio) {
+  $("btn-audio-on").disabled = !hasAudio;
+  $("audio-vol").disabled = !hasAudio;
+}
+
+$("btn-audio-on").onclick = () => {
+  const vid = $("hls");
+  vid.muted = !vid.muted;
+  $("btn-audio-on").textContent = vid.muted ? "🔇" : "🔊";
+};
+
+$("audio-vol").oninput = (e) => {
+  const vid = $("hls");
+  vid.volume = Number(e.target.value) / 100;
+  // Aus Stumm beim Aufdrehen mitnehmen — sonst schiebt der User den Regler
+  // hoch und hört nichts (verwirrendster Fehler überhaupt).
+  if (vid.muted && vid.volume > 0) {
+    vid.muted = false;
+    $("btn-audio-on").textContent = "🔊";
+  }
+};
 
 async function playMjpeg() {
   if (!state.selected) return;
@@ -584,6 +635,9 @@ async function playMjpeg() {
   img.style.display = "block";
   img.src = `/api/cameras/${state.selected}/mjpeg?t=${Date.now()}`;
   viewStream = { cam: state.selected, kind: "mjpeg", at: Date.now() };
+  // MJPEG kann kein Audio — Controls bleiben aus (statt zu suggerieren,
+  // es käme Ton). Wer Ton will, nimmt den HLS-Button.
+  audioEnable(false);
 }
 
 async function playHls() {
@@ -631,6 +685,9 @@ async function playHls() {
     return;
   }
   await vid.play().catch(() => {});
+  // Audio-Controls nur bei echtem Ton freigeben (fragt hls_info). Kameras
+  // ohne Audiospur lassen die Buttons aus — kein blinder Regler.
+  audioEnable(await audioAvailable());
 }
 
 async function probe() {

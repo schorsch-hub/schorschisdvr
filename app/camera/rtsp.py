@@ -303,11 +303,19 @@ class CameraManager:
                     elif pending and line.strip():
                         bw = re.search(r"BANDWIDTH=(\d+)", pending or "")
                         res = re.search(r"RESOLUTION=(\d+x\d+)", pending or "")
+                        cdc = re.search(r'CODECS="([^"]+)"', pending or "")
+                        codecs = cdc.group(1) if cdc else ""
                         variants.append({
                             "playlist": line.strip(),
                             "bandwidth_kbps": round(int(bw.group(1)) / 1000)
                             if bw else None,
                             "resolution": res.group(1) if res else None,
+                            # 12.11. (UI-Audio): mp4a = AAC-Audiospur in
+                            # DIESER Variante. Ohne das Feld würde die UI
+                            # Audio bewerben, wo keins ist (kitest ist
+                            # video-only) — und bei .61 hat nur Variante 0
+                            # Ton, Variante 1 nicht.
+                            "audio": "mp4a" in codecs.lower(),
                         })
                         pending = None
             except Exception:
@@ -319,6 +327,9 @@ class CameraManager:
                       and cam.hls_process is not None
                       and cam.hls_process.returncode is None,
             "variants": variants,
+            # 12.11.: liefert IRGENDEINE Variante Ton? Die UI braucht das,
+            # um die Audio-Buttons nur dann aktiv zu halten.
+            "audio": any(v.get("audio") for v in variants),
             "segment_seconds": self.hls_segment_time,
             "window_segments": self.hls_window_segments,
             "window_seconds": self.hls_window_seconds,
