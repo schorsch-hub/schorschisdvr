@@ -479,7 +479,7 @@ Bibliotheken nur im Diagnose-Pfad installiere. **Die App nutzt keine der
 beiden** (rohes SOAP via urllib, `grep` bestätigt) — Diagnose-Installation
 hatte keinen Einfluss auf Production.
 
-### Gesamtbild PTZ .61 — vier Instanzen, ein Befund
+### Gesamtbild PTZ .61 — fünf Instanzen, ein Befund
 
 | # | Instanz | Kontrolle (Media) | PTZ-Ergebnis |
 |---|---|---|---|
@@ -487,9 +487,17 @@ hatte keinen Einfluss auf Production.
 | 2 | `onvif-zeep` (WSDL) | OK | **Service Not Supported** |
 | 3 | `onvif-zeep` Wiederholung | OK | **Service Not Supported ×3** |
 | 4 | `onvif-python` (Client-API) | OK | **Service Not Supported (SOAP-Fault)** |
+| 5 | `onvif-python` nach Reparatur | OK | **Service Not Supported ×3** |
 
-Vier unabhängige Wege, viermal dasselbe. Die `.61` implementiert ONVIF-PTZ
-in dieser Firmware nicht.
+Fünf unabhängige Wege (eine urllib-SOAP-Variante + zwei WSDL-Bibliotheken,
+davon drei Läufe), fünfmal dasselbe — **kein Flapping**. Die `.61`
+implementiert ONVIF-PTZ in dieser Firmware nicht.
+
+> Instanz 5 war nötig, weil `pip uninstall onvif-zeep` das gemeinsame
+> `onvif/__init__.py` mitentfernt und `onvif-python` dabei zerlegt hatte
+> (Nebenbefund, repariert per `--force-reinstall`). Ein Lauf gegen eine
+> kaputte Installation wäre kein valider Befund gewesen — erst nach der
+> Reparatur und mit grüner Media-Kontrolle zählt er.
 
 ### Was das für Mike bedeutet
 
