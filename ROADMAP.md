@@ -275,8 +275,13 @@ ffprobe-Check mit Credentials.
    `teststream.sh` ist auf `kitest` hardcoded; wer `kitest169` braucht,
    startet den Publisher von Hand (mehrfach passiert, u. a. beim
    Multi-KI-Test). Generalisieren, falls der Pfad öfter gebraucht wird.
-4. **`.59` offline** (Hardware, kein Softwarefehler): `macrovideo59` seit
-   9.11. still — Port 554 zu.
+4. ~~**`.59` offline**~~ — ✅ **wieder online (12.11. ~01:29)**. Ports 554 +
+   8899 offen, `state: running`, `alive_mjpeg: true`, `restart_count: 0`.
+   Live bewiesen: 8 s gezogen = **14.955.987 Bytes / 241 vollständige
+   JPEG-Frames** (SOI == EOI). Probe: **h264, 1280×720, 20 fps, mit
+   Audio**. `sec_since_frame: 0.0` — frisch wie am ersten Tag.
+   (Vorherige „offline"-Meldung war ein transienter Zustand, vermutlich
+   P2P-Flap wie bei der .61 bekannt.)
 
 ---
 
