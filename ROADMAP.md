@@ -624,6 +624,71 @@ gibt es nur über HLS (`<video>`). Deshalb:
 
 ---
 
+## ✅ Erledigt: Echtzeit-Audio per WebSocket (12.11. ~03:30–04:10)
+
+**Mikes Beobachtung nach dem Audio-UI-Bau:** „Den Audio-Stream könnte man
+auch separat in Echtzeit und synchron abspielen." — Er hatte recht: Der
+HLS-Pfad ist segment-gebunden (2s Segmente + hls.js-Puffer), also
+strukturell kein Echtzeit-Gefühl.
+
+### Was gebaut wurde (`de4b691`)
+
+- **`app/camera/audio_ws.py`** — neuer `AudioManager`: ein ffmpeg je Kamera,
+  zieht **Roh-PCM** (s16le, 48 kHz, mono) aus dem RTSP-Stream und verteilt
+  per Queue an alle Clients. Bewusst übernommene Muster aus `rtsp.py`:
+  Lock pro Kamera (gegen Doppel-Start), stderr-Drain-Task, kein `wait()`
+  auf getötete Prozesse, Token-Refresh. **Kein eigener Watchdog** — stirbt
+  der ffmpeg, bekommen die Clients EOF und subscriben neu; ein zweiter
+  Watchdog könnte gegen den MJPEG-Watchdog kämpfen.
+- **Route** `WS /api/cameras/{cam_id}/audio` (erstes Frame = JSON-Format-
+  Header, danach Binär-PCM) plus `GET /api/cameras/{cam_id}/audio/stats`.
+- **Client:** Web Audio API (kein Decoder nötig), GainNode als Lautstärke,
+  Blöcke zeitlich gestaffelt statt `start()`-Chaos. Der 🔊-Button steuert
+  jetzt den WS-Pfad; das HLS-`<video>` bleibt **stumm** — sonst wäre der Ton
+  zweimal zu hören (verzögert aus HLS + echtzeitig aus dem WS).
+
+### Warum PCM und nicht Opus
+
+768 kbit/s sind im LAN egal (mediamtx zeigt, dass das keine Last-Probleme
+macht), und der Browser braucht **keine Decoder-Bibliothek**. Der Preis
+ist eine fragmentierte Raw-Pipeline statt Container-Format — klein.
+
+### Live-Vermessung gegen die echte .59
+
+| Messwert | Ergebnis |
+|---|---|
+| WS-Verbindung | 0,04 s |
+| Format-Header | sofort, korrekt (48000/s16le/1ch) |
+| Blöcke in 15 s | 135 Blöcke / 1,29 MB |
+| **Durchsatz nach Start** | **912 kbit/s** (Echtzeit = 768) — schneller als Echtzeit, kein Rückstand |
+| Block-Intervall | median 86 ms |
+| Aufräumen nach Disconnect | ✅ ffmpeg weg, 0 Clients |
+
+### 🔴 Die ehrliche Einschränkung: Startlatenz 1,9–3,7s
+
+Mein Spike vom Vorabend behauptete 0,24s erste Byte — das stimmte nur für
+**RTSP-direkt via ffprobe**. Über den echten PCM-Pfad messe ich jetzt
+**1,9–3,7s bis zum ersten Block**. Getestete Gegenmaßnahmen, alle
+wirkungslos:
+
+| Variante | erstes Byte |
+|---|---|
+| Standard | 1913 ms |
+| `-analyzeduration 500000` | 2714 ms |
+| `+ -fflags nobuffer` | 2726 ms |
+| `+ -flags low_delay` | 2508 ms |
+| all-in (avio direct, probesize 200k) | 2446 ms |
+
+Keine Variante unter 1,9s — die Latenz liegt woanders (vermutlich
+AAC-Decoder-Init + SDP-Aushandlung der Kamera, nicht ffmpeg-Pufferung).
+
+> **Fazit:** Für Dauerbetrachtung (Stream läuft) ist das gut — der Ton
+> fließt schneller als Echtzeit. Für „eben mal schnell reinhören" bleibt
+> eine spürbare Anlaufzeit. Das ist nicht, was der Spike versprochen hat,
+> und es steht hier, damit künftiges-Ich nicht wieder darauf reinfällt.
+
+---
+
 ## 📌 Offen: Install- / Uninstall-Script
 
 **Wunsch (Mike, 9.11.):** Ein Script, das das Projekt sauber aufsetzt und
