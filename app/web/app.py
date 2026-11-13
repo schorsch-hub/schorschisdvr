@@ -36,6 +36,10 @@ from camera.zones import Zone, ZoneStore
 from camera.storage import StorageManager, StoragePolicy
 from camera.yolo_detect import YoloManager, YoloDetector, COCO_CLASSES
 from camera.ptz import PtzController, parse_rtsp_url
+from camera.audio_ws import AudioManager, SAMPLE_RATE, CHANNELS
+
+# Binär-Frames über WebSocket: Starlette nimmt bytes direkt an.
+from fastapi import WebSocket, WebSocketDisconnect
 
 logging.basicConfig(
     level=logging.INFO,
@@ -125,6 +129,9 @@ recorder = RecordingManager(recordings_dir=RECORDINGS_DIR)
 yolo_mgr = YoloManager(models_dir=BASE_DIR.parent / "models", detector_width=640,
                        cpu_budget=KI_CPU_BUDGET,
                        max_concurrent_ki=KI_MAX_CONCURRENT)
+# Echtzeit-Audio (12.11.): eigener Pfad, weil MJPEG kein Audio kann und HLS
+# segment-gebunden ist (2s Segmente + Puffer = nicht echtzeitfähig).
+audio_mgr = AudioManager()
 
 
 async def on_motion_event(cam_id: str, coverage: float) -> None:
@@ -185,6 +192,7 @@ async def lifespan(app: FastAPI):
     storage_mgr.start()  # Auto-Cleanup mit Retention-Policy
     yield
     await manager.stop_all()
+    await audio_mgr.stop_all()
     await motion.stop_all()
     await recorder.stop_all()
     await storage_mgr.stop()
@@ -489,6 +497,72 @@ async def hls_segment(cam_id: str, segment: str):
     manager.note_hls_client_seen(cam_id)
     media = "video/mp2t" if safe_name.endswith(".ts") else "application/vnd.apple.mpegurl"
     return FileResponse(path, media_type=media)
+
+
+# ------------------------------------------- Echtzeit-Audio per WebSocket (12.11.)
+# Warum dieser Pfad existiert:
+#   * MJPEG (<img>) kann KEIN Audio.
+#   * HLS kann Audio, ist aber segment-gebunden (2s Segmente + hls.js-Puffer)
+#     — strukturell mehrere Sekunden Versatz, also kein Echtzeit-Gefühl.
+# Ein separater roher-PCM-Stream über WebSocket kommt bei ~0,2-0,5s raus
+# (gemessen im Spike: erstes Byte nach 0,24s).
+#
+# Format: s16le, 48kHz, mono — Roh-PCM, das die Web Audio API im Browser
+# ohne Decoder abspielt. Die Konstanten MÜSSEN zum Client passen.
+
+@app.websocket("/api/cameras/{cam_id}/audio")
+async def audio_socket(websocket: WebSocket, cam_id: str):
+    """Echtzeit-Audio-Stream: Binär-Frames mit Roh-PCM (s16le 48k mono).
+
+    Der erste Frame ist KEIN Audio, sondern ein JSON-Header mit dem Format —
+    der Client konfiguriert daran den AudioContext. Ohne den würde der
+    Browser die Samplerate falsch raten und das Audio zu schnell/langsam
+    abspielen.
+    """
+    await websocket.accept()
+    cam = manager.get_camera(cam_id)
+    if not cam:
+        await websocket.close(code=4404, reason="Kamera nicht gefunden")
+        return
+
+    await websocket.send_json({
+        "type": "format",
+        "cam_id": cam_id,
+        "sample_rate": SAMPLE_RATE,
+        "channels": CHANNELS,
+        "encoding": "s16le",
+    })
+
+    queue = await audio_mgr.subscribe(cam_id, cam)
+    if queue is None:
+        await websocket.close(code=4500, reason="Audio-Start fehlgeschlagen")
+        return
+    try:
+        while True:
+            block = await queue.get()
+            if block is None:
+                # EOF: ffmpeg beendet. Verbindung schließen statt den Client
+                # ewig auf nichts warten zu lassen.
+                break
+            # bytes direkt senden — kein base64, kein JSON. PCM ist binär.
+            await websocket.send_bytes(block)
+    except WebSocketDisconnect:
+        logger.info("Audio-WS-Client getrennt: %s", cam_id)
+    except Exception as exc:
+        logger.warning("Audio-WS-Fehler %s: %s", cam_id, exc)
+    finally:
+        # WICHTIG auch bei Disconnect: sonst bleibt der ffmpeg-Prozess (und
+        # die Kamera-Verbindung) für immer belegt. Bei P2P-Kameras haben wir
+        # genau das als „Kamera voll" erlebt.
+        await audio_mgr.unsubscribe(cam_id, queue)
+
+
+@app.get("/api/cameras/{cam_id}/audio/stats")
+async def audio_stats(cam_id: str):
+    """Audio-Pfad-Diagnose: läuft? Clients? Bytes? Format?"""
+    if not manager.get_camera(cam_id):
+        raise HTTPException(404, "Kamera nicht gefunden")
+    return audio_mgr.stats(cam_id)
 
 
 # ------------------------------------------------------------------ Baustein 2

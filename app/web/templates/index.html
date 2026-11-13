@@ -32,8 +32,8 @@
         <button id="btn-play" disabled>Play</button>
         <button id="btn-hls" disabled>HLS</button>
         <button id="btn-stop" disabled>Stop</button>
-        <button id="btn-audio-on" disabled title="Ton an/aus (nur HLS — MJPEG überträgt kein Audio)">🔇</button>
-        <input id="audio-vol" type="range" min="0" max="100" value="100" disabled title="Lautstärke (nur HLS)" style="width:76px; align-self:center">
+        <button id="btn-audio-on" disabled title="Echtzeit-Ton an/aus (WebSocket-Roh-PCM)">🔇</button>
+        <input id="audio-vol" type="range" min="0" max="100" value="100" disabled title="Lautstärke (Echtzeit-Ton)" style="width:76px; align-self:center">
         <button id="btn-motion" disabled>Motion</button>
         <button id="btn-motion-stop" disabled class="muted-btn">Motion-Aus</button>
         <button id="btn-delete" disabled class="danger">Löschen</button>
@@ -575,6 +575,14 @@ function stopView() {
   vid.removeAttribute("src");   // src="" allein cleared in manchen Browsern nicht
   try { vid.load(); } catch {}
   ph.style.display = "block";
+  // Echtzeit-Audio (12.11.): WebSocket MIT abreissen. Ohne das streamt der
+  // Ton der alten Kamera beim Kamerawechsel/Stop weiter — und der Server
+  // hält den ffmpeg für einen Client, den es nicht mehr gibt.
+  if (typeof audioStop === "function") audioStop();
+  if (typeof audioEnableBtn === "function") {
+    audioOn = false;
+    audioEnableBtn(false);
+  }
   // Audio-Controls in den Ausgangszustand (12.11.): der nächste View
   // entscheidet neu, ob es überhaupt Ton gibt.
   $("btn-audio-on").textContent = "🔇";
@@ -586,16 +594,23 @@ function stopView() {
 
 // --- Audio-Steuerung (12.11., Mikes Wunsch) -----------------------------
 // Zwei harte technische Grenzen, die die UI respektieren muss:
-//   1) MJPEG überträgt KEIN Audio — nur JPEG-Frames im <img>. Die Controls
-//      bleiben in diesem Modus deaktiviert, statt etwas zu bewerben, was
-//      nicht kommt.
+//   1) MJPEG überträgt KEIN Audio — nur JPEG-Frames im <img>.
 //   2) Nicht jede Kamera liefert Ton: .59 und .61 tun es (mp4a/aac in der
-//      Master-Playlist), mediamtx/kitest NICHT. playHls() fragt deshalb
-//      hls_info ab und gibt die Controls nur bei echtem Audio frei —
-//      sonst dreht Mike den Regler und hört nichts.
+//      Master-Playlist), mediamtx/kitest NICHT.
+//
+// NEU (12.11., Echtzeit-Pfad): Der 🔊-Button spielt Ton jetzt aus EINEM
+// WebSocket (Roh-PCM s16le 48k mono), nicht aus dem HLS-<video>. Grund:
+// HLS ist segment-gebunden (2s Segmente + hls.js-Puffer), der WS-Pfad
+// kommt bei ~0,2-0,5s raus. Der <video>-Ton bleibt stumm geschaltet —
+// sonst hört Mike TON ZWEIMAL (einmal verzögert aus HLS, einmal echtzeit
+// aus dem WS). Der Lautstärke-Regler steuert den WebSocket-Pfad.
 //
 // Default ist stumm: Browser blockieren Autoplay MIT Ton. Ein ungefragtes
 // Aufdrehen käme also ohnehin nicht an — der User dreht selbst auf.
+let audioWs = null;         // WebSocket-Instanz
+let audioCtx = null;        // AudioContext (lazy)
+let audioGain = null;       // GainNode = die Lautstärke
+let audioOn = false;        // will der User Ton?
 async function audioAvailable() {
   if (!state.selected) return false;
   try {
@@ -609,20 +624,127 @@ function audioEnable(hasAudio) {
   $("audio-vol").disabled = !hasAudio;
 }
 
-$("btn-audio-on").onclick = () => {
-  const vid = $("hls");
-  vid.muted = !vid.muted;
-  $("btn-audio-on").textContent = vid.muted ? "🔇" : "🔊";
+// --- WebSocket-Echtzeit-Audio ----------------------------------------
+// Roh-PCM kommt als Binär-Frames; der erste Frame ist ein JSON-Header mit
+// dem Format. Der Browser braucht dafür KEINE Decoder-Bibliothek
+// (Web Audio API nimmt s16le direkt).
+const audioState = {
+  ws: null, ctx: null, gain: null, want: false, fmt: null,
+};
+
+function audioWsUrl() {
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  return `${proto}//${location.host}/api/cameras/${state.selected}/audio`;
+}
+
+async function audioStart() {
+  if (audioState.ws) return;                     // läuft schon
+  if (!state.selected) return;
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) {
+    alert("Web Audio API nicht verfügbar (Browser zu alt)");
+    return;
+  }
+  // AudioContext MUSS aus einem User-Gesten-Kontext entstehen — sonst
+  // bleibt er "suspended" (genau die Autoplay-Policy). Der Klick auf 🔊
+  // ist diese Geste; hier läuft also schon innerhalb davon.
+  if (!audioState.ctx) {
+    audioState.ctx = new AudioCtx({ sampleRate: 48000 });
+    audioState.gain = audioState.ctx.createGain();
+    audioState.gain.connect(audioState.ctx.destination);
+  }
+  // Laufende Vergangenheit abbrechen (Kamerawechsel).
+  audioStop();
+
+  const ws = new WebSocket(audioWsUrl());
+  ws.binaryType = "arraybuffer";
+  audioState.ws = ws;
+
+  let naechsterStart = 0;      // wann der nächste Block abgespielt wird
+  ws.onopen = () => console.log("[audio] WS offen");
+  ws.onmessage = (ev) => {
+    // Erster Frame: JSON-Header mit dem Format
+    if (typeof ev.data === "string") {
+      try { audioState.fmt = JSON.parse(ev.data); }
+      catch { audioState.fmt = null; }
+      return;
+    }
+    if (ev.data.byteLength < 4) return;      // kein sinnvoller PCM-Block
+    const pcm = new Int16Array(ev.data);
+    // s16le → Float32 umrechnen (Web Audio erwartet -1..1)
+    const buf = audioState.ctx.createBuffer(1, pcm.length,
+                                            audioState.ctx.sampleRate);
+    const kanal = buf.getChannelData(0);
+    for (let i = 0; i < pcm.length; i++) kanal[i] = pcm[i] / 32768;
+    // Zeitliche Staffelung: Blöcke nahtlos aneinanderreihen statt
+    // start()-Chaos (das würde knacken). 
+    const jetzt = audioState.ctx.currentTime;
+    const start = Math.max(jetzt, naechsterStart);
+    const src = audioState.ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(audioState.gain);
+    src.start(start);
+    naechsterStart = start + buf.duration;
+  };
+  ws.onerror = (e) => console.warn("[audio] WS-Fehler", e);
+  ws.onclose = () => {
+    console.log("[audio] WS zu");
+    if (audioState.ws === ws) audioState.ws = null;
+    if (audioOn) audioEnableBtn(false);       // Controls aus, Ton ist weg
+  };
+}
+
+function audioStop() {
+  if (audioState.ws) {
+    try { audioState.ws.close(); } catch {}
+    audioState.ws = null;
+  }
+}
+
+function audioEnableBtn(on) {
+  audioOn = on;
+  const btn = $("btn-audio-on");
+  if (!btn) return;
+  btn.textContent = on ? "🔊" : "🔇";
+  if (audioState.gain && audioState.ctx) {
+    const vol = Number($("audio-vol").value || 100) / 100;
+    // gain 0 statt ctx.suspend(): suspend würde laufende Blöcke killen und
+    // beim Resume knacken. Gain 0 ist ein sanfter Stopp.
+    audioState.gain.gain.setTargetAtTime(on ? vol : 0,
+                                         audioState.ctx.currentTime, 0.02);
+  }
+}
+
+$("btn-audio-on").onclick = async () => {
+  const an = !audioOn;
+  if (an) {
+    // Erst prüfen ob die Kamera überhaupt Ton liefert — sonst würde
+    // würde Mike auf einen toten Pfad starren.
+    if (!(await audioAvailable())) {
+      alert("Diese Kamera liefert kein Audio (video-only).");
+      return;
+    }
+    audioEnableBtn(true);
+    if (audioState.ctx && audioState.ctx.state === "suspended") {
+      await audioState.ctx.resume();
+    }
+    audioStart();
+  } else {
+    audioEnableBtn(false);
+    audioStop();
+  }
 };
 
 $("audio-vol").oninput = (e) => {
-  const vid = $("hls");
-  vid.volume = Number(e.target.value) / 100;
+  const vol = Number(e.target.value) / 100;
+  if (audioState.gain && audioState.ctx) {
+    audioState.gain.gain.setTargetAtTime(audioOn ? vol : 0,
+                                         audioState.ctx.currentTime, 0.02);
+  }
   // Aus Stumm beim Aufdrehen mitnehmen — sonst schiebt der User den Regler
   // hoch und hört nichts (verwirrendster Fehler überhaupt).
-  if (vid.muted && vid.volume > 0) {
-    vid.muted = false;
-    $("btn-audio-on").textContent = "🔊";
+  if (!audioOn && vol > 0 && audioState.ws) {
+    audioEnableBtn(true);
   }
 };
 
