@@ -664,6 +664,36 @@ ist eine fragmentierte Raw-Pipeline statt Container-Format — klein.
 | Block-Intervall | median 86 ms |
 | Aufräumen nach Disconnect | ✅ ffmpeg weg, 0 Clients |
 
+### Browser-Beweis (echter Chrome, 12.11. ~04:40 — 8/8 grün)
+
+Der Python-Client-Test bewies nur das Protokoll. Die **UI-Verdrahtung**
+(Button → WebSocket → Web Audio API) wurde noch nie live verifiziert —
+diese Lücke ist jetzt geschlossen:
+
+```
+Zaehler (window.WebSocket gepatcht, jeder Binär-Frame mitgezählt):
+  frames:  110        bytes: 1.056.000
+  opened:  1          host:  ws://…/api/cameras/macrovideo59/audio
+  erstes PCM-Frame: 2.759 ms nach WS-Start
+  effektive Rate:  941 kbit/s (768 = Echtzeit)
+  AudioContext: state=running, currentTime=11.8s
+```
+
+Geprüft und grün: Buttons nur bei echtem Ton frei · HLS-`<video>` bleibt
+`muted` (kein Doppel-Ton) · WS öffnet · Format-Header kommt an ·
+**Binär-PCM kommt an** · AudioContext läuft · Gain folgt dem Regler ·
+Aus-Klick schließt den WS · Kamerawechsel bricht den alten WS ab ·
+kitest (video-only) hat die Buttons gesperrt · kein ffmpeg-Waise ·
+keine JS-Fehler.
+
+> **Selbstkorrektur zum Methodischen:** Der erste E2E-Lauf hatte
+> 2 FAILs („0 Binär-Frames") — obwohl im **selben** Lauf der Format-Header
+> über `ws.onmessage` ankam. Das war mein Playwright-Hook
+> (falsches Callback-Signature), nicht die App. Ein grüner Nachbar im
+> selben Lauf war der Schlüssel — sonst hätte ich einen Bug gesucht, der
+> nie existierte. Robuster Zähler: `window.WebSocket` vor dem Laden
+> patchen, Player-State-unabhängig.
+
 ### 🔴 Die ehrliche Einschränkung: Startlatenz 1,9–3,7s
 
 Mein Spike vom Vorabend behauptete 0,24s erste Byte — das stimmte nur für
