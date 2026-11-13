@@ -116,6 +116,7 @@ start() {
   setsid nohup ffmpeg -hide_banner -loglevel error \
     -re -loop 1 -i "$IMG" \
     -c:v libx264 -preset ultrafast -tune zerolatency \
+    -threads 2 \
     -g 15 -keyint_min 15 -sc_threshold 0 \
     -pix_fmt yuv420p -r 15 \
     -f rtsp -rtsp_transport tcp \
@@ -133,6 +134,8 @@ start() {
   echo "  Quelle : $IMG (geloopt)"
   echo "  Ziel   : $RTSP"
   echo "  GOP    : IDR jede 1 s (-g 15 -keyint_min 15 -sc_threshold 0)"
+  echo "  Threads: 2 (13.11.: ein statisches Testbild braucht keinen
+           Default-Thread-Pool; 24 Threads kosteten ~20% CPU last)"
   echo "  Log    : $LOG"
 }
 
@@ -181,6 +184,7 @@ supervise() {
   exec ffmpeg -hide_banner -loglevel error \
     -re -loop 1 -i "$IMG" \
     -c:v libx264 -preset ultrafast -tune zerolatency \
+    -threads 2 \
     -g 15 -keyint_min 15 -sc_threshold 0 \
     -pix_fmt yuv420p -r 15 \
     -f rtsp -rtsp_transport tcp \
