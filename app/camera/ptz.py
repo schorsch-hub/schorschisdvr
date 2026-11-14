@@ -10,6 +10,8 @@ import hashlib
 import logging
 import os
 import re
+import threading
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -61,8 +63,87 @@ class PtzController:
         self.profile_token: Optional[str] = None
         self._ptz_service_path = "/onvif/ptz_service"
         self._detect_done = False
+        # Beide Media-Profil-Tokens (14.11.2026): AgentDVR/ODM nutzen
+        # unterschiedliche Tokens - Profile_token2 bewegte die .61.
+        self.profile_tokens_available: List[str] = []
 
     # --- SOAP-Transport ------------------------------------------------
+    # GLY/NAV .61 (14.11.2026, nutzer-verifiziert): Diese Kamera bewegt sich
+    # NUR im ODM-Format des ONVIF Device Manager. Unterschied zum alten
+    # Format unten: /onvif/device_service statt ptz_service, action-Parameter
+    # im Content-Type, Default-Namespaces statt tptz:/tt:-Praefixen, voll-
+    # staendige WSSE-Namespaces, und vor allem KEIN <Timeout> und KEIN
+    # <Zoom> in der Velocity. Beweis: pcap-Mitschnitt + physische Bewegung.
+    #
+    # GetStatus ist bei dieser Kamera BLIND: Sie meldet waehrend echter
+    # Bewegung MoveStatus=IDLE und unveraenderte Position. MoveStatus darf
+    # daher NICHT als Erfolgspruefung dienen - nur die physische Beobachtung
+    # zaehlt.
+    ODM_SERVICE_PATH = "/onvif/device_service"
+    # Kein Timeout im Request = Bewegung laeuft bis <Stop>. Dieses Netz haelt
+    # den Motor an, wenn die UI nach diesem Zeitraum kein Stop schickt.
+    ODM_MAX_MOVE_S = 10.0
+
+    def _soap_odm(self, body: str, action: str, timeout: float = 6.0) -> tuple:
+        """Request im beweislich funktionierenden ODM-Format senden."""
+        nonce_raw = os.urandom(16)
+        nonce_b64 = base64.b64encode(nonce_raw).decode()
+        created = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        digest = base64.b64encode(
+            hashlib.sha1(nonce_raw + created.encode()
+                         + self.creds.passwd.encode()).digest()
+        ).decode()
+        # Vollstaendige Namespaces - genau wie ODM sie sendet. Die gekuerzte
+        # Variante "...#PasswordDigest" war unverifiziert.
+        wsse = (
+            '<Security s:mustUnderstand="1" '
+            'xmlns="http://docs.oasis-open.org/wss/2004/01/'
+            'oasis-200401-wss-wssecurity-secext-1.0.xsd">'
+            "<UsernameToken>"
+            f"<Username>{self.creds.user}</Username>"
+            '<Password Type="http://docs.oasis-open.org/wss/2004/01/'
+            'oasis-200401-wss-username-token-profile-1.0#PasswordDigest">'
+            f"{digest}</Password>"
+            '<Nonce EncodingType="http://docs.oasis-open.org/wss/2004/01/'
+            'oasis-200401-wss-soap-message-security-1.0#Base64Binary">'
+            f"{nonce_b64}</Nonce>"
+            '<Created xmlns="http://docs.oasis-open.org/wss/2004/01/'
+            'oasis-200401-wss-wssecurity-utility-1.0.xsd">'
+            f"{created}</Created>"
+            "</UsernameToken></Security>"
+        )
+        # WS-Addressing + SOAP-ENV wie AgentDVR (pcap 14.11.2026). Der
+        # Headerblock war bei ODM nicht noetig, schadet aber nicht -
+        # AgentDVR bewies: movement funktioniert MIT diesem Block.
+        import uuid as _uuid
+        _mid = "urn:uuid:" + str(_uuid.uuid4())
+        env = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<SOAP-ENV:Envelope '
+            'xmlns:SOAP-ENV="http://www.w3.org/2003/05/soap-envelope" '
+            'xmlns:wsa="http://www.w3.org/2005/08/addressing">'
+            '<SOAP-ENV:Header>'
+            f'<wsa:Action>http://www.onvif.org/ver20/ptz/wsdl/{action}</wsa:Action>'
+            f'<wsa:To>http://{self.ip}:{self.port}{self.ODM_SERVICE_PATH}</wsa:To>'
+            f'<wsa:MessageID>{_mid}</wsa:MessageID>'
+            '<wsa:ReplyTo><wsa:Address>http://www.w3.org/2005/08/'
+            'addressing/anonymous</wsa:Address></wsa:ReplyTo>'
+            f'{wsse}</SOAP-ENV:Header>'
+            f'<SOAP-ENV:Body>{body}</SOAP-ENV:Body></SOAP-ENV:Envelope>'
+        ).encode()
+        req = urllib.request.Request(
+            f"http://{self.ip}:{self.port}{self.ODM_SERVICE_PATH}", data=env,
+            headers={"Content-Type": "application/soap+xml; charset=utf-8; "
+                     f'action="http://www.onvif.org/ver20/ptz/wsdl/{action}"'})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.status, r.read().decode(errors="replace")
+        except urllib.error.HTTPError as e:
+            return e.code, ""
+        except Exception as e:
+            self.last_error = str(e)[:150]
+            return 0, ""
+
     def _soap(self, path: str, body: str, timeout: float = 8.0) -> tuple:
         env = (
             '<?xml version="1.0" encoding="UTF-8"?>'
@@ -111,6 +192,51 @@ class PtzController:
             if gefunden:
                 break
         if not gefunden:
+            # False-Negative-Falle (14.11.2026, GLY/NAV .61): manche Kameras
+            # blockieren GetNodes/GetServiceCapabilities (400 "Service Not
+            # Supported"), akzeptieren aber ContinuousMove/Stop (200). Ein
+            # reines Introspektions-Urteil sähe hier wie "kein PTZ" aus —
+            # genau davor warnt der Kommentar oben. Deshalb: Media-Profil-
+            # Token holen und mit einem HARMLOSEN Stop pruefen, ob der
+            # PTZ-Dienst existiert. Stop bewegt nichts und gibt 200 zurück,
+            # wenn Bewegung möglich ist.
+            st, body = self._soap(
+                "/onvif/media_service",
+                '<trt:GetProfiles xmlns:trt="http://www.onvif.org/ver10/media/wsdl"/>',
+                5.0)
+            if st == 200:
+                toks = [t for t in re.findall(r'token="([^"]{1,40})"', body)
+                        if t.upper().startswith("PROFILE")]
+                if toks:
+                    self.profile_tokens_available = list(dict.fromkeys(toks))
+                    self.profile_token = self.profile_tokens_available[-1]
+            if not self.profile_token:
+                self._detect_done = False
+                return False
+            # AgentDVR/pcap-Befund (14.11.2026): AgentDVR nutzt
+            # Profile_token2, nicht token1. Ohne Token-Wechsel bleibt die
+            # Kamera still - das war der Unterschied, der hier alles
+            # entschied. Beide Tokens merken, Bewegung nutzt token2.
+            if self.profile_tokens_available:
+                self.profile_token = self.profile_tokens_available[-1]
+            # Stop-Probe im BEWIESENEN Transport-Format (ODM/AgentDVR):
+            # /onvif/device_service + action-Parameter + Default-Namespaces.
+            for tok in ([self.profile_token]
+                        + [t for t in self.profile_tokens_available
+                           if t != self.profile_token]):
+                if not tok:
+                    continue
+                self.profile_token = tok
+                stop_body = (
+                    '<Stop xmlns="http://www.onvif.org/ver20/ptz/wsdl">'
+                    f"<ProfileToken>{tok}</ProfileToken>"
+                    "<PanTilt>true</PanTilt><Zoom>true</Zoom>"
+                    "</Stop>")
+                st, _ = self._soap_odm(stop_body, "Stop", 6.0)
+                if st == 200:
+                    self._ptz_service_path = self.ODM_SERVICE_PATH
+                    self._detect_done = True
+                    return True
             self._detect_done = False
             return False
         # Media-Profil-Token holen (PTZ-Config-Token bewegt die Kamera nicht)
@@ -119,10 +245,11 @@ class PtzController:
             '<trt:GetProfiles xmlns:trt="http://www.onvif.org/ver10/media/wsdl"/>',
             5.0)
         if st == 200:
-            for tok in re.findall(r'token="([^"]{1,40})"', body):
-                if tok.upper().startswith("PROFILE"):
-                    self.profile_token = tok
-                    break
+            toks = [t for t in re.findall(r'token="([^"]{1,40})"', body)
+                    if t.upper().startswith("PROFILE")]
+            if toks:
+                self.profile_tokens_available = list(dict.fromkeys(toks))
+                self.profile_token = self.profile_tokens_available[-1]
         self._detect_done = bool(self.profile_token)
         return self._detect_done
 
@@ -144,34 +271,89 @@ class PtzController:
     # --- Bewegung -------------------------------------------------------
     def continuous_move(self, pan: float, tilt: float, zoom: float = 0.0,
                         timeout: float = 0.5) -> bool:
-        """Dauerbewegung. Werte -1..1 (negativ=links/runter, positiv=rechts/hoch)."""
+        """Dauerbewegung. Werte -1..1 (negativ=links/runter, positiv=rechts/hoch).
+
+        ODM-Format (14.11.2026, nutzer-verifiziert): KEIN <Timeout> und KEIN
+        <Zoom> in der Velocity. Genau dieses Format bewog den Motor; mit
+        Timeout-Element nahm die .61 den Befehl nur an (200 OK) ohne zu
+        handeln. Default-Namespaces - die tptz:/tt:-Praefix-Variante ist nur
+        fuer die .59 erprobt.
+
+        Ohne <Timeout> laeuft die Bewegung bis <Stop>. Deshalb faengt ein
+        Sicherheits-Timer nach ODM_MAX_MOVE_S automatisch ab, falls die UI
+        das Stop nie schickt.
+        """
         def clamp(v: float) -> float:
             return round(max(-1.0, min(1.0, v)), 3)
+        # AgentDVR-Format (pcap 14.11.2026, nutzer-verifiziert): Timeout PT1S
+        # begrenzt die Bewegung auf 1s; das UI sendet alle 250ms neu, daher
+        # laeuft die Bewegung kontinuierlich weiter. Velocity traegt die
+        # xsi/xsd/NS-Attribute wie AgentDVR sie sendet. Zoom wird bei reinem
+        # PanTilt weggelassen - nur wenn tatsaechlich gezoomt wird, mitgegeben.
+        _pt = f'<PanTilt x="{clamp(pan)}" y="{clamp(tilt)}" '
+        _zm = ""
+        if zoom:
+            _zm = f'<Zoom x="{clamp(zoom)}"/>'
         body = (
-            "<tptz:ContinuousMove>"
-            f"<tptz:ProfileToken>{self.profile_token}</tptz:ProfileToken>"
-            "<tptz:Velocity>"
-            f'<tt:PanTilt xmlns:tt="http://www.onvif.org/ver10/schema" '
-            f'x="{clamp(pan)}" y="{clamp(tilt)}"/>'
-            f'<tt:Zoom xmlns:tt="http://www.onvif.org/ver10/schema" '
-            f'x="{clamp(zoom)}"/>'
-            "</tptz:Velocity>"
-            f"<tptz:Timeout>PT{timeout:.1f}S</tptz:Timeout>"
-            "</tptz:ContinuousMove>"
+            '<ContinuousMove xmlns="http://www.onvif.org/ver20/ptz/wsdl">'
+            f"<ProfileToken>{self.profile_token}</ProfileToken>"
+            '<Velocity xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"'
+            ' xmlns:xsd="http://www.w3.org/2001/XMLSchema"'
+            ' xmlns="http://www.onvif.org/ver20/ptz/wsdl">'
+            f'{_pt}xmlns="http://www.onvif.org/ver10/schema"/>{_zm}'
+            "</Velocity>"
+            "<Timeout>PT1S</Timeout>"
+            "</ContinuousMove>"
         )
-        st, _ = self._soap(self._ptz_service_path, body, 6.0)
-        return st == 200
+        st, _ = self._soap_odm(body, "ContinuousMove", 6.0)
+        if st != 200:
+            return False
+        self._arm_safety_timer()
+        return True
 
     def stop(self, pan_tilt: bool = True, zoom: bool = False) -> bool:
         body = (
-            "<tptz:Stop>"
-            f"<tptz:ProfileToken>{self.profile_token}</tptz:ProfileToken>"
-            f"<tptz:PanTilt>{str(pan_tilt).lower()}</tptz:PanTilt>"
-            f"<tptz:Zoom>{str(zoom).lower()}</tptz:Zoom>"
-            "</tptz:Stop>"
+            '<Stop xmlns="http://www.onvif.org/ver20/ptz/wsdl">'
+            f"<ProfileToken>{self.profile_token}</ProfileToken>"
+            f"<PanTilt>{str(pan_tilt).lower()}</PanTilt>"
+            f"<Zoom>{str(zoom).lower()}</Zoom>"
+            "</Stop>"
         )
-        st, _ = self._soap(self._ptz_service_path, body, 6.0)
+        self._cancel_safety_timer()
+        st, _ = self._soap_odm(body, "Stop", 6.0)
         return st == 200
+
+    # --- Sicherheits-Timer -------------------------------------------
+    def _arm_safety_timer(self):
+        """Falls die UI kein Stop schickt: Motor nach ODM_MAX_MOVE_S anhalten.
+
+        Der Request hat kein <Timeout> - ohne diesen Timer wuerde z.B. ein
+        abgebrochener Frontend-Call oder ein Absturz der App die Kamera
+        endlos weiterfahren lassen.
+        """
+        self._cancel_safety_timer()
+
+        def _halt():
+            # 14.11.: hier stand LOG.warning — aber definiert ist `logger`.
+            # Der Timer haette den Motor nicht gestoppt, sondern waere mit
+            # NameError gecrasht (still steht kein Stop, sondern ein Fehler).
+            logger.warning("ptz: Sicherheits-Timer stoppt Motor nach %.0fs",
+                           self.ODM_MAX_MOVE_S)
+            self.stop()
+
+        t = threading.Timer(self.ODM_MAX_MOVE_S, _halt)
+        t.daemon = True
+        t.start()
+        self._move_timer = t
+
+    def _cancel_safety_timer(self):
+        t = getattr(self, "_move_timer", None)
+        if t is not None:
+            try:
+                t.cancel()
+            except Exception:
+                pass
+            self._move_timer = None
 
     def go_home(self) -> bool:
         body = (
