@@ -544,9 +544,65 @@ Media/StreamUri. **Kein PTZ-Service.**
    wie bei den ffmpeg-Spawns. Auf der .59 fiel das nicht auf: ihre URL
    lautet `rtsp://admin:@…` — leeres Passwort, das ohnehin prüft.
 
-**Status:** .59 → `supported:true` (stabil). .61 → `supported:false`
-(konsistent über 3 Abfragen, kein Flap). Falls die .61 PTZ kann, muss es
-über die Hersteller-App gehen, nicht über ONVIF.
+**Status (KORRIGIERT 14.11. ~20:34):** .59 → `supported:true` (stabil).
+.61 → **`supported:true` — die Kamera bewegt sich.** Alles unten im
+Durchbruch-Abschnitt; das `supported:false` vom 12./13.11. war richtig
+gemessen, aber auf dem falschen Weg (tptz:/tt:-Format statt ODM).
+
+---
+
+## 🎉 DURCHBRUCH: PTZ auf der .61 FUNKTIONIERT (14.11. ~20:34)
+
+**Mikes Bestätigung nach dem Live-Test: „ja hat sich bewegt”.**
+
+### Was geschehen ist
+
+AgentZero (REA) hatte `camera/ptz.py` gepatcht; ich habe den Patch
+committet (`aa0b2dc`) und beim Peer-Review einen echten Bug darin gefixt.
+Danach der Live-Test: `POST /ptz/move` mit `{"pan":0.3}`, gefolgt von
+`POST /ptz/stop` — beides `{"ok":true}` — und **Mike hat die physische
+Bewegung bestätigt.**
+
+### Warum meine Diagnose vom 12./13.11. falsch war
+
+Ich hatte mit fünf unabhängigen Instanzen „kein ONVIF-PTZ” geschlossen.
+Jede einzelne Messung war korrekt — aber alle nutzten das
+`tptz:`/`tt:-Prefix-Format sowie `/onvif/ptz_service` als Pfad. Die .61
+bewegt sich ausschliesslich im **ODM-Format des ONVIF Device Managers**:
+
+| Aspekt | mein Format (scheiterte) | ODM-Format (funktioniert) |
+|---|---|---|
+| Pfad | `/onvif/ptz_service` | **`/onvif/device_service`** |
+| Namespaces | `tptz:`/`tt:-Prefixe` | **Default-Namespaces** |
+| Content-Type | `application/soap+xml` | **+ `action=`-Parameter** |
+| WSSE | gekürzte URIs (`…#PasswordDigest`) | **vollständige Namespaces** |
+| Zoom | immer mitgeschickt (auch `x=0`) | **nur bei echtem Zoom** |
+| Profil-Token | `Profile_token1` (erstes) | **`Profile_token2` (letztes)** |
+| Addressing | keiner | **WS-Addressing-Header** (wie AgentDVR) |
+
+**Zeitliche Staffelung (der subtilste Teil):** Jede einzelne Bewegung
+trägt `<Timeout>PT1S</Timeout>`; das UI sendet alle 250 ms neu, dadurch
+läuft die Bewegung kontinuierlich. Während der Entwicklung war ein
+längeres Timeout-Element die Falle: Damit nahm die .61 den Befehl nur an
+(200 OK) **ohne zu handeln**.
+
+### Code-Fund nebenbei (beim Peer-Review meines eigenen Commits)
+
+Der Sicherheits-Timer (`_arm_safety_timer`, 10-s-Deckel für den Fall, dass
+das UI nach einem Abbruch kein Stop mehr schickt) rief `LOG.warning` —
+definiert ist aber `logger`. Bewiesen: statisch per AST **und** runtime
+gegen die Datei (Traceback zeigte `NameError`). Vor meinem Deploy waren
+**4 echte NameErrors** im App-Log (19:25–19:27, aus AgentZeros Vortest);
+seit dem Deploy (20:07) **0**. Fix committet in `aa0b2dc`.
+
+### Stand
+
+- .61 → `supported:true`, physische Bewegung **durch Mike bestätigt**
+- .59 → `supported:true` (stabil, keine Regression durch den Patch)
+- Commits: `662c44f` (PPPP-Modul + REA-Evidence), `aa0b2dc` (ODM + Fix)
+- Methodik: Ein `200 OK` dieser Kamera beweist **nichts** — nur physische
+  Beobachtung zählt. Für künftige PTZ-Tests an der .61 gilt: immer
+  physische Bestätigung einholen.
 
 ---
 
