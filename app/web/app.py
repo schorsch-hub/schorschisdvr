@@ -84,11 +84,16 @@ def load_config() -> list:
                 data if isinstance(data, list) else [])
             # Token-Refresh-Felder (11.11.): Defaults ergaenzen, damit ältere
             # Configs ohne diese Felder weiterhin laden (idempotent).
+            # enabled/streams (15.11.): Kamera-Dialog — Default enabled=True,
+            # ältere Configs verhalten sich weiter wie bisher.
             for entry in cameras:
                 entry.setdefault("token_ip", None)
                 entry.setdefault("token_port", 8899)
                 entry.setdefault("token_cred_file", None)
                 entry.setdefault("rtsp_transport", "tcp")
+                entry.setdefault("enabled", True)
+                if not isinstance(entry.get("streams"), list):
+                    entry["streams"] = []
             return cameras
         except Exception as exc:
             logger.error("Config nicht lesbar (%s): %s", CONFIG_PATH, exc)
@@ -116,6 +121,10 @@ def camera_config(cam) -> dict:
         entry["token_cred_file"] = cam.token_cred_file
     # Transport immer mitschreiben (kurz, und macht Migrationen explizit)
     entry["rtsp_transport"] = cam.rtsp_transport or "tcp"
+    # Power + Streams (15.11.): Persistenz für den Kamera-Dialog.
+    entry["enabled"] = bool(cam.enabled)
+    if cam.streams:
+        entry["streams"] = cam.streams
     return entry
 
 
@@ -187,8 +196,20 @@ async def lifespan(app: FastAPI):
                            entry["rtsp_url"],
                            token_ip=t_ip, token_port=t_port,
                            token_cred_file=t_cred,
-                           rtsp_transport=t_trans)
-        logger.info("Kamera geladen: %s", entry.get("name", entry["id"]))
+                           rtsp_transport=t_trans,
+                           enabled=bool(entry.get("enabled", True)),
+                           streams=entry.get("streams") or [])
+        logger.info("Kamera geladen: %s (enabled=%s)",
+                    entry.get("name", entry["id"]),
+                    bool(entry.get("enabled", True)))
+    # Autostart (15.11.): nur enabled-Kameras starten ihren MJPEG-Kanal —
+    # der Power-Schalter im Kamera-Dialog wirkt damit über Neustarts.
+    for cam in manager.list_cameras():
+        if cam.enabled:
+            try:
+                await manager.start_mjpeg(cam.id)
+            except Exception as exc:
+                logger.warning("Autostart %s fehlgeschlagen: %s", cam.id, exc)
     storage_mgr.start()  # Auto-Cleanup mit Retention-Policy
     yield
     await manager.stop_all()
@@ -323,6 +344,179 @@ async def probe_camera(cam_id: str):
         "bitrate_kbps": info.bitrate_kbps,
         "has_audio": info.has_audio,
     }
+
+
+# ------------------------------------------------------------------ Power
+# Kamera ein-/ausschalten (15.11., Mikes Wunsch, v2 nach Rollback).
+# "Ein"  = enabled-Flag + MJPEG starten (Viewer-Kanal).
+# "Aus"  = Flag löschen + MJPEG/HLS/Motion/KI/Rolling stoppen — keine
+#          Waisen-ffmpeg. Zustand wird persistiert und wirkt als Autostart-
+#          Entscheidung beim nächsten App-Start.
+
+def _persist_cameras() -> None:
+    """Kamera-Liste in die Config schreiben.
+
+    Bewusst SYNC (Lektion aus v1): als async def + Aufruf ohne await lief
+    die Coroutine nie und die Config wurde still nicht geschrieben.
+    save_config ist eine Datei-Operation, kein I/O-Await nötig.
+    """
+    save_config([camera_config(c) for c in manager.list_cameras()])
+
+
+@app.post("/api/cameras/{cam_id}/power")
+async def camera_power(cam_id: str, payload: dict):
+    cam = manager.get_camera(cam_id)
+    if not cam:
+        raise HTTPException(404, "Kamera nicht gefunden")
+    enabled = bool(payload.get("enabled"))
+    cam.enabled = enabled
+    if enabled:
+        ok = await manager.start_mjpeg(cam_id)
+        if not ok:
+            logger.warning("Power ON %s: MJPEG-Start fehlgeschlagen", cam.name)
+    else:
+        await manager.stop_mjpeg(cam_id)
+        await manager.stop_hls(cam_id)
+        await motion.stop(cam_id)
+        await yolo_mgr.stop(cam_id)
+        await recorder.stop_rolling(cam_id)
+    _persist_cameras()
+    return {"ok": True, "enabled": enabled, "state": cam.state.value}
+
+
+# ------------------------------------------------------------------ Streams
+# Verfügbare Videostreams (15.11., v2): Auswahlbox im Kamera-Dialog.
+
+# Substream-Kandidaten: hängen an derselben IP wie der Hauptstream.
+SUBSTREAM_CANDIDATES = [
+    "/Streaming/Channels/102",               # Hikvision Substream
+    "/Streaming/Channels/101",               # Hikvision Mainstream (Fallback)
+    "/cam/realmonitor?channel=1&subtype=1",   # Dahua Substream
+    "/cam/realmonitor?channel=1&subtype=0",   # Dahua Mainstream (Fallback)
+    "/live/ch00_1",                           # macro-video / NoName Substream
+    "/live/ch0",                              # macro-video (Fallback)
+    "/stream2",                               # generisch Substream
+    "/sub",                                   # generisch Substream
+]
+
+
+async def _probe_stream_variant(cam, path: str) -> Optional[dict]:
+    """Eine Stream-Variante per ffprobe prüfen (Kamera-Creds inklusive)."""
+    url = cam.rtsp_url or ""
+    m = re.match(r"rtsp://(?:([^/@]+)@)?([^/:]+)(?::(\d+))?(/.*)?$", url)
+    if not m:
+        return None
+    creds, host, port, _ = m.groups()
+    variant_url = (f"rtsp://{creds + '@' if creds else ''}{host}"
+                   f"{':' + port if port else ''}{path}")
+    args = ["ffprobe", "-v", "error"] + rtsp_args(cam) + [
+        "-analyzeduration", "1000000", "-probesize", "1000000",
+        "-show_entries", "stream=codec_type,width,height",
+        "-of", "csv=p=0", "-timeout", "8000000",
+        variant_url]
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *args, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL)
+        out, _ = await asyncio.wait_for(proc.communicate(), 12.0)
+        if proc.returncode != 0:
+            return None
+        for line in out.decode(errors="replace").splitlines():
+            if line.startswith("video"):
+                return {"url": variant_url, "path": path, "info": line[:80]}
+    except Exception:
+        return None
+    return None
+
+
+@app.get("/api/cameras/{cam_id}/streams")
+async def list_streams(cam_id: str):
+    """Gemerkte Streams der Kamera (aus der Config) — schnell."""
+    cam = manager.get_camera(cam_id)
+    if not cam:
+        raise HTTPException(404, "Kamera nicht gefunden")
+    return {"id": cam_id, "streams": cam.streams or []}
+
+
+@app.post("/api/cameras/{cam_id}/streams/discover")
+async def discover_streams(cam_id: str):
+    """Verfügbare Streams suchen (echte ffprobe-Läufe, dauert Sekunden).
+
+    Prüft den konfigurierten Hauptstream + Substream-Kandidaten parallel.
+    Gefundene werden an der Kamera gemerkt (persistiert).
+    """
+    cam = manager.get_camera(cam_id)
+    if not cam:
+        raise HTTPException(404, "Kamera nicht gefunden")
+    gefunden: List[dict] = []
+    try:
+        info = await probe_stream(rtsp_url_with_creds(cam))
+        if info.width:
+            gefunden.append({
+                "label": "Hauptstream",
+                "url": cam.rtsp_url,
+                "path": None,
+                "info": f"{info.width}x{info.height} {info.codec}",
+            })
+    except Exception:
+        pass
+
+    sem = asyncio.Semaphore(4)
+
+    async def _eins(pfad: str):
+        async with sem:
+            return pfad, await _probe_stream_variant(cam, pfad)
+
+    aufgaben = [asyncio.create_task(_eins(p)) for p in SUBSTREAM_CANDIDATES]
+    try:
+        for coro in asyncio.as_completed(aufgaben):
+            pfad, res = await coro
+            if res:
+                gefunden.append({
+                    "label": f"Substream ({pfad})",
+                    "url": res["url"],
+                    "path": pfad,
+                    "info": res["info"],
+                })
+    finally:
+        for t in aufgaben:
+            if not t.done():
+                t.cancel()
+    # Deduplizieren nach URL (Hauptstream kann mit Kandidat kollidieren)
+    seen = set()
+    gefunden = [s for s in gefunden
+                if not (s["url"] in seen or seen.add(s["url"]))]
+    cam.streams = gefunden
+    _persist_cameras()
+    return {"ok": True, "found": len(gefunden), "streams": gefunden}
+
+
+@app.post("/api/cameras/{cam_id}/streams/select")
+async def select_stream(cam_id: str, payload: dict):
+    """Einen gefundenen Stream als aktiven rtsp_url setzen.
+
+    Nur URLs aus der gemerkten streams-Liste werden akzeptiert — kein
+    freies Einschleusen beliebiger URLs.
+    """
+    cam = manager.get_camera(cam_id)
+    if not cam:
+        raise HTTPException(404, "Kamera nicht gefunden")
+    url = str(payload.get("url", "")).strip()
+    erlaubt = {s.get("url") for s in (cam.streams or [])}
+    erlaubt.add(cam.rtsp_url)
+    if url not in erlaubt:
+        raise HTTPException(400, "URL ist keine bekannte Stream-Variante dieser Kamera")
+    if url == cam.rtsp_url:
+        return {"ok": True, "changed": False, "rtsp_url": cam.rtsp_url}
+    war_an = cam.enabled
+    await manager.stop_mjpeg(cam_id)
+    await manager.stop_hls(cam_id)
+    cam.rtsp_url = url
+    if war_an:
+        await manager.start_mjpeg(cam_id)
+    _persist_cameras()
+    return {"ok": True, "changed": True, "rtsp_url": cam.rtsp_url,
+            "state": cam.state.value}
 
 
 @app.post("/api/cameras/{cam_id}/mjpeg/start")

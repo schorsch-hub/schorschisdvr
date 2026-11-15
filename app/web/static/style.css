@@ -139,6 +139,55 @@ h2:not(:first-child) { margin-top: 20px; }
   border-style: solid;
 }
 
+/* --- Kamera-Dialog (15.11., v2): Ein/Aus + Stream-Auswahl --- */
+.cam-panel .camdlg-power {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 4px 0 14px;
+}
+
+.camdlg-power-btn,
+.camdlg-streams button {
+  padding: 7px 14px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.camdlg-power-btn:hover:not(:disabled),
+.camdlg-streams button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.camdlg-power-btn:disabled,
+.camdlg-streams button:disabled {
+  opacity: .5;
+  cursor: wait;
+}
+
+.camdlg-streams {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.camdlg-streams select {
+  flex: 1;
+  padding: 7px 8px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
 /* --- App-Log-Panel (9.11.) --- */
 .log-controls {
   display: flex;

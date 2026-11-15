@@ -103,6 +103,11 @@ class Camera:
     # damit stabil. Pro Kamera umschaltbar via 'rtsp_transport' in der
     # Config (".61" läuft seit dem Fund per UDP).
     rtsp_transport: str = "tcp"
+    # Power + Stream-Auswahl (15.11., Mikes Wunsch): Kamera-Dialog im UI.
+    # enabled ist persistent (Autostart-Entscheid beim App-Start), streams
+    # merkt sich gefundene Alternativ-URLs für die Auswahlbox.
+    enabled: bool = True
+    streams: List[dict] = field(default_factory=list)
 
 
 def _ffmpeg_path() -> str:
@@ -339,11 +344,15 @@ class CameraManager:
     def add_camera(self, cam_id: str, name: str, rtsp_url: str,
                    token_ip: Optional[str] = None, token_port: int = 8899,
                    token_cred_file: Optional[str] = None,
-                   rtsp_transport: str = "tcp") -> Camera:
+                   rtsp_transport: str = "tcp",
+                   enabled: bool = True,
+                   streams: Optional[List[dict]] = None) -> Camera:
         cam = Camera(id=cam_id, name=name, rtsp_url=rtsp_url,
                      token_ip=token_ip, token_port=token_port,
                      token_cred_file=token_cred_file,
-                     rtsp_transport=(rtsp_transport or "tcp").lower())
+                     rtsp_transport=(rtsp_transport or "tcp").lower(),
+                     enabled=enabled,
+                     streams=list(streams or []))
         self.cameras[cam_id] = cam
         return cam
 
@@ -1385,6 +1394,7 @@ class CameraManager:
                 "hls_restart_count": self._hls_restart_counts.get(cam.id, 0),
                 "hls_error": cam.hls_error,
                 "error": cam.error,
+                "enabled": cam.enabled,
                 "info": {
                     "codec": cam.info.codec,
                     "resolution": f"{cam.info.width}x{cam.info.height}" if cam.info.width else "unbekannt",

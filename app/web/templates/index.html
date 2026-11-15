@@ -71,6 +71,23 @@
       <p class="muted small">Die ID ist der Kurzname in URL und API (z. B. <code>flur</code>). Die RTSP-URL wird beim ersten Start per ffprobe geprüft.</p>
     </div>
 
+    <!-- Kamera-Dialog (15.11., v2): Klick auf Kamera im Menü. Gleicher
+         Modal-Mechanismus wie add-panel (open/close/ESC/Backdrop). -->
+    <div class="cam-panel">
+      <h3>📷 <span id="camdlg-name">—</span> <span id="camdlg-state" class="badge">—</span></h3>
+      <div class="camdlg-power">
+        <button id="camdlg-power-btn" type="button">⏻ Einschalten</button>
+        <span class="muted small">„Aus“ stoppt alle Kanäle dieser Kamera und bleibt über Neustarts erhalten.</span>
+      </div>
+      <h4>Videostream</h4>
+      <div class="camdlg-streams">
+        <select id="camdlg-stream-select"></select>
+        <button id="camdlg-stream-apply" type="button" disabled>Übernehmen</button>
+        <button id="camdlg-stream-scan" type="button">🔍 Suchen</button>
+      </div>
+      <p id="camdlg-stream-status" class="muted small">Noch keine Streams gesucht.</p>
+    </div>
+
     <div class="ki-panel">
       <h3>KI-Objekterkennung <span id="ki-state" class="badge">inaktiv</span> <span id="ki-model-state" class="badge ok">bereit</span> <span id="ki-capacity" class="badge muted" title="Parallele KI-Instanzen">–</span></h3>
       <div class="ki-controls">
@@ -359,7 +376,10 @@ MODAL_PANELS.forEach((p) => {
 // Button mehr (der Weg ins Modal fuehrt ueber den Button im Kamera-Menue).
 // Ohne diesen Eintrag hier bekaeme es aber kein panel-modal und keinen
 // Schliessen-Knopf — also separat mit vorbereiten.
-const PANEL_VORBEREITEN = MODAL_PANELS.concat([{ cls: "add-panel" }]);
+const PANEL_VORBEREITEN = MODAL_PANELS.concat([
+  { cls: "add-panel" },
+  { cls: "cam-panel" },   // Kamera-Dialog (15.11. v2): oeffnet per Kamera-Klick
+]);
 PANEL_VORBEREITEN.forEach((p) => {
   const panel = document.querySelector("." + p.cls);
   if (!panel) return;
@@ -428,6 +448,119 @@ function closePanelModal(cls) {
     if (bd) bd.classList.remove("on");
   }
 }
+
+// --- Kamera-Dialog (15.11., v2) -----------------------------------------
+// Oeffnet per Klick auf eine Kamera im linken Menue. Verhaelt sich wie
+// "Kamera hinzufuegen": gleiches Modal (open/close/ESC/Backdrop), keine
+// eigene Leiste. Ein/Aus geht an POST /power, Streams an /streams bzw.
+// /streams/discover, Wechsel an /streams/select.
+let camdlgFor = null;
+let camdlgScanning = false;
+
+function camDialogState() {
+  const cam = state.cameras.find(c => c.id === camdlgFor);
+  if (!cam) return;
+  $("camdlg-name").textContent = cam.name;
+  const st = $("camdlg-state");
+  st.textContent = cam.enabled ? "eingeschaltet" : "ausgeschaltet";
+  st.className = "badge " + (cam.enabled ? "ok" : "muted");
+  const btn = $("camdlg-power-btn");
+  btn.textContent = cam.enabled ? "⏻ Ausschalten" : "⏻ Einschalten";
+  btn.disabled = false;
+}
+
+async function camDialogStreams() {
+  if (!camdlgFor) return;
+  const sel = $("camdlg-stream-select");
+  let streams = [];
+  try {
+    const res = await api("GET", `/api/cameras/${camdlgFor}/streams`);
+    streams = res.streams || [];
+  } catch { /* leer lassen */ }
+  const cam = state.cameras.find(c => c.id === camdlgFor);
+  const aktuell = cam ? cam.rtsp_url : null;
+  sel.innerHTML = "";
+  if (!streams.length) {
+    const o = document.createElement("option");
+    o.value = "";
+    o.textContent = "noch keine Streams gefunden — „🔍 Suchen“ nutzen";
+    sel.appendChild(o);
+    $("camdlg-stream-apply").disabled = true;
+    return;
+  }
+  $("camdlg-stream-apply").disabled = false;
+  for (const s of streams) {
+    const o = document.createElement("option");
+    o.value = s.url || "";
+    const mark = (s.url === aktuell) ? " ✓ aktuell" : "";
+    o.textContent = `${s.label || s.url}${mark}${s.info ? " — " + s.info : ""}`;
+    sel.appendChild(o);
+  }
+}
+
+function camDialogOpen(camId) {
+  camdlgFor = camId;
+  const status = $("camdlg-stream-status");
+  if (status) status.textContent = "Noch keine Streams gesucht.";
+  camDialogState();
+  camDialogStreams();
+  openPanelModal("cam-panel");
+}
+
+if ($("camdlg-power-btn")) $("camdlg-power-btn").onclick = async () => {
+  if (!camdlgFor) return;
+  const cam = state.cameras.find(c => c.id === camdlgFor);
+  if (!cam) return;
+  const btn = $("camdlg-power-btn");
+  btn.disabled = true;
+  try {
+    await api("POST", `/api/cameras/${camdlgFor}/power`,
+              { enabled: !cam.enabled });
+    cam.enabled = !cam.enabled;
+    camDialogState();
+    refresh();
+  } catch (e) {
+    alert("Power fehlgeschlagen: " + e.message);
+    btn.disabled = false;
+  }
+};
+
+if ($("camdlg-stream-apply")) $("camdlg-stream-apply").onclick = async () => {
+  const url = $("camdlg-stream-select").value;
+  if (!url || !camdlgFor) return;
+  const btn = $("camdlg-stream-apply");
+  btn.disabled = true;
+  try {
+    await api("POST", `/api/cameras/${camdlgFor}/streams/select`, { url });
+    $("camdlg-stream-status").textContent = "Stream gewechselt.";
+    refresh();
+  } catch (e) {
+    alert("Stream-Wechsel fehlgeschlagen: " + e.message);
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+if ($("camdlg-stream-scan")) $("camdlg-stream-scan").onclick = async () => {
+  if (!camdlgFor || camdlgScanning) return;
+  camdlgScanning = true;
+  const btn = $("camdlg-stream-scan");
+  const status = $("camdlg-stream-status");
+  btn.disabled = true;
+  status.textContent = "Suche läuft (echte ffprobe-Prüfung, dauert Sekunden)…";
+  try {
+    const res = await api("POST", `/api/cameras/${camdlgFor}/streams/discover`);
+    status.textContent = res.found
+      ? `${res.found} Stream(s) gefunden.`
+      : "Keine weiteren Streams gefunden.";
+  } catch (e) {
+    status.textContent = "Suche fehlgeschlagen: " + e.message;
+  } finally {
+    camdlgScanning = false;
+    btn.disabled = false;
+    await camDialogStreams();
+  }
+};
 
 function togglePanelModal(cls) {
   const panel = document.querySelector("." + cls);
@@ -546,6 +679,9 @@ function escapeHtml(s) {
 
 async function select(camId) {
   state.selected = camId;
+  // Kamera-Dialog (15.11. v2): Klick im Menue oeffnet das Fenster. bewusst
+  // try/catch — ein Dialog-Fehler darf die Auswahl/den Viewer nie blockieren.
+  try { camDialogOpen(camId); } catch (e) { console.warn("camdlg", e); }
   // Auto-Play: WIRD dieselbe Kamera mit laufendem, FRISCHEM View nochmal
   // geklickt, NICHT stoppen — sonst flackert der Stream bei jedem zweiten
   // Klick. Älter als 3 s = neu starten (Stream könnte inzwischen tot sein).
