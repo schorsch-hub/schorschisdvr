@@ -564,6 +564,14 @@ function camDlgWire() {
       await api("POST", `/api/cameras/${camdlgFor}/streams/select`, { url });
       $("camdlg-stream-status").textContent = "Stream gewechselt.";
       refresh();
+      // Autoplay (15.11., Mikes Wunsch): steht die Kamera gerade im
+      // Viewer, startet der Stream nach dem Wechsel von selbst — der
+      // Backend-Stop hatte das alte Bild ja gekillt. Merken wir uns die
+      // Ansicht (mjpeg/hls), bleibt sie erhalten, sonst MJPEG-Default.
+      if (state.selected === camdlgFor) {
+        if (viewStream && viewStream.kind === "hls") playHls();
+        else playMjpeg();
+      }
     } catch (e) {
       alert("Stream-Wechsel fehlgeschlagen: " + e.message);
     } finally {
