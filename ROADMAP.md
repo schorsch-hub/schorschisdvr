@@ -1,7 +1,14 @@
 # ROADMAP — SchorschisDVR
 
-Stand: 11. November 2026, ~04:00 — .61-E2E vollständig bewiesen
+Stand: 15. November 2026, ~02:25 — Kamera-Dialog v2 (Ein/Aus + Stream-Auswahl) live, Browser-E2E 11/11
 
+> **Neu (15.11. ~02:15):** Kamera-Dialog — Klick auf Kamera im Menü öffnet
+> Fenster mit Power-Schalter + Stream-Auswahlbox (wie add-panel). Backend:
+> `POST /power`, `GET|POST /streams(+/discover|/select)`, `enabled`+`streams`
+> in der Config, Autostart nur für enabled-Kameras. Der v1-Versuch legte
+> die UI lahm (TDZ: `$` vor Initialisierung) — v2 mit `camDlgWire()` nach
+> der $-Definition, E2E via `camdlg_e2e.py` (11/11 grün).
+>
 > **Neu (12.11. ~00:15):** PTZ-Befund zur .61 — siehe Abschnitt
 > „PTZ: .61 hat keinen PTZ-Service" unten.
 
