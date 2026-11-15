@@ -507,60 +507,69 @@ function camDialogOpen(camId) {
   openPanelModal("cam-panel");
 }
 
-if ($("camdlg-power-btn")) $("camdlg-power-btn").onclick = async () => {
-  if (!camdlgFor) return;
-  const cam = state.cameras.find(c => c.id === camdlgFor);
-  if (!cam) return;
-  const btn = $("camdlg-power-btn");
-  btn.disabled = true;
-  try {
-    await api("POST", `/api/cameras/${camdlgFor}/power`,
-              { enabled: !cam.enabled });
-    cam.enabled = !cam.enabled;
-    camDialogState();
-    refresh();
-  } catch (e) {
-    alert("Power fehlgeschlagen: " + e.message);
-    btn.disabled = false;
-  }
-};
+function camDlgWire() {
+  // Verdrahtung der Dialog-Buttons. MUSS nach der $-Definition aufgerufen
+  // werden (TDZ: "Cannot access '$' before initialization" legte in v1
+  // das GESAMTE inline-Script lahm — kein Klick-Handler, kein Stream).
+  // Guards drin: Dialog-Markup fehlt → UI bleibt trotzdem voll bedienbar.
+  const pb = $("camdlg-power-btn");
+  if (pb) pb.onclick = async () => {
+    if (!camdlgFor) return;
+    const cam = state.cameras.find(c => c.id === camdlgFor);
+    if (!cam) return;
+    const btn = $("camdlg-power-btn");
+    btn.disabled = true;
+    try {
+      await api("POST", `/api/cameras/${camdlgFor}/power`,
+                { enabled: !cam.enabled });
+      cam.enabled = !cam.enabled;
+      camDialogState();
+      refresh();
+    } catch (e) {
+      alert("Power fehlgeschlagen: " + e.message);
+      btn.disabled = false;
+    }
+  };
 
-if ($("camdlg-stream-apply")) $("camdlg-stream-apply").onclick = async () => {
-  const url = $("camdlg-stream-select").value;
-  if (!url || !camdlgFor) return;
-  const btn = $("camdlg-stream-apply");
-  btn.disabled = true;
-  try {
-    await api("POST", `/api/cameras/${camdlgFor}/streams/select`, { url });
-    $("camdlg-stream-status").textContent = "Stream gewechselt.";
-    refresh();
-  } catch (e) {
-    alert("Stream-Wechsel fehlgeschlagen: " + e.message);
-  } finally {
-    btn.disabled = false;
-  }
-};
+  const ab = $("camdlg-stream-apply");
+  if (ab) ab.onclick = async () => {
+    const url = $("camdlg-stream-select").value;
+    if (!url || !camdlgFor) return;
+    const btn = $("camdlg-stream-apply");
+    btn.disabled = true;
+    try {
+      await api("POST", `/api/cameras/${camdlgFor}/streams/select`, { url });
+      $("camdlg-stream-status").textContent = "Stream gewechselt.";
+      refresh();
+    } catch (e) {
+      alert("Stream-Wechsel fehlgeschlagen: " + e.message);
+    } finally {
+      btn.disabled = false;
+    }
+  };
 
-if ($("camdlg-stream-scan")) $("camdlg-stream-scan").onclick = async () => {
-  if (!camdlgFor || camdlgScanning) return;
-  camdlgScanning = true;
-  const btn = $("camdlg-stream-scan");
-  const status = $("camdlg-stream-status");
-  btn.disabled = true;
-  status.textContent = "Suche läuft (echte ffprobe-Prüfung, dauert Sekunden)…";
-  try {
-    const res = await api("POST", `/api/cameras/${camdlgFor}/streams/discover`);
-    status.textContent = res.found
-      ? `${res.found} Stream(s) gefunden.`
-      : "Keine weiteren Streams gefunden.";
-  } catch (e) {
-    status.textContent = "Suche fehlgeschlagen: " + e.message;
-  } finally {
-    camdlgScanning = false;
-    btn.disabled = false;
-    await camDialogStreams();
-  }
-};
+  const sb = $("camdlg-stream-scan");
+  if (sb) sb.onclick = async () => {
+    if (!camdlgFor || camdlgScanning) return;
+    camdlgScanning = true;
+    const btn = $("camdlg-stream-scan");
+    const status = $("camdlg-stream-status");
+    btn.disabled = true;
+    status.textContent = "Suche läuft (echte ffprobe-Prüfung, dauert Sekunden)…";
+    try {
+      const res = await api("POST", `/api/cameras/${camdlgFor}/streams/discover`);
+      status.textContent = res.found
+        ? `${res.found} Stream(s) gefunden.`
+        : "Keine weiteren Streams gefunden.";
+    } catch (e) {
+      status.textContent = "Suche fehlgeschlagen: " + e.message;
+    } finally {
+      camdlgScanning = false;
+      btn.disabled = false;
+      await camDialogStreams();
+    }
+  };
+}
 
 function togglePanelModal(cls) {
   const panel = document.querySelector("." + cls);
@@ -591,6 +600,7 @@ const $ = (id) => document.getElementById(id);
 // "Cannot access '$' before initialization" (TDZ) und legte damit das
 // GESAMTE inline-Script lahm (kein Klick-Handler, kein Stream).
 initStreamTouch();
+camDlgWire();   // Kamera-Dialog-Buttons (15.11., gleiche TDZ-Regel)
 
 async function api(method, url, body) {
   const res = await fetch(url, {
