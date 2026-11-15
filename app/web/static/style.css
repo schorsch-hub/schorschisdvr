@@ -955,7 +955,8 @@ button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err)
 .grid-panel,
 .storage-panel,
 .log-panel,
-.ki-panel {
+.ki-panel,
+.cam-panel {
   display: none;
 }
 
