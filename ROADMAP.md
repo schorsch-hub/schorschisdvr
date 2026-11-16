@@ -354,6 +354,29 @@ Commit: `5e0374a`.
 
 ---
 
+## ✅ Erledigt: Live-View Auflösung + FPS pro Kamera (16.11. ~20:00)
+
+**Wunsch (Mike):** Die Live-View muss nicht mit voller Auflösung und
+vollen fps laufen — am besten einstellbar.
+
+- **Backend:** `Camera.view_width`/`view_fps` (persistiert in config.json,
+  null = Global-Default `STREAM_MAX_WIDTH` bzw. volle Quellrate);
+  `GET|POST /api/cameras/{id}/view-settings` (width 160-3840, fps 0.5-60,
+  validiert). POST startet einen laufenden MJPEG-Kanal automatisch neu
+  (`restarted: true`), sonst greift es beim nächsten Start.
+- **Architektur wie `ki_fps`:** ffmpeg-Filter `fps=N` VOR `scale` in
+  `_spawn_mjpeg` — fps zuerst heißt, weniger Frames werden überhaupt
+  dekodiert; scale/Pipe profitieren mit. Derselbe Hebel wie bei der KI.
+- **UI:** Kamera-Dialog, „Live-View"-Zeile: Auflösungsstufen (Standard
+  1280 / 1920 / 1280 / 960 / 640 sparsam) + fps-Feld (leer = voll).
+- **Browser-E2E:** 640/10 gesetzt → „neu gestartet", API + config.json
+  bestätigen Persistenz, 0 JS-Fehler. Mikes eigene 960/15 danach
+  wiederhergestellt (er hatte im Dialog schon selbst eingestellt).
+
+Commit: `5d7a7d3`.
+
+---
+
 ## ✅ Erledigt: HLS-Watchdog (11.11. ~20:00–20:10)
 
 **Befund (Ausgangslage):** MJPEG hat seit 8.11. einen Watchdog (Tod /
