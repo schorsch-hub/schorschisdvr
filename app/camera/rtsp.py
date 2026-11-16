@@ -112,6 +112,12 @@ class Camera:
     # (USER=/PW=, chmod 600). Lesepriorität vor der Legacy-.glynav.env —
     # siehe camera/creds_store.py.
     cred_file: Optional[str] = None
+    # Live-View-Einstellungen (16.11., Mikes Wunsch): Auflösung + FPS des
+    # VIEW-Kanals (MJPEG), pro Kamera. Der ffmpeg-Filter senkt Dekodierung
+    # und Pipe-Last VOR dem Relay — genau wie ki_fps bei der KI. None =
+    # Global-Default (max_width) bzw. volle Quell-Framerate.
+    view_width: Optional[int] = None
+    view_fps: Optional[float] = None
 
 
 def _ffmpeg_path() -> str:
@@ -368,14 +374,18 @@ class CameraManager:
                    rtsp_transport: str = "tcp",
                    enabled: bool = True,
                    streams: Optional[List[dict]] = None,
-                   cred_file: Optional[str] = None) -> Camera:
+                   cred_file: Optional[str] = None,
+                   view_width: Optional[int] = None,
+                   view_fps: Optional[float] = None) -> Camera:
         cam = Camera(id=cam_id, name=name, rtsp_url=rtsp_url,
                      token_ip=token_ip, token_port=token_port,
                      token_cred_file=token_cred_file,
                      rtsp_transport=(rtsp_transport or "tcp").lower(),
                      enabled=enabled,
                      streams=list(streams or []),
-                     cred_file=cred_file)
+                     cred_file=cred_file,
+                     view_width=view_width,
+                     view_fps=view_fps)
         self.cameras[cam_id] = cam
         return cam
 
@@ -476,7 +486,11 @@ class CameraManager:
                 "-loglevel", "error",
             ] + rtsp_args(cam) + [
                 "-i", rtsp_url_with_creds(cam),
-                "-vf", f"scale={self.max_width}:-2",
+                # View-Filterkette (16.11.): fps zuerst (weniger Frames
+                # dekodieren heißt weniger Arbeit GANZ vorne), dann scale.
+                # cam.view_width None = Global-Default max_width.
+                "-vf", (f"fps={cam.view_fps}," if cam.view_fps else "")
+                       + f"scale={cam.view_width or self.max_width}:-2",
                 "-q:v", "5",
                 "-f", "mpjpeg",
                 "-",

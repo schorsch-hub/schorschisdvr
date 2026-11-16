@@ -99,6 +99,13 @@
         <button id="camdlg-stream-apply" type="button" disabled>Übernehmen</button>
       </div>
       <p id="camdlg-stream-status" class="muted small">Suche startet…</p>
+      <h4>Live-View</h4>
+      <div class="camdlg-streams">
+        <select id="camdlg-view-width" title="Auflösung des Live-View (MJPEG). Kleiner = weniger CPU und Bandbreite."></select>
+        <input id="camdlg-view-fps" type="number" min="1" max="60" step="1" placeholder="fps (leer = voll)" style="width:110px" title="Frames pro Sekunde im Live-View. Leer = volle Quell-Framerate.">
+        <button id="camdlg-view-apply" type="button">Übernehmen</button>
+      </div>
+      <p id="camdlg-view-status" class="muted small">Auflösung/FPS des View-Kanals. Greift beim nächsten Start (laufender Stream startet neu).</p>
     </div>
 
     <div class="ki-panel">
@@ -549,6 +556,7 @@ function camDialogOpen(camId) {
   if (status) status.textContent = "Suche startet…";
   camDialogState();
   camDialogStreams();          // sofort: gemerkte Streams zeigen
+  camDialogViewSettings();     // Auflösung/FPS in die Auswahlboxen
   openPanelModal("cam-panel");
   // Auto-Search (15.11., Mikes Wunsch): die Stream-Suche startet von
   // selbst beim Öffnen — kein Suchen-Button. camdlgScanning schützt vor
@@ -576,11 +584,36 @@ async function camDialogScan() {
   }
 }
 
+async function camDialogViewSettings() {
+  // View-Einstellungen laden (16.11.): Auflösungs-Selectbox füllen,
+  // aktuelle Werte markieren. Fehler = Felder leer, Dialog bleibt nutzbar.
+  const sel = $("camdlg-view-width");
+  const fps = $("camdlg-view-fps");
+  if (!sel) return;
+  let cur = { view_width: null, view_fps: null, default_width: 1280 };
+  try {
+    cur = await api("GET", `/api/cameras/${camdlgFor}/view-settings`);
+  } catch {}
+  // Feste Auflösungsstufen (16:9-freundlich); „Standard“ = Global-Default.
+  const stufen = [
+    [null, `Standard (${cur.default_width}px)`],
+    [1920, "1920px (voll)"],
+    [1280, "1280px"],
+    [960,  "960px"],
+    [640,  "640px (sparsam)"],
+  ];
+  sel.innerHTML = "";
+  for (const [w, label] of stufen) {
+    const o = document.createElement("option");
+    o.value = w === null ? "" : String(w);
+    o.textContent = label;
+    if ((cur.view_width || null) === w) o.selected = true;
+    sel.appendChild(o);
+  }
+  if (fps) fps.value = cur.view_fps || "";
+}
+
 function camDlgWire() {
-  // Verdrahtung der Dialog-Buttons. MUSS nach der $-Definition aufgerufen
-  // werden (TDZ: "Cannot access '$' before initialization" legte in v1
-  // das GESAMTE inline-Script lahm — kein Klick-Handler, kein Stream).
-  // Guards drin: Dialog-Markup fehlt → UI bleibt trotzdem voll bedienbar.
   const pb = $("camdlg-power-btn");
   if (pb) pb.onclick = async () => {
     if (!camdlgFor) return;
@@ -620,6 +653,30 @@ function camDlgWire() {
       }
     } catch (e) {
       alert("Stream-Wechsel fehlgeschlagen: " + e.message);
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
+  // View-Einstellungen (16.11.): Auflösung/FPS speichern + laufenden
+  // View-Kanal neu starten (Backend macht das nur, wenn er lief).
+  const vb = $("camdlg-view-apply");
+  if (vb) vb.onclick = async () => {
+    if (!camdlgFor) return;
+    const btn = $("camdlg-view-apply");
+    btn.disabled = true;
+    const st = $("camdlg-view-status");
+    try {
+      const res = await api("POST", `/api/cameras/${camdlgFor}/view-settings`, {
+        view_width: $("camdlg-view-width").value || null,
+        view_fps: $("camdlg-view-fps").value || null,
+      });
+      if (st) st.textContent = res.restarted
+        ? "Gespeichert — View-Kanal mit neuen Werten neu gestartet."
+        : "Gespeichert — greift beim nächsten Stream-Start.";
+      refresh();
+    } catch (e) {
+      if (st) st.textContent = "Fehler: " + e.message;
     } finally {
       btn.disabled = false;
     }

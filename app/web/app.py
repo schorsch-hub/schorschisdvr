@@ -101,6 +101,16 @@ def load_config() -> list:
                 if not isinstance(entry.get("streams"), list):
                     entry["streams"] = []
                 entry.setdefault("cred_file", None)
+                # View-Einstellungen (16.11.): None = Global-Default
+                # (STREAM_MAX_WIDTH) bzw. volle Quell-Framerate.
+                if entry.get("view_width") is not None:
+                    entry["view_width"] = int(entry["view_width"])
+                else:
+                    entry["view_width"] = None
+                if entry.get("view_fps") is not None:
+                    entry["view_fps"] = float(entry["view_fps"])
+                else:
+                    entry["view_fps"] = None
             return cameras
         except Exception as exc:
             logger.error("Config nicht lesbar (%s): %s", CONFIG_PATH, exc)
@@ -136,6 +146,12 @@ def camera_config(cam) -> dict:
     # die Passwörter selbst bleiben in den 600er-Dateien im Bind-Mount.
     if cam.cred_file:
         entry["cred_file"] = cam.cred_file
+    # View-Einstellungen (16.11.): nur mitschreiben wenn gesetzt — spart
+    # Config-Platz und hält alte Configs kompatibel.
+    if cam.view_width:
+        entry["view_width"] = int(cam.view_width)
+    if cam.view_fps:
+        entry["view_fps"] = float(cam.view_fps)
     return entry
 
 
@@ -210,7 +226,9 @@ async def lifespan(app: FastAPI):
                            rtsp_transport=t_trans,
                            enabled=bool(entry.get("enabled", True)),
                            streams=entry.get("streams") or [],
-                           cred_file=entry.get("cred_file"))
+                           cred_file=entry.get("cred_file"),
+                           view_width=entry.get("view_width"),
+                           view_fps=entry.get("view_fps"))
         logger.info("Kamera geladen: %s (enabled=%s)",
                     entry.get("name", entry["id"]),
                     bool(entry.get("enabled", True)))
@@ -409,7 +427,69 @@ async def camera_power(cam_id: str, payload: dict):
     return {"ok": True, "enabled": enabled, "state": cam.state.value}
 
 
-# ------------------------------------------------------------------ Streams
+# ------------------------------------------------------------------ View-Settings
+# Auflösung + FPS des Live-View (16.11., Mikes Wunsch): Der View-Kanal
+# muss nicht mit voller Kamera-Auflösung und vollen fps laufen — beides
+# pro Kamera einstellbar, persistiert, wirksam beim nächsten MJPEG-Start.
+
+@app.get("/api/cameras/{cam_id}/view-settings")
+async def view_settings_get(cam_id: str):
+    cam = manager.get_camera(cam_id)
+    if not cam:
+        raise HTTPException(404, "Kamera nicht gefunden")
+    return {"id": cam_id, "view_width": cam.view_width,
+            "view_fps": cam.view_fps,
+            "default_width": MAX_WIDTH}
+
+
+@app.post("/api/cameras/{cam_id}/view-settings")
+async def view_settings_set(cam_id: str, payload: dict):
+    """View-Auflösung/-FPS setzen und persistent speichern.
+
+    Body: {"view_width": 1280|960|640|...|null, "view_fps": 15|10|5|...|null}
+    null/leer = Global-Default (STREAM_MAX_WIDTH) bzw. volle Quell-FPS.
+    Änderungen greifen beim NÄCHSTEN MJPEG-Start — läuft der Stream schon,
+    wird er neu gestartet (kurze Bildpause), sonst nur gespeichert.
+    """
+    cam = manager.get_camera(cam_id)
+    if not cam:
+        raise HTTPException(404, "Kamera nicht gefunden")
+
+    def _norm_width(w):
+        if w in (None, "", 0):
+            return None
+        try:
+            w = int(w)
+        except (TypeError, ValueError):
+            raise HTTPException(400, f"ungültige Breite: {w}")
+        if not 160 <= w <= 3840:
+            raise HTTPException(400, "Breite muss 160–3840 sein")
+        return w
+
+    def _norm_fps(f):
+        if f in (None, "", 0):
+            return None
+        try:
+            f = float(f)
+        except (TypeError, ValueError):
+            raise HTTPException(400, f"ungültige FPS: {f}")
+        if not 0.5 <= f <= 60:
+            raise HTTPException(400, "FPS muss 0.5–60 sein")
+        return f
+
+    cam.view_width = _norm_width(payload.get("view_width"))
+    cam.view_fps = _norm_fps(payload.get("view_fps"))
+    _persist_cameras()
+
+    # Läuft der View-Kanal, neu starten damit die Filter greifen (nur der
+    # MJPEG-Kanal — HLS hat eigene Einstellungen, KI hat ki_fps).
+    restarted = False
+    if cam.mjpeg_process and cam.mjpeg_process.returncode is None:
+        await manager.start_mjpeg(cam_id)   # start_mjpeg stoppt sauber zuerst
+        restarted = True
+    return {"ok": True, "view_width": cam.view_width,
+            "view_fps": cam.view_fps, "restarted": restarted,
+            "state": cam.state.value}
 # Verfügbare Videostreams (15.11., v2): Auswahlbox im Kamera-Dialog.
 
 # Substream-Kandidaten: hängen an derselben IP wie der Hauptstream.
