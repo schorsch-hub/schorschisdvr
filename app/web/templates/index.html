@@ -27,6 +27,7 @@
   <section class="viewer">
     <div class="viewer-header">
       <h2 id="viewer-title">Live-View</h2>
+      <span id="stream-state" class="badge muted" title="Zustand des Stream-Kanals">—</span>
       <div class="viewer-actions">
         <button id="btn-probe" disabled>Probe</button>
         <button id="btn-play" disabled>Play</button>
@@ -332,6 +333,31 @@ const state = { selected: null, cameras: [] };
 // Welcher Stream ist aktuell in der Live-View sichtbar?
 // (Auto-Play entscheidet daran, ob ein erneuter Klick neu starten muss.)
 let viewStream = null;
+
+// Stream-Zustandsanzeige (16.11., Mikes Wunsch): der Live-View zeigt
+// ehrlich, was der Stream-Kanal gerade tut — „wird gestartet“, „läuft“,
+// „wird gestoppt“, „gestoppt“, Fehler. Zwei Anlaufstellen: der Badge im
+// Viewer-Kopf (immer sichtbar) und der Placeholder-Text in der Stage
+// (sichtbar, wenn kein Bild da ist).
+function streamStateSet(text, cls = "muted") {
+  const b = $("stream-state");
+  if (b) { b.textContent = text; b.className = "badge " + cls; }
+}
+
+function streamStateFromCam(cam, kind) {
+  // Mappt den health-State + lokalen View auf die Anzeige. kind: der
+  // aktuell im Viewer gezeigte Kanal (mjpeg/hls) — running heißt pro
+  // Kanal, aber der Badge zeigt den Kamera-Zustand (connect = ffmpeg
+  // startet gerade, egal welcher Kanal).
+  if (!cam) { streamStateSet("—", "muted"); return; }
+  switch (cam.state) {
+    case "connecting":  streamStateSet("⏳ Stream wird gestartet…", "muted"); break;
+    case "running":     streamStateSet(kind ? ("▶ läuft (" + kind.toUpperCase() + ")") : "▶ Stream läuft", "ok"); break;
+    case "error":       streamStateSet("⚠ Stream-Fehler", "err"); break;
+    case "stopped":
+    default:            streamStateSet("■ Stream gestoppt", "muted"); break;
+  }
+}
 
 // MJPEG feuert 'load' PRO FRAME (multipart/x-mixed-replace), HLS 'timeupdate'
 // laufend. Das ist ein viel besseres Frische-Signal als ein Zeitstempel beim
@@ -654,7 +680,27 @@ async function refresh() {
     state.cameras = cams;
     $("health").textContent = `${health.status} · ${health.cameras} Kameras`;
     renderList(cams);
-    if (state.selected) updateMeta(state.selected);
+    if (state.selected) {
+      updateMeta(state.selected);
+      // Zustands-Badge live nachziehen (16.11.): nicht nur bei Klicks —
+      // auch Watchdog-Restarts (connecting), Fehler und Stopp von außen
+      // (KI-Panel-Stop, Power-Aus im Dialog) landen hier. viewStream.kind
+      // nur anzeigen, wenn der View auch noch DIESE Kamera zeigt.
+      const cam = cams.find(c => c.id === state.selected);
+      const kind = (viewStream && viewStream.cam === state.selected)
+        ? viewStream.kind : null;
+      // Läuft der Stream im Viewer noch (running), NICHT den Placeholder-
+      // Text überschreiben — der ist nur sichtbar, wenn kein Bild da ist.
+      streamStateFromCam(cam, kind);
+      if (cam && cam.state !== "running") {
+        const ph = $("placeholder");
+        if (ph && ph.style.display !== "none") {
+          ph.textContent = cam.state === "connecting"
+            ? "Stream wird gestartet…"
+            : (cam.state === "error" ? "Stream-Fehler" : "Stream gestoppt");
+        }
+      }
+    }
   } catch (e) {
     $("health").textContent = "offline: " + e.message;
   }
@@ -730,6 +776,9 @@ async function select(camId) {
   if (!keep) stopView();
   const cam = state.cameras.find(c => c.id === camId);
   if (cam) $("viewer-title").textContent = cam.name;
+  // Zustandsanzeige beim Kamera-Wechsel zurücksetzen (16.11.) — der
+  // folgende Autoplay setzt sie dann auf „wird gestartet…/läuft“.
+  streamStateFromCam(cam, null);
   renderList(state.cameras);
   updateMeta(camId);
   for (const id of ["btn-probe","btn-play","btn-hls","btn-stop","btn-delete"]) $(id).disabled = false;
@@ -750,6 +799,7 @@ function stopView() {
   vid.removeAttribute("src");   // src="" allein cleared in manchen Browsern nicht
   try { vid.load(); } catch {}
   ph.style.display = "block";
+  ph.textContent = "Stream gestoppt";   // ehrlicher Text statt „keine Auswahl“
   // Echtzeit-Audio (12.11.): WebSocket MIT abreissen. Ohne das streamt der
   // Ton der alten Kamera beim Kamerawechsel/Stop weiter — und der Server
   // hält den ffmpeg für einen Client, den es nicht mehr gibt.
@@ -926,12 +976,14 @@ $("audio-vol").oninput = (e) => {
 async function playMjpeg() {
   if (!state.selected) return;
   stopView();
+  streamStateSet("⏳ Stream wird gestartet…", "muted");
   await api("POST", `/api/cameras/${state.selected}/mjpeg/start`);
   const img = $("mjpeg");
   $("placeholder").style.display = "none";
   img.style.display = "block";
   img.src = `/api/cameras/${state.selected}/mjpeg?t=${Date.now()}`;
   viewStream = { cam: state.selected, kind: "mjpeg", at: Date.now() };
+  streamStateFromCam(state.cameras.find(c => c.id === state.selected), "mjpeg");
   // MJPEG kann kein Audio — Controls bleiben aus (statt zu suggerieren,
   // es käme Ton). Wer Ton will, nimmt den HLS-Button.
   audioEnable(false);
@@ -940,6 +992,7 @@ async function playMjpeg() {
 async function playHls() {
   if (!state.selected) return;
   stopView();
+  streamStateSet("⏳ Stream wird gestartet…", "muted");
   await api("POST", `/api/cameras/${state.selected}/hls/start`);
   const vid = $("hls");
   $("placeholder").style.display = "none";
@@ -982,6 +1035,9 @@ async function playHls() {
     return;
   }
   await vid.play().catch(() => {});
+  // Zustand nach erfolgreichem HLS-Start auf „läuft“ setzen (mjpeg-Pfad
+  // macht das direkt nach dem Start-POST).
+  streamStateFromCam(state.cameras.find(c => c.id === state.selected), "hls");
   // Audio-Controls nur bei echtem Ton freigeben (fragt hls_info). Kameras
   // ohne Audiospur lassen die Buttons aus — kein blinder Regler.
   audioEnable(await audioAvailable());
@@ -1001,11 +1057,13 @@ async function probe() {
 
 async function stopStream() {
   if (!state.selected) return;
+  streamStateSet("⏳ Stream wird gestoppt…", "muted");
   await Promise.allSettled([
     api("POST", `/api/cameras/${state.selected}/mjpeg/stop`),
     api("POST", `/api/cameras/${state.selected}/hls/stop`),
   ]);
   stopView();
+  streamStateSet("■ Stream gestoppt", "muted");
 }
 
 async function removeCamera() {
