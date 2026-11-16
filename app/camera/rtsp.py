@@ -16,7 +16,7 @@ import time
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from camera.token_refresh import load_credential  # noqa: E402
 
@@ -108,6 +108,10 @@ class Camera:
     # merkt sich gefundene Alternativ-URLs für die Auswahlbox.
     enabled: bool = True
     streams: List[dict] = field(default_factory=list)
+    # Pro-Kamera-Credential-Datei (16.11.): creds/<cam_id>.env im Bind-Mount
+    # (USER=/PW=, chmod 600). Lesepriorität vor der Legacy-.glynav.env —
+    # siehe camera/creds_store.py.
+    cred_file: Optional[str] = None
 
 
 def _ffmpeg_path() -> str:
@@ -179,6 +183,24 @@ async def probe_stream(rtsp_url: str, timeout: float = 8.0) -> StreamInfo:
     return info
 
 
+def camera_credentials(cam: "Camera") -> Tuple[Optional[str], Optional[str]]:
+    """User/Passwort einer Kamera nach Lesepriorität.
+
+    1. cam.cred_file (pro-Kamera-Datei, USER=/PW=)
+    2. cam.token_cred_file (Legacy .glynav.env, USER_61=/PW=)
+    """
+    from camera import creds_store
+    if cam.cred_file:
+        u, w = creds_store.load(cam.cred_file)
+        if u and w:
+            return u, w
+    if cam.token_cred_file:
+        u = load_credential(cam.token_cred_file, "USER_61", "")
+        w = load_credential(cam.token_cred_file, "PW", "")
+        return (u or None, w or None)
+    return None, None
+
+
 def rtsp_url_with_creds(cam: "Camera") -> str:
     """Stream-URI einer Kamera, bei Bedarf mit Credentials als Userinfo.
 
@@ -195,10 +217,9 @@ def rtsp_url_with_creds(cam: "Camera") -> str:
     URL unverändert zurück.
     """
     url = cam.rtsp_url or ""
-    if not cam.token_cred_file or "@" in url:
+    if (not cam.cred_file and not cam.token_cred_file) or "@" in url:
         return url
-    user = load_credential(cam.token_cred_file, "USER_61", "")
-    passwd = load_credential(cam.token_cred_file, "PW", "")
+    user, passwd = camera_credentials(cam)
     if not user or not passwd:
         return url
     return url.replace("rtsp://", "rtsp://" + user + ":" + passwd + "@", 1)
@@ -346,13 +367,15 @@ class CameraManager:
                    token_cred_file: Optional[str] = None,
                    rtsp_transport: str = "tcp",
                    enabled: bool = True,
-                   streams: Optional[List[dict]] = None) -> Camera:
+                   streams: Optional[List[dict]] = None,
+                   cred_file: Optional[str] = None) -> Camera:
         cam = Camera(id=cam_id, name=name, rtsp_url=rtsp_url,
                      token_ip=token_ip, token_port=token_port,
                      token_cred_file=token_cred_file,
                      rtsp_transport=(rtsp_transport or "tcp").lower(),
                      enabled=enabled,
-                     streams=list(streams or []))
+                     streams=list(streams or []),
+                     cred_file=cred_file)
         self.cameras[cam_id] = cam
         return cam
 
@@ -368,12 +391,10 @@ class CameraManager:
             return
         try:
             from camera.token_refresh import (
-                load_credential,
                 log_refreshed,
                 refresh_uri,
             )
-            user = load_credential(cam.token_cred_file or "", "USER_61", "")
-            passwd = load_credential(cam.token_cred_file or "", "PW", "")
+            user, passwd = camera_credentials(cam)
             if not user or not passwd:
                 logger.warning(
                     "Token-Refresh %s: keine Credentials in %s",

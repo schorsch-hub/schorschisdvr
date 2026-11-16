@@ -28,7 +28,9 @@ from fastapi.responses import (
 from fastapi.staticfiles import StaticFiles
 
 from camera.rtsp import (CameraManager, probe_stream, StreamState,
-                       rtsp_args, rtsp_url_with_creds)
+                       rtsp_args, rtsp_url_with_creds,
+                       camera_credentials)
+from camera import creds_store
 from camera.motion import MotionManager, MotionConfig
 from camera.record import RecordingManager, RecordConfig
 from camera.timeline import TimelineIndex, paginate, slot_nav
@@ -50,6 +52,10 @@ logger = logging.getLogger("app")
 BASE_DIR = Path(__file__).resolve().parent
 CONFIG_PATH = Path(os.environ.get("CONFIG_PATH", BASE_DIR / "config.json"))
 RECORDINGS_DIR = Path(os.environ.get("RECORDINGS_DIR", BASE_DIR.parent / "recordings"))
+# Pro-Kamera-Credentials (16.11.): im Workdir-Bind-Mount, überlebt
+# Container-Recreates (Lektion .glynav.env vom 15.11.). Pfad relativ zum
+# Config-Verzeichnis — im Container ist das der Workdir.
+CREDS_DIR = Path(os.environ.get("CREDS_DIR", CONFIG_PATH.parent / "creds"))
 MAX_WIDTH = int(os.environ.get("STREAM_MAX_WIDTH", "1280"))
 
 # Wohin setup_creds.sh Kamerapasswörter schreibt (11.11., Token-Refresh).
@@ -94,6 +100,7 @@ def load_config() -> list:
                 entry.setdefault("enabled", True)
                 if not isinstance(entry.get("streams"), list):
                     entry["streams"] = []
+                entry.setdefault("cred_file", None)
             return cameras
         except Exception as exc:
             logger.error("Config nicht lesbar (%s): %s", CONFIG_PATH, exc)
@@ -125,6 +132,10 @@ def camera_config(cam) -> dict:
     entry["enabled"] = bool(cam.enabled)
     if cam.streams:
         entry["streams"] = cam.streams
+    # Pro-Kamera-Credential-Datei (16.11.): Pfad reicht fürs Persistieren —
+    # die Passwörter selbst bleiben in den 600er-Dateien im Bind-Mount.
+    if cam.cred_file:
+        entry["cred_file"] = cam.cred_file
     return entry
 
 
@@ -198,7 +209,8 @@ async def lifespan(app: FastAPI):
                            token_cred_file=t_cred,
                            rtsp_transport=t_trans,
                            enabled=bool(entry.get("enabled", True)),
-                           streams=entry.get("streams") or [])
+                           streams=entry.get("streams") or [],
+                           cred_file=entry.get("cred_file"))
         logger.info("Kamera geladen: %s (enabled=%s)",
                     entry.get("name", entry["id"]),
                     bool(entry.get("enabled", True)))
@@ -311,7 +323,15 @@ async def add_camera(payload: dict):
         raise HTTPException(400, "id und rtsp_url sind Pflicht")
     if not rtsp_url.startswith(("rtsp://", "rtsps://", "rtmp://")):
         raise HTTPException(400, "URL muss mit rtsp://, rtsps:// oder rtmp:// beginnen")
-    manager.add_camera(cam_id, name, rtsp_url)
+    # Pro-Kamera-Credentials (16.11.): wenn User+Passwort mitkommen, in
+    # creds/<id>.env speichern (Bind-Mount, recreate-sicher) und die Datei
+    # an die Kamera hängen. Leer = wie bisher (keine eigene Datei).
+    cred_user = str(payload.get("username") or "").strip()
+    cred_pass = str(payload.get("password") or "")
+    cred_file = None
+    if cred_user and cred_pass:
+        cred_file = creds_store.save(CREDS_DIR, cam_id, cred_user, cred_pass)
+    manager.add_camera(cam_id, name, rtsp_url, cred_file=cred_file)
     save_config([camera_config(c) for c in manager.list_cameras()])
     return {"ok": True, "id": cam_id}
 
@@ -324,6 +344,11 @@ async def remove_camera(cam_id: str):
     await manager.stop_mjpeg(cam_id)
     await manager.stop_hls(cam_id)
     manager.remove_camera(cam_id)   # entsorgt auch den Watchdog
+    # Pro-Kamera-Credentials aufräumen (16.11.): tote .env-Dateien sammeln
+    # sonst im Bind-Mount. Failure ist egal — Kamera ist ohnehin weg.
+    if cam.cred_file:
+        creds_store.delete(CREDS_DIR, cam_id)
+    _ptz_controllers.pop(cam_id, None)
     save_config([camera_config(c) for c in manager.list_cameras()])
     return {"ok": True}
 
@@ -1354,6 +1379,14 @@ async def onvif_adopt(payload: dict):
     t_ip = ip if needs_refresh else None
     t_port = int(payload.get("port", 8899))
     t_cred = TOKEN_CRED_FILE if needs_refresh else None
+    # Pro-Kamera-Credentials (16.11.): eingebene Creds VOR dem Adopt
+    # speichern — Lesepriorität (cam.cred_file) schlägt dann die Legacy-
+    # .glynav.env. Gilt für JEDE adoptierte Kamera, nicht nur Token-Kameras.
+    cred_user = str(payload.get("username") or "").strip()
+    cred_pass = str(payload.get("password") or "")
+    cam_cred_file = None
+    if cred_user and cred_pass:
+        cam_cred_file = creds_store.save(CREDS_DIR, cam_id, cred_user, cred_pass)
     # Transport explizit aus Payload, sonst Auto-Empfehlung:
     # .61 braucht UDP (volle Diagnose: TCP → refused/invalid, UDP →
     # 2304x1296). Bei Token-Kameras daher UDP empfohlen; .59/mediamtx
@@ -1364,7 +1397,8 @@ async def onvif_adopt(payload: dict):
     t_trans = (t_trans or "tcp").lower()
     manager.add_camera(cam_id, name, rtsp_url,
                        token_ip=t_ip, token_port=t_port,
-                       token_cred_file=t_cred, rtsp_transport=t_trans)
+                       token_cred_file=t_cred, rtsp_transport=t_trans,
+                       cred_file=cam_cred_file)
     save_config([camera_config(c) for c in manager.list_cameras()])
     _onvif_cache[cam_id] = {"ip": ip, "name": name, "rtsp_url": rtsp_url,
                              "token_refresh": needs_refresh,
@@ -1592,38 +1626,43 @@ _ptz_controllers: dict = {}
 
 
 def _ptz_for_camera(cam_id: str) -> Optional[PtzController]:
-    """Controller cachen oder neu bauen (inkl. IP aus RTSP-URL)."""
+    """Controller cachen oder neu bauen (inkl. IP aus RTSP-URL).
+
+    Cache-Invalidierung (16.11.): an cam.cred_file gebaut? Dann bleibt er
+    gültig. Auf der Legacy-.glynav.env gebaut? Auch ok. Aber: war die
+    Credential-Datei beim Bau NICHT lesbar (Container-Recreate!), lief der
+    Controller mit creds=None und blieb für immer kaputt (15.11.-Fund).
+    Der Hash der gelösten Credentials im Cache-Key fängt das: andere Creds
+    → neuer Controller.
+    """
     cam = manager.get_camera(cam_id)
     if not cam:
         return None
+    _u, _w = camera_credentials(cam)
+    _sig = (_u or "", _w or "")
     cached = _ptz_controllers.get(cam_id)
     if cached:
-        return cached
+        if cached[1] == _sig:
+            return cached[0]
+        # Credentials haben sich geändert → neu bauen
+        _ptz_controllers.pop(cam_id, None)
     ip = parse_rtsp_url(cam.rtsp_url)
     if not ip:
         return None
-    # Credentials aus der RTSP-URL falls vorhanden (rtsp://user:pass@ip/...)
+    # Credentials: URL-Userinfo schlägt Dateien (bewusster Override), dann
+    # die zentrale Lesepriorität camera_credentials() — pro-Kamera-Datei
+    # vor Legacy-.glynav.env (16.11.).
     import re as _re
     m = _re.match(r"rtsp://([^:@/]+):([^@/]+)@", cam.rtsp_url)
     from camera.ptz import PtzCredentials
     if m:
         creds = PtzCredentials(m.group(1), m.group(2))
-    elif cam.token_cred_file:
-        # 11.11. (PTZ-Fund .61): ONVIF-Token-Kameras speichern ihre
-        # Credentials ABSICHTLICH nicht in der URL — sonst würden sie beim
-        # nächsten save_config in die config.json geschrieben (deshalb
-        # rtsp_url_with_creds() erst beim Spawn). Folge ohne diesen
-        # Fallback: PTZ ging mit admin/"" raus statt mit den echten
-        # Credentials aus setup_creds.sh — dieselbe Lücke wie bei den
-        # ffmpeg-Spawns (KI/Motion/Record), nur eine Stelle weiter.
-        from camera.token_refresh import load_credential
-        _u = load_credential(cam.token_cred_file, "USER_61", "")
-        _w = load_credential(cam.token_cred_file, "PW", "")
-        creds = PtzCredentials(_u, _w) if (_u and _w) else None
+    elif _u and _w:
+        creds = PtzCredentials(_u, _w)
     else:
         creds = None
     ctrl = PtzController(ip=ip, port=8899, creds=creds)
-    _ptz_controllers[cam_id] = ctrl
+    _ptz_controllers[cam_id] = (ctrl, _sig)
     return ctrl
 
 

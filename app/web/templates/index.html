@@ -74,6 +74,11 @@
         <input id="new-id" placeholder="ID (z.B. flur)" required>
         <input id="new-name" placeholder="Anzeigename (optional)">
         <input id="new-url" placeholder="rtsp://user:pass@ip:554/stream" required>
+        <!-- Pro-Kamera-Credentials (16.11.): werden in creds/<id>.env
+             gespeichert (Bind-Mount, recreate-sicher) und für Token-Refresh
+             + PTZ benutzt. Optional — leer = wie bisher. -->
+        <input id="new-user" placeholder="User (optional, wird gespeichert)" autocomplete="off">
+        <input id="new-pass" type="password" placeholder="Passwort (optional, wird gespeichert)" autocomplete="new-password">
         <button type="submit">Hinzufügen</button>
       </form>
       <p class="muted small">Die ID ist der Kurzname in URL und API (z. B. <code>flur</code>). Die RTSP-URL wird beim ersten Start per ffprobe geprüft.</p>
@@ -1247,6 +1252,12 @@ $("add-form").onsubmit = async (e) => {
     await api("POST", "/api/cameras", {
       id, name: $("new-name").value.trim() || id,
       rtsp_url: $("new-url").value.trim(),
+      // Pro-Kamera-Credentials (16.11.): nur mitschicken wenn BEIDE
+      // Felder gefüllt — sonst keine .env-Datei anlegen.
+      ...(($("new-user").value || "").trim() && $("new-pass").value
+        ? { username: $("new-user").value.trim(),
+            password: $("new-pass").value }
+        : {}),
     });
     $("add-form").reset();
     await refresh();
