@@ -1,7 +1,19 @@
 # ROADMAP — SchorschisDVR
 
-Stand: 16. November 2026, ~04:00 — Kamera-Dialog komplett + Credentials recreate-sicher
+Stand: 16. November 2026, ~21:00 — Live-View: Zustandsanzeige + Auflösung/FPS pro Kamera; KI-Dauerbetrieb gelöst
 
+> **Neu (16.11. abends):**
+> - **KI-Dauerbetrieb gelöst:** `ki_fps`-Parameter (ffmpeg fps-Filter vor
+>   der Pipe) + KI-FPS-Feld im KI-Panel. Messreihe an der .59: Volllast
+>   266 % → fps=2: 125 % → fps=1: 65 %. Damit sind 2 Kameras mit KI
+>   dauerhaft machbar, alle 4 bei fps=1.
+> - **Live-View Zustandsanzeige:** Badge + Placeholder zeigen ehrlich
+>   wird-gestartet/läuft/wird-gestoppt/gestoppt/Fehler — inkl. Watchdog-
+>   Restarts und Power-aus, ohne Klick (refresh-Polling).
+> - **Live-View Auflösung/FPS pro Kamera:** im Kamera-Dialog einstellbar
+>   (640–1920 + FPS), persistiert, laufender Kanal startet neu. Bewiesen:
+>   640px eingestellt → 640x360 im laufenden Stream gemessen.
+>
 > **Neu (16.11. ~03:30):**
 > - **Kamera-Dialog fertig** (15./16.11.): Klick auf Kamera → Ein/Aus-Schalter
 >   + Stream-Auswahlbox; Auto-Search beim Öffnen, Autoplay beim Wechsel.
@@ -339,16 +351,13 @@ ffprobe-Check mit Credentials.
 **Wunsch (Mike):** Der Live-View soll den korrekten Stream-Zustand zeigen —
 wird gestartet / wird gestoppt / gestoppt.
 
-- **Badge** (`#stream-state`) im Viewer-Kopf neben dem Titel: „⏳ Stream
-  wird gestartet…“ → „▶ läuft (MJPEG/HLS)“ → „⏳ wird gestoppt…“ →
-  „■ Stream gestoppt“ / „⚠ Stream-Fehler“
-- **Placeholder-Text** in der Stage ehrlich: „Stream gestoppt“ (statt
-  „Keine Kamera ausgewählt“) + live „wird gestartet…“/„Fehler“ via refresh()
-- **Alle Übergänge verdrahtet:** Play (MJPEG/HLS), Stop, Kamera-Wechsel,
-  UND das zentrale `refresh()`-Polling — so ziehen auch Watchdog-Restarts
-  und „Power aus“ im Kamera-Dialog die Anzeige nach, ohne Klick.
-- Browser-E2E: Laeuft → Waehrend-Stop → Nach-Stop → Wechsel, alle Phasen
-  korrekt, 0 JS-Fehler.
+- **Badge** (`#stream-state`) im Viewer-Kopf: „⏳ Stream wird gestartet…“ →
+  „▶ läuft (MJPEG/HLS)“ → „⏳ wird gestoppt…“ → „■ Stream gestoppt“ /
+  „⚠ Stream-Fehler“; **Placeholder-Text** ehrlich („Stream gestoppt“).
+- **Alle Übergänge verdrahtet:** Play (MJPEG/HLS), Stop, Kamera-Wechsel
+  UND das zentrale `refresh()`-Polling — Watchdog-Restarts und „Power aus“
+  im Kamera-Dialog ziehen die Anzeige nach, ohne Klick.
+- Browser-E2E: Laeuft → Waehrend-Stop → Nach-Stop → Wechsel, 0 JS-Fehler.
 
 Commit: `5e0374a`.
 
