@@ -1,13 +1,27 @@
 # ROADMAP — SchorschisDVR
 
-Stand: 15. November 2026, ~02:25 — Kamera-Dialog v2 (Ein/Aus + Stream-Auswahl) live, Browser-E2E 11/11
+Stand: 16. November 2026, ~04:00 — Kamera-Dialog komplett + Credentials recreate-sicher
 
+> **Neu (16.11. ~03:30):**
+> - **Kamera-Dialog fertig** (15./16.11.): Klick auf Kamera → Ein/Aus-Schalter
+>   + Stream-Auswahlbox; Auto-Search beim Öffnen, Autoplay beim Wechsel.
+>   Browser-E2E 11/11 (`camdlg_e2e.py`).
+> - **Credentials-Fluss komplett:** User/Pass-Felder im add-Panel (Discovery
+>   + manuell) mit 👁-Klartext-Toggle; **pro Kamera** `creds/<id>.env`
+>   (`camera/creds_store.py`, Bind-Mount, recreate-sicher, chmod 600);
+>   Lesepriorität pro-Kamera-Datei vor Legacy-.glynav.env; PTZ-Cache
+>   invalidiert bei Cred-Änderung (fixt den 15.11.-known-issue).
+> - **.61-AusfallRoot-Cause** (15.11. ~03:00): Container-RECREATE löschte
+>   `/root/.glynav.env` → kein Token-Refresh → kein Bild. Dauerhaft gelöst
+>   durch creds/ im Bind-Mount.
+> - **Lessons:** TDZ („$ before initialization") legte die ganze UI lahm —
+>   node --check fängt das nicht, nur der Browser-Lauf. Und: Hintergrund-
+>   git-Läufe beißen sich mit index.lock — Git-Work nur synchron.
+>
 > **Neu (15.11. ~02:15):** Kamera-Dialog — Klick auf Kamera im Menü öffnet
 > Fenster mit Power-Schalter + Stream-Auswahlbox (wie add-panel). Backend:
 > `POST /power`, `GET|POST /streams(+/discover|/select)`, `enabled`+`streams`
-> in der Config, Autostart nur für enabled-Kameras. Der v1-Versuch legte
-> die UI lahm (TDZ: `$` vor Initialisierung) — v2 mit `camDlgWire()` nach
-> der $-Definition, E2E via `camdlg_e2e.py` (11/11 grün).
+> in der Config, Autostart nur für enabled-Kameras.
 >
 > **Neu (12.11. ~00:15):** PTZ-Befund zur .61 — siehe Abschnitt
 > „PTZ: .61 hat keinen PTZ-Service" unten.
