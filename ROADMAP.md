@@ -18,6 +18,32 @@ Stand: 16. November 2026, ~04:00 — Kamera-Dialog komplett + Credentials recrea
 >   node --check fängt das nicht, nur der Browser-Lauf. Und: Hintergrund-
 >   git-Läufe beißen sich mit index.lock — Git-Work nur synchron.
 >
+> **Neu (16.11. ~18:00): KI-Dauerbetrieb gelöst — `ki_fps` (Commit 152cbed)**
+> - Diagnose: der Loop inferierte jeden 5. Frame bei VOLLEN 20 fps Quelle
+>   → ~4 Inferenzen/s @ 640px. `frame_count % 5` war hardcoded, jede Frame
+>   wurde dekodiert. Das war die 300%-CPU-Grundlast.
+> - Fix: `ki_fps`-Parameter → ffmpeg `fps=`-Filter VOR der Pipe (senkt
+>   Dekodierung+Pipe+Inferenz zusammen, nicht nur die Inferenz). UI:
+>   KI-FPS-Feld im KI-Panel, Default 2. Valide 0.1–30, leer = altes
+>   Verhalten.
+> - **Gemessen an der echten .59** (25s-Fenster, uvicorn+ffmpeg):
+>
+>   | Modus        | CPU gesamt |
+>   |--------------|-----------|
+>   | fps=1        | **65 %**  |
+>   | fps=2 (Default) | **125 %** |
+>   | alt (voll, /5) | 266 %   |
+>
+> - **Empfehlung Dauerbetrieb:** 1 Kamera → fps=2 läuft dauerhaft neben
+>   allem anderen (125 % von 400 %). 2 Kameras → fps=1 je (130 %) oder
+>   fps=2 mit Blick auf Load. 4 Kameras → fps=1 je (260 %) oder KI nur
+>   für die kritischen Kameras. Praxistipp: 1 fps reicht für Personen an
+>   Türen/Zufahrten völlig; 2 fps für Rasendiebe ;) — Motion kann als
+>   Vorstufe dienen (KI nur bei Bewegung starten, weiterer Ausbau falls
+>   gebraucht).
+>
+> **Neu (16.11. ~04:00):** Testskript-Müll weg — siehe Punkt 2 oben.
+>
 > **Neu (15.11. ~02:15):** Kamera-Dialog — Klick auf Kamera im Menü öffnet
 > Fenster mit Power-Schalter + Stream-Auswahlbox (wie add-panel). Backend:
 > `POST /power`, `GET|POST /streams(+/discover|/select)`, `enabled`+`streams`
