@@ -61,7 +61,10 @@
              Zugangsdaten was ändert. Optional — leer = Kamera fragt ohne
              Auth / nutzt die gespeicherten .61-Creds als Fallback. -->
         <input id="disc-user" placeholder="User (optional)" size="12" autocomplete="off" title="ONVIF/RTSP-Benutzer — leer = ohne Auth versuchen">
-        <input id="disc-pass" type="password" placeholder="Passwort (optional)" size="12" autocomplete="new-password" title="ONVIF/RTSP-Passwort — wird nur für Scan/Prüfung/Übernehmen benutzt und nicht gespeichert">
+        <span class="disc-pass-wrap">
+          <input id="disc-pass" type="password" placeholder="Passwort (optional)" size="12" autocomplete="new-password" title="ONVIF/RTSP-Passwort — wird nur für Scan/Prüfung/Übernehmen benutzt und nicht gespeichert">
+          <button id="disc-pass-toggle" type="button" class="disc-pass-eye" title="Passwort anzeigen/verbergen" aria-label="Passwort anzeigen">👁</button>
+        </span>
         <span id="disc-status" class="muted small">Läuft bei Klick…</span>
       </div>
       <div id="disc-list" class="disc-list"><p class="muted small">Noch nicht gesucht.</p></div>
@@ -1225,6 +1228,17 @@ function discRender(devs) {
 }
 
 if ($("disc-scan")) $("disc-scan").onclick = discStart;
+
+// Passwort-Anzeige-Toggle (16.11., Mikes Wunsch): 👁 schaltet das
+// Passwort-Feld zwischen maskiert und Klartext um. Kleiner A11y-Titel
+// wechselt mit, damit Screenreader den Zustand kennen.
+if ($("disc-pass-toggle")) $("disc-pass-toggle").onclick = () => {
+  const pw = $("disc-pass");
+  const zeig = pw.type === "password";
+  pw.type = zeig ? "text" : "password";
+  $("disc-pass-toggle").textContent = zeig ? "🙈" : "👁";
+  $("disc-pass-toggle").title = zeig ? "Passwort verbergen" : "Passwort anzeigen";
+};
 
 $("add-form").onsubmit = async (e) => {
   e.preventDefault();

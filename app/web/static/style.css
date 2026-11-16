@@ -254,6 +254,30 @@ h2:not(:first-child) { margin-top: 20px; }
   font-size: 12px;
 }
 
+/* Passwort-Feld + 👁-Toggle (16.11.): Wrapper hält beide zusammen, das
+   Feld wird im Klartext-Modus etwas schmaler gegen die Zeile gedrückt */
+.disc-pass-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.disc-pass-eye {
+  padding: 3px 6px;
+  font-size: 13px;
+  line-height: 1;
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.disc-pass-eye:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
 .disc-list {
   display: flex;
   flex-direction: column;
