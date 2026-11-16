@@ -334,6 +334,26 @@ ffprobe-Check mit Credentials.
 
 ---
 
+## ✅ Erledigt: Live-View Stream-Zustandsanzeige (16.11. ~19:45)
+
+**Wunsch (Mike):** Der Live-View soll den korrekten Stream-Zustand zeigen —
+wird gestartet / wird gestoppt / gestoppt.
+
+- **Badge** (`#stream-state`) im Viewer-Kopf neben dem Titel: „⏳ Stream
+  wird gestartet…“ → „▶ läuft (MJPEG/HLS)“ → „⏳ wird gestoppt…“ →
+  „■ Stream gestoppt“ / „⚠ Stream-Fehler“
+- **Placeholder-Text** in der Stage ehrlich: „Stream gestoppt“ (statt
+  „Keine Kamera ausgewählt“) + live „wird gestartet…“/„Fehler“ via refresh()
+- **Alle Übergänge verdrahtet:** Play (MJPEG/HLS), Stop, Kamera-Wechsel,
+  UND das zentrale `refresh()`-Polling — so ziehen auch Watchdog-Restarts
+  und „Power aus“ im Kamera-Dialog die Anzeige nach, ohne Klick.
+- Browser-E2E: Laeuft → Waehrend-Stop → Nach-Stop → Wechsel, alle Phasen
+  korrekt, 0 JS-Fehler.
+
+Commit: `5e0374a`.
+
+---
+
 ## ✅ Erledigt: HLS-Watchdog (11.11. ~20:00–20:10)
 
 **Befund (Ausgangslage):** MJPEG hat seit 8.11. einen Watchdog (Tod /
