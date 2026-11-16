@@ -287,11 +287,13 @@ ffprobe-Check mit Credentials.
 
 1. ~~**HLS-Watchdog fehlt**~~ — ✅ **erledigt 11.11. ~20:00** (eigener
    Abschnitt unten).
-2. **Testskript-Müll im Container** (25 Dateien im Arbeitsverzeichnis):
-   `qr_decode.py`, `ki_ui_test.py`, `accordion_test.py`, `playwright_shot.py`,
-   `verify_61.py`, `diag61.py`, `test_helpers*.py`, `which_url.py` …
-   Gehören nicht zum Inventar. Aufräumen eigenständig oder als Teil des
-   Uninstall-Scripts.
+2. ~~**Testskript-Müll im Container**~~ — ✅ **erledigt 16.11. ~04:00**.
+   8 Einmal-Diagnosen (qr_*, playwright_shot, verify_61, token_info,
+   start-camera.sh) aus dem Root in `diagnostik/` konsolidiert (das
+   bestehende Archiv mit 21 Dateien) — nichts gelöscht, nur verschoben.
+   Root enthält jetzt nur App-Inventar (camera/web/creds/models/… +
+   mediamtx, start.sh, teststream.sh). Deploy-Dry-Run + Health danach
+   grün.
 3. **`kitest169`-Publisher nur ad hoc** — läuft nicht per Supervisor.
    `teststream.sh` ist auf `kitest` hardcoded; wer `kitest169` braucht,
    startet den Publisher von Hand (mehrfach passiert, u. a. beim
