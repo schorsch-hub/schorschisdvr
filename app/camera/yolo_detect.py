@@ -290,13 +290,19 @@ class YoloManager:
                   classes: Optional[List[str]] = None,
                   cooldown_s: float = 5.0,
                   auto_record: bool = False,
-                  trigger_classes: Optional[List[str]] = None) -> dict:
+                  trigger_classes: Optional[List[str]] = None,
+                  ki_fps: Optional[float] = None) -> dict:
         cfg = {
             "conf": float(conf),
             "classes": list(classes) if classes else None,
             "cooldown_s": float(cooldown_s),
             "auto_record": bool(auto_record),
             "trigger_classes": list(trigger_classes) if trigger_classes else None,
+            # Ziel-Framerate für den KI-Loop (16.11., Dauerbetrieb): ffmpeg
+            # liefert via fps-Filter nur noch so viele Frames — Dekodierung,
+            # Pipe-Traffic und Inferenzrate sinken VOR dem Loop. None/0 =
+            # jedes empfangene Frame inferieren (altes Verhalten).
+            "ki_fps": float(ki_fps) if ki_fps else None,
         }
         self.configs[cam_id] = cfg
         return cfg
@@ -340,6 +346,7 @@ class YoloManager:
             cooldown_s=float(config.get("cooldown_s", 5.0)),
             auto_record=bool(config.get("auto_record", False)),
             trigger_classes=config.get("trigger_classes"),
+            ki_fps=config.get("ki_fps"),
         )
         if not self.model_path.exists():
             logger.error("KI-Modell fehlt: %s", self.model_path)
@@ -362,11 +369,20 @@ class YoloManager:
             return False
         self.events.setdefault(cam_id, [])
 
+        # fps-Filter (16.11., Dauerbetrieb): ki_fps reduziert die Framerate
+        # VOR der Pipe — ffmpeg dekodiert/encodiert weniger, die Pipe
+        # transportiert weniger, der Loop inferiert jedes ankommende Frame.
+        # Das ist der eigentliche CPU-Hebel; der Skip im Loop allein würde
+        # nur den Inferenzanteil, nicht den Dekodier-/Pipe-Anteil senken.
+        vf = f"scale={self.detector_width}:-2"
+        ki_fps = cfg.get("ki_fps")
+        if ki_fps:
+            vf = f"fps={ki_fps},{vf}"
         cmd = [
             "ffmpeg", "-hide_banner", "-loglevel", "error",
         ] + list(config.get("rtsp_args") or ["-rtsp_transport", "tcp"]) + [
             "-i", rtsp_url,
-            "-vf", f"scale={self.detector_width}:-2",
+            "-vf", vf,
             "-q:v", "5", "-f", "mpjpeg", "-",
         ]
         proc = await asyncio.create_subprocess_exec(
@@ -461,7 +477,15 @@ class YoloManager:
                         continue
 
                     frame_count += 1
-                    if frame_count % 5:
+                    # Frame-Skip dynamisch (16.11., Dauerbetrieb): mit
+                    # aktivem fps-Filter im ffmpeg kommen schon nur noch
+                    # ki_fps Frames/s an — JEDES empfangene Frame wird
+                    # inferiert. Ohne Filter (ki_fps=None) gilt der alte
+                    # feste Skip: jeder 5. Frame (~4 Inferenzen/s bei 20fps
+                    # Quelle, das war die 300%-CPU-Grundlast).
+                    if cfg.get("ki_fps"):
+                        skip = 1
+                    elif frame_count % 5:
                         continue
 
                     # Inferenz im EIGENEN Executor (nicht None = Default).

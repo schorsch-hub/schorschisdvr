@@ -1515,12 +1515,22 @@ async def ki_start(cam_id: str, payload: Optional[dict] = None):
     payload = payload or {}
     classes = payload.get("classes")
     tc = payload.get("trigger_classes")
+    # ki_fps (16.11., Dauerbetrieb): Ziel-Framerate für den KI-Loop.
+    # None/0/ungültig = altes Verhalten (jeder 5. Frame bei voller Quelle).
+    raw_fps = payload.get("ki_fps")
+    try:
+        ki_fps = float(raw_fps) if raw_fps else None
+    except (TypeError, ValueError):
+        ki_fps = None
+    if ki_fps is not None and not (0.1 <= ki_fps <= 30):
+        raise HTTPException(400, "ki_fps muss zwischen 0.1 und 30 liegen")
     ok = await yolo_mgr.start(cam_id, rtsp_url_with_creds(cam), {
         "conf": float(payload.get("conf", 0.4)),
         "classes": classes if isinstance(classes, list) else None,
         "cooldown_s": float(payload.get("cooldown_s", 5.0)),
         "auto_record": bool(payload.get("auto_record", False)),
         "trigger_classes": tc if isinstance(tc, list) else None,
+        "ki_fps": ki_fps,
         "rtsp_args": rtsp_args(cam),
     })
     return {"ok": ok, "status": "running" if ok else "failed"}
