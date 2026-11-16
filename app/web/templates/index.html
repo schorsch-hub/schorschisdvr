@@ -57,6 +57,11 @@
       <div class="disc-controls">
         <button id="disc-scan" type="button">🔍 Kameras suchen</button>
         <input id="disc-subnet" placeholder="Subnetz (leer = aus Config)" size="18" title="z. B. 192.168.178.0/24 — leer = aus den Kameras ableiten">
+        <!-- Credentials (16.11., Mikes Wunsch): falls sich an den
+             Zugangsdaten was ändert. Optional — leer = Kamera fragt ohne
+             Auth / nutzt die gespeicherten .61-Creds als Fallback. -->
+        <input id="disc-user" placeholder="User (optional)" size="12" autocomplete="off" title="ONVIF/RTSP-Benutzer — leer = ohne Auth versuchen">
+        <input id="disc-pass" type="password" placeholder="Passwort (optional)" size="12" autocomplete="new-password" title="ONVIF/RTSP-Passwort — wird nur für Scan/Prüfung/Übernehmen benutzt und nicht gespeichert">
         <span id="disc-status" class="muted small">Läuft bei Klick…</span>
       </div>
       <div id="disc-list" class="disc-list"><p class="muted small">Noch nicht gesucht.</p></div>
@@ -1023,8 +1028,13 @@ async function discStart() {
   if (status) status.textContent = "Scan läuft…";
   if (list) list.innerHTML = "<p class='muted small'>Suche Kameras…</p>";
   try {
-    const r = await api("POST", "/api/onvif/scan",
-                        subnet ? {subnet} : {});
+    const scanBody = subnet ? {subnet} : {};
+    // Credentials (16.11.): mitliefern, wenn eingegeben — der Scan kann
+    // damit auch Stream-URIs von Token-Kameras holen (.61-Lektion).
+    const du = ($("disc-user").value || "").trim();
+    const dp = $("disc-pass").value || "";
+    if (du) { scanBody.user = du; scanBody.password = dp; }
+    const r = await api("POST", "/api/onvif/scan", scanBody);
     if (list && r.status === "already-running") {
       list.innerHTML = "<p class='muted small'>Scan läuft bereits…</p>";
     }
@@ -1131,8 +1141,14 @@ function discRender(devs) {
         if (!url) {
           // Keine ONVIF-URL → Kandidaten echt prüfen (parallel, ~6s)
           checkBtn.textContent = "sucht Pfad…";
+          const probeBody = { ip: d.ip };
+          // Eingebene Creds auch hier mitgeben (16.11.) — sonst ratet der
+          // Pfad-Check ohne Auth und verliert gegen Kameras mit Passwort.
+          const du = ($("disc-user").value || "").trim();
+          const dp = $("disc-pass").value || "";
+          if (du) { probeBody.user = du; probeBody.password = dp; }
           const r = await api("POST", "/api/onvif/probe-paths",
-                             { ip: d.ip });
+                             probeBody);
           const treffer = (r && r.candidates) || [];
           if (!treffer.length) {
             checkBtn.textContent = "kein RTSP ❌";
@@ -1188,6 +1204,13 @@ function discRender(devs) {
         await api("POST", "/api/onvif/adopt", {
           ip: d.ip, port: d.port, name,
           rtsp_url: url,
+          // Eingegebene Creds durchreichen (16.11.): überschreiben den
+          // Datei-Fallback — wichtig, wenn sich Zugangsdaten geändert
+          // haben. Leer = Server nutzt gespeicherte .61-Creds.
+          ...(($("disc-user").value || "").trim()
+            ? { username: $("disc-user").value.trim(),
+                password: $("disc-pass").value || "" }
+            : {}),
         });
         await refresh();
         if (typeof closePanelModal === "function") {
