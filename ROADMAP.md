@@ -973,3 +973,43 @@ Detektions-Auflösung oder Intervall senken, `KI_MAX_CONCURRENT` nicht erhöhen.
 ffmpeg-Spawns — KI, Motion, Record; die fünfte Stelle war der KI-eigene
 Spawn) und `46af81d` (KI-Loop loggt ffmpeg-EOF statt still zu sterben).
 Ein stilles Loop-Ende ohne Log-Zeile war die Diagnose-Falle des Abends.
+
+---
+
+## ✅ Erledigt: Code-Review — 3 Funde gefixt (17.11. ~03:30–03:55)
+
+**Anlass (Mike):** „guck mal über den Projekt-Code, finde Bugs und optimiere."
+
+1. **PTZ-Detect-Cache war dead code (schwer):** `_detect_done` wurde
+   gesetzt, aber NIE gelesen — jeder capabilities/move/stop/home/preset-
+   Request lief die komplette Discovery neu (bis zu 12 SOAP-Requests à
+   5–6s Timeout). Fix: Early-Return bei `_detect_done`; **negative
+   Ergebnisse bewusst NICHT gecacht** (P2P-Kameras flappen — 11.11.-Fund:
+   einmal false, drei Läufe später 3× True).
+2. **Event-Loop-Blocker (schwer):** Die synchronen urllib-SOAP-Calls
+   liefen DIREKT in den async-Endpoints — eine hängende Kamera fror die
+   ganze App ein (MJPEG, HLS, UI-Polling alles). Fix: alle 7 PTZ-Endpoints
+   auf `asyncio.to_thread` umgestellt.
+3. **ki/detect-Latenz-Spike:** imread + YOLO-Inferenz (200–300 ms) liefen
+   synchron im Event-Loop und rissen für die Zeit alle anderen Requests
+   mit. Fix: `_load_and_prep` + `detect` im Thread.
+
+**Nebenbefund (Deploy-Incident 03:47):** Erster Deploy scheiterte —
+Ursache war NICHT der Code, sondern der **Autostart im Lifespan vor dem
+yield**: 4 Kameras mit „No route to host" (beide echte Kameras waren derweil
+offline) blockierten den Server-Start, `/api/health` kam zu spät, start.sh
+schoss den Start ab → Auto-Rollback-Chain. Fix: Autostart läuft jetzt als
+`create_task` NACH dem yield — Health ist sofort erreichbar, Kamera-Starts
+sind Hintergrund-Arbeit. Zweiter Deploy: rc=0.
+
+**Verifikation:** `to_thread` 7× im deployed Code, Cache-Timing
+152 ms → 37 ms beim Zweitaufruf, Health ok.
+
+Commits: `d9a9320` (erster Versuch, gerollt), `ff4bbc3` (Fixes + Autostart-
+Reihenfolge, deployed).
+
+**Methodik-Lektion:** Der Deploy-RC von deploy.sh ist konservativ — beim
+03:47-Lauf meldete Stufe 5 „fehlgeschlagen", während Stufe 6 Health „ok"
+sah. Das Rollback-Verhalten war trotzdem korrekt. Und: Nicht die
+Deploy-Fehlermeldung glauben, sondern den deployed Stand diffen
+(hier: 2 alte to_thread-Treffer = alter Code war aktiv).
