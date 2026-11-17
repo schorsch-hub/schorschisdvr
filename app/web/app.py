@@ -1685,15 +1685,28 @@ async def ki_detect(cam_id: str, payload: Optional[dict] = None):
         if not tmp.exists() or tmp.stat().st_size < 100:
             raise HTTPException(503, "Frame konnte nicht erfasst werden")
 
-        import cv2 as _cv2
-        import numpy as _np
-        frame = _cv2.imread(str(tmp))
-        det = YoloDetector(
-            str(BASE_DIR.parent / "models" / "yolo11n_opset21.onnx"),
-            input_size=640,
-            conf_threshold=float(payload.get("conf", 0.4)))
-        classes = payload.get("classes")
-        dets, ms = det.detect(frame, classes=set(classes) if isinstance(classes, list) else None)
+        # Hilfsfunktion für den Thread-Pfad (17.11.): imread + Detector-Init
+        # sind ebenfalls blockierend und gehören NICHT in den Event-Loop.
+        def _load_and_prep():
+            import cv2 as _cv2
+            from camera.yolo_detect import YoloDetector
+            frame = _cv2.imread(str(tmp))
+            if frame is None:
+                raise HTTPException(503, "Frame nicht lesbar")
+            det = YoloDetector(
+                str(BASE_DIR.parent / "models" / "yolo11n_opset21.onnx"),
+                input_size=640,
+                conf_threshold=float(payload.get("conf", 0.4)))
+            return frame, det, payload.get("classes")
+
+        # imread + YOLO-Inferenz im Thread (17.11., Code-Review): die
+        # Inferenz dauert 200–300ms — synchron im Event-Loop riss für
+        # diese Zeit alle anderen Requests (MJPEG-Frames, HLS, UI-Polling)
+        # in einen Latenz-Spike.
+        frame, det, classes = await asyncio.to_thread(_load_and_prep)
+        dets, ms = await asyncio.to_thread(
+            det.detect, frame,
+            set(classes) if isinstance(classes, list) else None)
         return {
             "cam_id": cam_id,
             "inference_ms": round(ms, 1),
@@ -1762,17 +1775,21 @@ async def ptz_capabilities(cam_id: str):
     if not manager.get_camera(cam_id):
         raise HTTPException(404, "Kamera nicht gefunden")
     ctrl = _ptz_for_camera(cam_id)
-    if not ctrl or not ctrl.detect():
+    # detect + nodes laufen im Thread (17.11.): synchrone urllib-Calls mit
+    # 5–6s Timeout direkt im Event-Loop froren die ganze App ein (MJPEG,
+    # HLS, alles) — genau das, was bei einer hängenden Kamera passiert.
+    if not ctrl or not await asyncio.to_thread(ctrl.detect):
         return {"cam_id": cam_id, "supported": False,
                 "reason": "kein ONVIF-PTZ erreichbar"}
-    return {"cam_id": cam_id, "supported": True, **ctrl.nodes()}
+    return {"cam_id": cam_id, "supported": True,
+            **(await asyncio.to_thread(ctrl.nodes))}
 
 
 @app.post("/api/cameras/{cam_id}/ptz/move")
 async def ptz_move(cam_id: str, payload: dict):
     """Dauerbewegung: {pan, tilt, zoom} je -1..1; fehlend = 0."""
     ctrl = _ptz_for_camera(cam_id)
-    if not ctrl or not ctrl.detect():
+    if not ctrl or not await asyncio.to_thread(ctrl.detect):
         raise HTTPException(404, "PTZ nicht verfügbar")
     try:
         pan = float(payload.get("pan", 0))
@@ -1780,7 +1797,7 @@ async def ptz_move(cam_id: str, payload: dict):
         zoom = float(payload.get("zoom", 0))
     except (TypeError, ValueError):
         raise HTTPException(400, "pan/tilt/zoom müssen Zahlen sein")
-    ok = ctrl.continuous_move(pan, tilt, zoom)
+    ok = await asyncio.to_thread(ctrl.continuous_move, pan, tilt, zoom)
     return {"ok": ok}
 
 
@@ -1788,35 +1805,37 @@ async def ptz_move(cam_id: str, payload: dict):
 async def ptz_stop(cam_id: str, payload: Optional[dict] = None):
     payload = payload or {}
     ctrl = _ptz_for_camera(cam_id)
-    if not ctrl or not ctrl.detect():
+    if not ctrl or not await asyncio.to_thread(ctrl.detect):
         raise HTTPException(404, "PTZ nicht verfügbar")
-    ok = ctrl.stop(pan_tilt=bool(payload.get("pan_tilt", True)),
-                   zoom=bool(payload.get("zoom", False)))
+    ok = await asyncio.to_thread(
+        ctrl.stop,
+        bool(payload.get("pan_tilt", True)),
+        bool(payload.get("zoom", False)))
     return {"ok": ok}
 
 
 @app.post("/api/cameras/{cam_id}/ptz/home")
 async def ptz_home(cam_id: str):
     ctrl = _ptz_for_camera(cam_id)
-    if not ctrl or not ctrl.detect():
+    if not ctrl or not await asyncio.to_thread(ctrl.detect):
         raise HTTPException(404, "PTZ nicht verfügbar")
-    return {"ok": ctrl.go_home()}
+    return {"ok": await asyncio.to_thread(ctrl.go_home)}
 
 
 @app.get("/api/cameras/{cam_id}/ptz/presets")
 async def ptz_presets(cam_id: str):
     ctrl = _ptz_for_camera(cam_id)
-    if not ctrl or not ctrl.detect():
+    if not ctrl or not await asyncio.to_thread(ctrl.detect):
         raise HTTPException(404, "PTZ nicht verfügbar")
-    return {"cam_id": cam_id, "presets": ctrl.list_presets()}
+    return {"cam_id": cam_id, "presets": await asyncio.to_thread(ctrl.list_presets)}
 
 
 @app.post("/api/cameras/{cam_id}/ptz/goto/{token}")
 async def ptz_goto(cam_id: str, token: str):
     ctrl = _ptz_for_camera(cam_id)
-    if not ctrl or not ctrl.detect():
+    if not ctrl or not await asyncio.to_thread(ctrl.detect):
         raise HTTPException(404, "PTZ nicht verfügbar")
-    return {"ok": ctrl.goto_preset(token)}
+    return {"ok": await asyncio.to_thread(ctrl.goto_preset, token)}
 
 
 @app.post("/api/cameras/{cam_id}/ptz/set-preset")
@@ -1825,9 +1844,9 @@ async def ptz_set_preset(cam_id: str, payload: dict):
     if not name:
         raise HTTPException(400, "name fehlt")
     ctrl = _ptz_for_camera(cam_id)
-    if not ctrl or not ctrl.detect():
+    if not ctrl or not await asyncio.to_thread(ctrl.detect):
         raise HTTPException(404, "PTZ nicht verfügbar")
-    token = ctrl.set_preset(name)
+    token = await asyncio.to_thread(ctrl.set_preset, name)
     if not token:
         raise HTTPException(502, "Kamera hat Preset nicht akzeptiert")
     return {"ok": True, "token": token, "name": name}

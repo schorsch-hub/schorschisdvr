@@ -168,6 +168,16 @@ class PtzController:
     # --- Fähigkeiten ----------------------------------------------------
     def detect(self) -> bool:
         """True wenn PTZ geht. Findet Service-Pfad UND Media-Profil-Token."""
+        # Cache (17.11., Code-Review): _detect_done wurde gesetzt, aber NIE
+        # gelesen — jeder move/stop/capabilities-Request lief die komplette
+        # Discovery neu (bis zu 12 SOAP-Requests à 5–6s). Bei einer
+        # hängenden Kamera blockierte das den Event-Loop (synchrone
+        # urllib-Calls in async-Endpoints!) und fror die ganze App ein.
+        # Negative Ergebnisse NICHT cachen — P2P-Kameras flappen (11.11.:
+        # einmal false, drei Läufe später 3x True), ein gecachtes False
+        # wäre der Flap-Falle wieder in die Arme gefallen.
+        if self._detect_done:
+            return True
         # Zwei Versuche (11.11.): P2P-Kameras flappen. Die .59 lieferte heute
         # einmal supported:false und drei Läufe später 3x True
         # (PTZNODE_000, 100 Presets) — ein Einzeltreffer sah also aus wie
