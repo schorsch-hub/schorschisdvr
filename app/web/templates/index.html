@@ -2471,6 +2471,16 @@ select = async function(camId) {
   if (camId) ptzCheck();
 };
 
+// ptzInit (17.11., Bugfix): Der Panel-Open-Hook (MODAL_PANELS →
+// PANEL_REFRESH) ruft ptzInit() — die Funktion existierte aber NIE, der
+// Aufruf war toter Code (typeof-Check schluckte ihn still). Folge: beim
+// Öffnen des PTZ-Panels blieb der Badge auf altem Stand ("kein PTZ" von
+// einer anderen Kamera / einem P2P-Flap), obwohl die Kamera längst
+// supported:true liefert. ptzInit = einmaliger Check beim Panel-Öffnen.
+function ptzInit() {
+  ptzCheck();
+}
+
 // --- Auto-Probe + Auto-Play bei Kamerawechsel ---------------------------
 // Mikes Wunsch: Klick auf eine Kamera ⇒ Live-View startet sofort.
 //
