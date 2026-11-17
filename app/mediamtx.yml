@@ -19,3 +19,8 @@ paths:
     source: publisher
   kitest169:
     source: publisher
+  # Fuzo-Testquelle (17.11.): KI-generierte Fußgängerzone als MP4-Loop —
+  # realistische Bewegung für Motion/KI-Tests (statische Testbilder
+  # triggern Motion nur künstlich).
+  fuzo:
+    source: publisher

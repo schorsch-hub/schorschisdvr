@@ -14,27 +14,18 @@
 # Eintrag dafür gab. Jetzt: Kamera-ID als Parameter, EIN Skript für alle
 # Fixture-Kameras, je Kamera ein eigener Supervisor-Eintrag.
 #
-# Abbild Kamera → Testbild (die Größe ist absichtlich unterschiedlich):
-#   kitest      512×512   quadratisch — der Normalfall
-#   kitest169   960×540   echt 16:9 — der Letterbox-Fall; nur mit echter
-#                         Nicht-Quadrat-Quelle ist die Overlay-Skalierung
-#                         messbar (s. BOX-BUG-NOTIZ.md „Verifikation 2")
-#
-# Zwei Dinge, die diesmal anders sind als beim Ad-hoc-Start:
-#  1. setsid + nohup + vollständig losgelöst — überlebt das Ende der Shell,
-#     die es gestartet hat (der alte Start hing an einem docker-exec).
-#  2. Kurzes GOP (-g 15 -keyint_min 15 -sc_threshold 0): Keyframe JEDE SEKUNDE.
-#     Der frühere Publisher (ohne -g) sendete nur alle ~16,7 s ein IDR. Jeder
-#     frisch gestartete Leser mit -t 10 verpasste das Fenster → 0 Frames,
-#     292-Byte-MP4 (nur Header), rc=0, stillschweigend. Echte Kameras haben
-#     ein kurzes GOP; die Fixture bildet das jetzt nach.
+# VIDEO-QUELLE (17.11.): 'fuzo' streamt eine echte MP4-Video-Datei
+# (KI-generierte Fußgängerzone) in Endlosschleife statt eines statischen
+# Bilds — realistische Bewegung für Motion/KI-Tests. Das Video liegt im
+# Workdir (recreate-sicher, wie die Testbilder).
 #
 # Aufruf (im Container):
-#   teststream.sh [kitest|kitest169] [start|stop|status|supervise]
+#   teststream.sh [kitest|kitest169|fuzo] [start|stop|status|supervise]
 #   teststream.sh                    == teststream.sh kitest start
 #   teststream.sh kitest169 start    # 16:9-Quelle starten
-#   teststream.sh kitest169 status   # prüfen
-#   teststream.sh kitest169 supervise  # Vordergrund-Modus für supervisord
+#   teststream.sh fuzo start         # Fußgängerzone-Video starten
+#   teststream.sh fuzo status        # prüfen
+#   teststream.sh fuzo supervise     # Vordergrund-Modus für supervisord
 #
 # Hinweis: läuft im AgentZero-Container, nicht auf dem Host.
 
@@ -49,9 +40,9 @@ CAM=""
 for a in "$@"; do
   case "$a" in
     start|stop|status|supervise) MODE="$a" ;;
-    kitest|kitest169)           CAM="$a" ;;
+    kitest|kitest169|fuzo)       CAM="$a" ;;
     *) echo "Unbekanntes Argument: $a"
-       echo "Aufruf: $0 [kitest|kitest169] [start|stop|status|supervise]"
+       echo "Aufruf: $0 [kitest|kitest169|fuzo] [start|stop|status|supervise]"
        exit 2 ;;
   esac
 done
@@ -60,35 +51,41 @@ done
 
 WORKDIR=/a0/usr/workdir/schorschisdvr
 
-# Kamera → Testbild. Die Dateinamen sind absichtlich eindeutig pro Kamera:
+# Kamera → Quelle. Die Dateinamen sind absichtlich eindeutig pro Kamera:
 # die Prozess-Erkennung matcht weiter unten darauf, und "kitest_img.jpg" ist
 # NICHT Teilstring von "kitest169_img.jpg" (bei kitest169_ steht die '1'
 # dazwischen) — ein kitest-Publisher wird also nie mit dem 169-Muster
-# gefunden und umgekehrt.
+# gefunden und umgekehrt. fuzo matcht auf die .mp4.
 case "$CAM" in
-  kitest)    IMG_NAME="kitest_img.jpg" ;;
-  kitest169) IMG_NAME="kitest169_img.jpg" ;;
+  kitest)    SRC_NAME="kitest_img.jpg" ;;
+  kitest169) SRC_NAME="kitest169_img.jpg" ;;
+  fuzo)      SRC_NAME="fuzo_video.mp4" ;;
+esac
+# fuzo ist ein VIDEO (Loop), die anderen sind Bilder (-loop 1)
+case "$CAM" in
+  fuzo) SRC_KIND="video" ;;
+  *)    SRC_KIND="image" ;;
 esac
 
 # Persistenten Ort bevorzugen (10.11.): /tmp überlebt einen Container-Restart,
 # aber keinen Recreate. Lag das Bild nur in /tmp, stieg der Publisher nach
 # jedem Recreate mit "FEHLER: Testbild fehlt" aus — der Autostart wäre dann
 # wirkungslos. Workdir-Pfad zuerst, /tmp als Fallback für Alt-Bestände.
-if [ -f "$WORKDIR/$IMG_NAME" ]; then
-  IMG="$WORKDIR/$IMG_NAME"
-elif [ -f "/tmp/$IMG_NAME" ]; then
-  IMG="/tmp/$IMG_NAME"
+if [ -f "$WORKDIR/$SRC_NAME" ]; then
+  SRC="$WORKDIR/$SRC_NAME"
+elif [ -f "/tmp/$SRC_NAME" ]; then
+  SRC="/tmp/$SRC_NAME"
 else
-  IMG="$WORKDIR/$IMG_NAME"   # nur für die Fehlermeldung unten
+  SRC="$WORKDIR/$SRC_NAME"   # nur für die Fehlermeldung unten
 fi
 
 LOG="/tmp/${CAM}_pub.log"
 RTSP="rtsp://localhost:8554/$CAM"
 
 # Publisher-Prozess sicher erkennen: NUR echte ffmpeg-Prozesse, deren
-# Kommandozeile unser Testbild enthält. pgrep -x ffmpeg (nicht -f!) — ein
+# Kommandozeile unsere Quelle enthält. pgrep -x ffmpeg (nicht -f!) — ein
 # -f mit eigenem String hat schon mal die eigene Shell gekillt (Code 143).
-# Gematcht wird das Testbild (nur der PUBLISHER hat es als Eingang), NICHT
+# Gematcht wird die Quelldatei (nur der PUBLISHER hat sie als Eingang), NICHT
 # die RTSP-Ziel-URL: die taucht bei den Lesern der App als -i-Eingang auf,
 # und die dürfen nicht gekillt werden.
 find_publishers() {
@@ -96,14 +93,32 @@ find_publishers() {
   for p in $(pgrep -x ffmpeg 2>/dev/null); do
     [ "$p" = "$$" ] && continue
     cmd=$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null) || continue
-    case "$cmd" in *"$IMG_NAME"*) pids="$pids $p" ;; esac
+    case "$cmd" in *"$SRC_NAME"*) pids="$pids $p" ;; esac
   done
   echo "$pids"
 }
 
+# ffmpeg-Argumente je Quelltyp (17.11.): Bild = -loop 1 (statisch geloopt),
+# Video = -stream_loop -1 (Endlosschleife der echten Bewegung). Rest
+# identisch: ultrafast/zerolatency, kurzes GOP, 15 fps out, TCP.
+ffmpeg_args() {
+  if [ "$SRC_KIND" = "video" ]; then
+    printf '%s\n' -re -stream_loop -1 -i "$SRC"
+  else
+    printf '%s\n' -re -loop 1 -i "$SRC"
+  fi
+  printf '%s\n' \
+    -c:v libx264 -preset ultrafast -tune zerolatency \
+    -threads 2 \
+    -g 15 -keyint_min 15 -sc_threshold 0 \
+    -pix_fmt yuv420p -r 15 \
+    -f rtsp -rtsp_transport tcp \
+    "$RTSP"
+}
+
 start() {
-  if [ ! -f "$IMG" ]; then
-    echo "FEHLER: Testbild fehlt: $IMG"
+  if [ ! -f "$SRC" ]; then
+    echo "FEHLER: Quelle fehlt: $SRC"
     exit 1
   fi
 
@@ -114,13 +129,7 @@ start() {
   fi
 
   setsid nohup ffmpeg -hide_banner -loglevel error \
-    -re -loop 1 -i "$IMG" \
-    -c:v libx264 -preset ultrafast -tune zerolatency \
-    -threads 2 \
-    -g 15 -keyint_min 15 -sc_threshold 0 \
-    -pix_fmt yuv420p -r 15 \
-    -f rtsp -rtsp_transport tcp \
-    "$RTSP" > "$LOG" 2>&1 < /dev/null &
+    $(ffmpeg_args) > "$LOG" 2>&1 < /dev/null &
 
   sleep 4
   pids=$(find_publishers)
@@ -131,10 +140,10 @@ start() {
   fi
   echo "Publisher läuft:$pids"
   echo "  Kamera : $CAM"
-  echo "  Quelle : $IMG (geloopt)"
+  echo "  Quelle : $SRC ($([ "$SRC_KIND" = video ] && echo Video-Loop || echo Bild geloopt))"
   echo "  Ziel   : $RTSP"
   echo "  GOP    : IDR jede 1 s (-g 15 -keyint_min 15 -sc_threshold 0)"
-  echo "  Threads: 2 (13.11.: ein statisches Testbild braucht keinen
+  echo "  Threads: 2 (13.11.: ein Testbild/Loop braucht keinen
            Default-Thread-Pool; 24 Threads kosteten ~20% CPU last)"
   echo "  Log    : $LOG"
 }
@@ -170,8 +179,8 @@ status() {
 # Prozess. Kein setsid/nohup — das wäre wieder ein Daemon-Muster, bei dem
 # Supervisor den Wrapper als sofort beendet wertet.
 supervise() {
-  if [ ! -f "$IMG" ]; then
-    echo "FEHLER: Testbild fehlt: $IMG"
+  if [ ! -f "$SRC" ]; then
+    echo "FEHLER: Quelle fehlt: $SRC"
     exit 1
   fi
   local pids; pids=$(find_publishers)
@@ -182,13 +191,7 @@ supervise() {
     while :; do sleep 30; done
   fi
   exec ffmpeg -hide_banner -loglevel error \
-    -re -loop 1 -i "$IMG" \
-    -c:v libx264 -preset ultrafast -tune zerolatency \
-    -threads 2 \
-    -g 15 -keyint_min 15 -sc_threshold 0 \
-    -pix_fmt yuv420p -r 15 \
-    -f rtsp -rtsp_transport tcp \
-    "$RTSP"
+    $(ffmpeg_args)
 }
 
 case "$MODE" in
