@@ -1013,3 +1013,28 @@ Reihenfolge, deployed).
 sah. Das Rollback-Verhalten war trotzdem korrekt. Und: Nicht die
 Deploy-Fehlermeldung glauben, sondern den deployed Stand diffen
 (hier: 2 alte to_thread-Treffer = alter Code war aktiv).
+
+---
+
+## ✅ Erledigt: Port-Feld beim Kamera-Hinzufügen (18.11. ~00:15)
+
+**Wunsch (Mike):** Eingabefeld für Ports im add-Panel, damit gezielt
+danach gesucht werden kann.
+
+- **UI:** `#disc-ports` neben dem Subnetz-Feld — Einzelports und Bereiche
+  („2000, 8080-8085, 8899"), leer = Standard-ONVIF-Ports.
+- **Parsing im Endpoint:** Komma/Semikolon-getrennt, Bereiche mit
+  Bindestrich, ungültige Teile verworfen, Cap 64 Ports.
+- **Durchgereicht bis port_probe:** scan-Endpoint → scan_sync → _scan_bg →
+  scan(ports=...) → port_probe(ports=...).
+- **🐛 Bigger-Fix unterwegs:** port_probe lieferte nur Hosts, nicht den
+  offenen Port — jedes Gerät bekam port=8899 (Nvt-Default). Ein Gerät auf
+  8554/2000/etc. wurde also auf dem FALSCHEN Port identifiziert und als
+  „kein ONVIF" abgelegt. Fix: nach dem Probe je Host die Auftrags-Ports
+  nachtesten und dev.port auf den ersten Treffer setzen (bewiesen:
+  172.21.0.2 mit ports=[8554] → port: 8554 statt 8899).
+- **UI-E2E:** Scan aus dem Panel mit ports=8554 → gefunden, port 8554 im
+  Ergebnis, 0 JS-Fehler. (Hinweis: Der Scan braucht ~15-25s im /24 — das
+  Status-Feld zeigt live „läuft Ns…".)
+
+Commits: Port-Feld `…` (deploy rc=0) · Port-Mapping-Fix + Deploy.
