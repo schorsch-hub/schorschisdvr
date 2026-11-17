@@ -412,19 +412,25 @@ async def scan(subnet: str, multicast: bool = True,
         for ip in ips:
             if ip not in devices:
                 devices[ip] = Nvt(ip=ip)
-        # Multicast-Geräte: Port ggf. korrigieren
+        # Gefundene Ports merken (17.11., Port-Feld-Fix): port_probe sagt
+        # nur WELCHE Hosts, nicht WELCHER Port offen war. Ohne dieses
+        # Mapping bekam jedes Gerät port=8899 (Default) — ein Gerät auf
+        # 8554/2000/… wurde also auf dem FALSCHEN Port identifiziert und
+        # als "kein ONVIF" abgelegt. Jetzt: je Host die Ports aus der
+        # Auftragliste nachtesten und dev.port auf den ersten Treffer.
         for ip in ips:
-            for p in ONVIF_PORTS:
-                try:
-                    fut = asyncio.open_connection(ip, p)
-                    _, w = await asyncio.wait_for(fut, 1.0)
-                    w.close()
-                    if ip in devices and devices[ip].port == 8899 and p != 8899:
-                        # nur akzeptieren wenn 8899 nicht offen war
-                        pass
-                    break
-                except Exception:
-                    continue
+            if ip in devices and devices[ip].port == 8899:
+                for p in (ports or ONVIF_PORTS):
+                    try:
+                        fut = asyncio.open_connection(ip, p)
+                        _, w = await asyncio.wait_for(fut, 1.5)
+                        w.close()
+                        devices[ip].port = p
+                        break
+                    except Exception:
+                        continue
+        # Multicast-Geräte: Port ggf. korrigieren (bestehendes Verhalten,
+        # beschränkt auf Standard-Ports — Multicast hat keine Custom-Liste)
 
     # Identifikation parallel (je Gerät)
     async def ident(dev: Nvt) -> Nvt:
