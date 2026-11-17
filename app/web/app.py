@@ -232,15 +232,24 @@ async def lifespan(app: FastAPI):
         logger.info("Kamera geladen: %s (enabled=%s)",
                     entry.get("name", entry["id"]),
                     bool(entry.get("enabled", True)))
-    # Autostart (15.11.): nur enabled-Kameras starten ihren MJPEG-Kanal —
-    # der Power-Schalter im Kamera-Dialog wirkt damit über Neustarts.
-    for cam in manager.list_cameras():
-        if cam.enabled:
-            try:
-                await manager.start_mjpeg(cam.id)
-            except Exception as exc:
-                logger.warning("Autostart %s fehlgeschlagen: %s", cam.id, exc)
     storage_mgr.start()  # Auto-Cleanup mit Retention-Policy
+
+    # Autostart (15.11., verlagert 17.11.): NACH dem yield — also erst,
+    # wenn der Server (und damit /api/health) erreichbar ist. Vorher
+    # blockierten langsame/hängende Kamera-Starts den Lifespan: bei 4
+    # Kameras mit Retry-Pausen antwortete Health erst nach vielen Sekunden,
+    # und start.sh schoss den Start als "failed" ab (Deploy-Rollback-Chain
+    # vom 17.11. 03:47). Die Kamera-Starts sind Hintergrund-Arbeit — sie
+    # müssen den Server-Start nicht aufhalten; der Watchdog fängt Fehler.
+    async def _autostart():
+        for cam in manager.list_cameras():
+            if cam.enabled:
+                try:
+                    await manager.start_mjpeg(cam.id)
+                except Exception as exc:
+                    logger.warning("Autostart %s fehlgeschlagen: %s", cam.id, exc)
+    asyncio.create_task(_autostart())
+
     yield
     await manager.stop_all()
     await audio_mgr.stop_all()
