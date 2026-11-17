@@ -1347,6 +1347,30 @@ async def onvif_scan(payload: Optional[dict] = None):
     except ValueError as e:
         raise HTTPException(400, f"ungültiges Subnetz: {e}")
 
+    # Ports (17.11., Mikes Wunsch): eigene Portliste für den Port-Scan.
+    # Akzeptiert einzelne Ports und Bereiche ("2000,8080-8085,8899") —
+    # Komma/seminikolon/getrennt, Bereich mit Bindestrich. Ungültige Teile
+    # werden verworfen (robust), bei leerer Ergebnisliste: Default-Ports.
+    raw_ports = str(payload.get("ports") or "").strip()
+    ports: List[int] = []
+    if raw_ports:
+        for teil in raw_ports.replace(";", ",").split(","):
+            teil = teil.strip()
+            try:
+                if "-" in teil:
+                    a, b = teil.split("-", 1)
+                    lo, hi = int(a), int(b)
+                    if 1 <= lo <= 65535 and 1 <= hi <= 65535 and lo <= hi:
+                        ports.extend(range(lo, hi + 1))
+                else:
+                    p = int(teil)
+                    if 1 <= p <= 65535:
+                        ports.append(p)
+            except ValueError:
+                continue
+    if ports:
+        ports = sorted(set(ports))[:64]   # Cap: 64 Ports reichen, protects timeouts
+
     from camera.onvif_scan import scan_sync
     _onvif_scan_state.update({
         "running": True, "subnet": subnet, "found": 0, "devices": [],
@@ -1362,6 +1386,7 @@ async def onvif_scan(payload: Optional[dict] = None):
                 multicast=bool(payload.get("multicast", True)),
                 user=payload.get("user") or None,
                 passwd=payload.get("password") or None,
+                ports=ports,
             )
             _onvif_scan_state.update({
                 "found": len(devs), "devices": devs, "running": False})

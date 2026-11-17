@@ -391,8 +391,14 @@ async def identify(ip: str, port: int = 8899,
 async def scan(subnet: str, multicast: bool = True,
                user: Optional[str] = None,
                passwd: Optional[str] = None,
-               port_scan: bool = True) -> List[Nvt]:
-    """Kompletter Scan: Discovery + Port-Scan + Identifikation."""
+               port_scan: bool = True,
+               ports: Optional[List[int]] = None) -> List[Nvt]:
+    """Kompletter Scan: Discovery + Port-Scan + Identifikation.
+
+    ports (17.11., Mikes Wunsch): eigene Portliste für den Port-Scan —
+    z. B. eine Kamera auf einem exotischen Port gezielt suchen. None =
+    die Standard-ONVIF-Ports.
+    """
     devices: Dict[str, Nvt] = {}
 
     if multicast:
@@ -402,7 +408,7 @@ async def scan(subnet: str, multicast: bool = True,
             logger.warning("Discovery-Phase: %s", exc)
 
     if port_scan:
-        ips = await port_probe(subnet)
+        ips = await port_probe(subnet, ports=ports or ONVIF_PORTS)
         for ip in ips:
             if ip not in devices:
                 devices[ip] = Nvt(ip=ip)
@@ -440,12 +446,12 @@ async def scan(subnet: str, multicast: bool = True,
 
 
 def _scan_bg(subnet: str, multicast: bool, user: Optional[str],
-               passwd: Optional[str]) -> List[dict]:
+               passwd: Optional[str], ports: Optional[List[int]] = None) -> List[dict]:
     """Läuft in eigenem Thread: blockiert bis Ergebnisse da sind."""
     async def _run():
         try:
             devices = await asyncio.wait_for(
-                scan(subnet, multicast, user, passwd), timeout=90)
+                scan(subnet, multicast, user, passwd, ports=ports), timeout=90)
             return [d.summary() for d in devices]
         except asyncio.TimeoutError:
             return []
@@ -455,7 +461,8 @@ def _scan_bg(subnet: str, multicast: bool, user: Optional[str],
 
 def scan_sync(subnet: str, multicast: bool = True,
               user: Optional[str] = None,
-              passwd: Optional[str] = None) -> List[dict]:
+              passwd: Optional[str] = None,
+              ports: Optional[List[int]] = None) -> List[dict]:
     """Blockierter Wrapper — sicher aus Async-Code UND CLI aufrufbar.
 
     Nicht direkt aus einem laufenden Event-Loop (asyncio.run scheitert
@@ -466,7 +473,7 @@ def scan_sync(subnet: str, multicast: bool = True,
 
     def _target():
         try:
-            result_box["data"] = _scan_bg(subnet, multicast, user, passwd)
+            result_box["data"] = _scan_bg(subnet, multicast, user, passwd, ports)
         except Exception as exc:  # noqa: BLE001
             result_box["error"] = exc
 

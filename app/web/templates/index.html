@@ -58,6 +58,10 @@
       <div class="disc-controls">
         <button id="disc-scan" type="button">🔍 Kameras suchen</button>
         <input id="disc-subnet" placeholder="Subnetz (leer = aus Config)" size="18" title="z. B. 192.168.178.0/24 — leer = aus den Kameras ableiten">
+        <!-- Port-Feld (18.11., Mikes Wunsch): gezielt nach Ports suchen.
+             Einzelports + Bereiche ("2000, 8080-8085, 8899"). Leer = die
+             Standard-ONVIF-Ports. -->
+        <input id="disc-ports" placeholder="Ports (z.B. 2000,8080-8085)" size="18" title="Eigene Portliste für die Kamera-Suche. Einzelports oder Bereiche, getrennt per Komma. Leer = Standard-ONVIF-Ports (8899, 80, 8080, 8000, 2020).">
         <!-- Credentials (16.11., Mikes Wunsch): falls sich an den
              Zugangsdaten was ändert. Optional — leer = Kamera fragt ohne
              Auth / nutzt die gespeicherten .61-Creds als Fallback. -->
@@ -1159,6 +1163,9 @@ async function discStart() {
   if (list) list.innerHTML = "<p class='muted small'>Suche Kameras…</p>";
   try {
     const scanBody = subnet ? {subnet} : {};
+    // Ports (18.11.): mitliefern, wenn eingegeben — gezielter Port-Scan.
+    const dports = ($("disc-ports").value || "").trim();
+    if (dports) scanBody.ports = dports;
     // Credentials (16.11.): mitliefern, wenn eingegeben — der Scan kann
     // damit auch Stream-URIs von Token-Kameras holen (.61-Lektion).
     const du = ($("disc-user").value || "").trim();
