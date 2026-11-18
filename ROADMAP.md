@@ -1038,3 +1038,26 @@ danach gesucht werden kann.
   Status-Feld zeigt live „läuft Ns…".)
 
 Commits: Port-Feld `…` (deploy rc=0) · Port-Mapping-Fix + Deploy.
+
+---
+
+## ✅ Erledigt: Watchdog Fall 4 — No-Frame-Timeout beim Start (18.11. ~02:20)
+
+**Anlass:** Die .61 hing am 18.11. mit „Port offen, aber stumm" (RTSP-Dienst
+der Kamera nach Flap) — ffmpeg lief formal, aber kam nie zu Frames. Der
+Stall-Watchdog braucht `active_clients > 0`; ohne Viewer lief der Hang
+stumm bis zum Idle-Freigeben.
+
+**Neu:** `start_frame_timeout_s` (Default 60 s, env `START_FRAME_TIMEOUT_S`):
+Liefert ein Stream innerhalb des Fensters nach Start **keinen einzigen
+Frame**, startet der Watchdog neu — **ohne Client-Abhängigkeit** (das ist
+der Unterschied zum Stall-Fall). Backoff/Max-Restarts gelten weiter
+(dauerhaft tote Kameras eskalieren sauber).
+
+**Kontext bei der Abnahme:** Die .61 erholtete sich (nach Mikes Power-
+Cycle) während des Tests — der Watchdog hatte nichts zu feuern, aber der
+Frame-Nachweis lief: `last_frame_at` tickte sekündlich, state running.
+Die Mechanik steht und greift beim nächsten Flap (der kommt, siehe
+12.11. + 18.11.).
+
+Commits: `…` (rtsp.py + app.py, deploy rc=0).
