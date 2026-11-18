@@ -2614,6 +2614,14 @@ async function autoSelectStream(camId) {
   }
   if (myGen !== autoPlay.gen) return;
   $("meta").innerHTML = metaHtml(cam, info);
+
+  // 6) Audio-Freigabe (18.11., Bugfix): Der Autoplay-Pfad lief komplett
+  // OHNE audioEnable — nur der manuelle Play-Button kannte den Aufruf.
+  // Folge: im MJPEG-Modus (Klick auf Kamera) blieb der 🔊-Button
+  // disabled, obwohl die Kamera Ton hat (stopView hatte ihn auf AUS
+  // gesetzt und niemand re-enablete). NACH dem Probe-Block — hat_audio
+  // ist dann aktuell.
+  audioEnable(await audioAvailable());
 }
 
 // Kette weiterreichen: _selectPtz ist NUR der Vorgänger — der PTZ-Check
