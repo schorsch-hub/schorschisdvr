@@ -36,7 +36,7 @@ import struct
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
-logger = logging.getLogger("ptz_ajcloud")
+logger = logging.getLogger("ptz_gly")
 
 # --------------------------------------------------------------------------
 # Aus der dekompilierten App: net.ajcloud.wansviewplus.entity.camera.PtzCtrlType
