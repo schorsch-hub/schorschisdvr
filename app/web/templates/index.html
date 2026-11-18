@@ -1045,9 +1045,14 @@ async function playMjpeg() {
   img.src = `/api/cameras/${state.selected}/mjpeg?t=${Date.now()}`;
   viewStream = { cam: state.selected, kind: "mjpeg", at: Date.now() };
   streamStateFromCam(state.cameras.find(c => c.id === state.selected), "mjpeg");
-  // MJPEG kann kein Audio — Controls bleiben aus (statt zu suggerieren,
-  // es käme Ton). Wer Ton will, nimmt den HLS-Button.
-  audioEnable(false);
+  // Audio im MJPEG-Modus (18.11., Bugfix): Der 🔊-Button wurde hier
+  // HARD disabled — korrekt fürs alte HLS-Video-Audio, aber seit dem
+  // WS-Echtzeit-Pfad (12.11.) kommt der Ton unabhängig vom View-Modus
+  // aus dem WebSocket. Der Kommentar "MJPEG kann kein Audio" beschrieb
+  // den Transport, nicht die Möglichkeit. Jetzt: gleiche Prüfung wie im
+  // HLS-Pfad (hls/info → hat die Kamera eine Audiospur?) — kameras ohne
+  // Ton bleiben weiter ausgegraut, .59/.61/.55 bekommen ihren Button.
+  audioEnable(await audioAvailable());
 }
 
 async function playHls() {
