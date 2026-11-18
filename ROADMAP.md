@@ -1122,3 +1122,31 @@ Reihenfolge = mein Vorschlag nach Nutzen/Aufwand.
    exponentiellem Backoff PRO Kamera (verhindert Reboot-Churn bei
    dauerhaft toter Hardware).
 
+
+7. **Native Installation auf dem Homelab-Host** (18.11. ~04:20, Mikes Frage
+   „würde es theoretisch auch nativ laufen?" — Analyse gemacht, Antwort: ja)
+
+   **Host-Voraussetzungen bereits erfüllt:** Python 3.14.4, ffmpeg/ffprobe
+   installiert, venv-Support ok, mediamtx läuft als portables Binary.
+   Requirements sind 4 reine Python-Pakete; cv2/onnxruntime/numpy via pip
+   in eigenem venv.
+
+   **Vorteile nativ:** kein Bridge-NAT bei den RTSP-Streams, kein
+   Container-Recreate-Risiko für Credentials (der 15.11.-Ausfall wäre
+   unmöglich), volle 4 Kerne ohne Overhead.
+
+   **Nachteile:** keine Isolation (ffmpeg-Leak frisst Host-RAM direkt),
+   Python 3.14 ist brandneu (onnxruntime/opencv-Wheels müssen passen —
+   zu prüfen), deploy.sh-Flow (7 Stufen mit Backup/Rollback) müsste auf
+   systemd-Units umgebaut werden.
+
+   **Umsetzungsidee:** `install-native.sh` (venv + deps + systemd-Unit
+   `schorschisdvr.service`), App-Code ist so portabel, dass nichts
+   angepasst werden muss (alles env-gesteuert: CONFIG_PATH,
+   RECORDINGS_DIR, APP_PORT). **Hybrid-Gedanke:** Container bleibt
+   Primär, native Installation als Fallback/Zweitinstanz — beide könnten
+   sogar parallel laufen (unterschiedliche Ports).
+
+   **Aufwand:** ~1-2h inkl. Wheel-Check für Python 3.14. Priorität:
+   niedrig (Container läuft stabil), aber gut als Disaster-Recovery-
+   Option.
