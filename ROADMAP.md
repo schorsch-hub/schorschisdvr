@@ -1093,3 +1093,32 @@ Button aktiv im MJPEG-Autoplay → Klick → 🔊 → **WS running, 1 client,
 
 Commits: audioEnable-Position `…` (3 Deploys, zwei mit Syntax-/Positions-
 Fehlern — der deploy.sh-JS-Check fing den ersten sauber ab).
+
+---
+
+## 💡 Ideen-Pool (18.11. ~03:35, Mike sammelt Erfahrungen — freie Vorschläge)
+
+Nicht beauftragt, aber aus der Architektur heraus sinnvoll weiterzubauen.
+Reihenfolge = mein Vorschlag nach Nutzen/Aufwand.
+
+1. **Event-Historie mit Bildern** — Motion/KI-Events existieren mit
+   Snapshots; ein „was war los um HH:MM"-Blick mit Bildern wäre der
+   dicke Mehrwert (Bausteine: timeline + events + snapshot-Dateien —
+   fehlt nur die UI-Aggregation).
+2. **Benachrichtigungen** — KI-Erkennung (z. B. Person auf dem Balkon,
+   .61) → Push aufs Handy. Telegram-Kanal existiert im Setup; der
+   on_event-Callback ist die einzige Verdrahtungsstelle.
+3. **Zeitraffer / Zeitraum-Export** — Recordings liegen vor; „Tag in 60
+   Sekunden" als MP4 aus den Segmenten (ffmpeg concat) — schön für
+   Verlaufsanalysen.
+4. **Grid-Sync-Playback** — Mehrkamera-Raster existiert; Live-Sync aller
+   Streams mit gemeinsamer Timeline-Position wäre der nächste Schritt
+   (HLS-Latenz macht das knifflig, MJPEG einfacher).
+5. **KI-Regel-Ebene** — Zonen + Klassen + Zeitfenster kombinieren:
+   „Person in Zone X ABER nur 22:00–06:00 → Alarm". Bausteine vorhanden
+   (zonen, trigger_classes, cooldown), es fehlt die Regel-Engine + UI.
+6. **No-Frame-Watchdog-Erweiterung** — der 18.11.-Fall („.61 hängt
+   formal-laufend") ist behoben;.next level: Flap-Erkennung mit
+   exponentiellem Backoff PRO Kamera (verhindert Reboot-Churn bei
+   dauerhaft toter Hardware).
+
