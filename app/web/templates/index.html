@@ -899,6 +899,15 @@ let audioGain = null;       // GainNode = die Lautstärke
 let audioOn = false;        // will der User Ton?
 async function audioAvailable() {
   if (!state.selected) return false;
+  // 18.11. (Bugfix): hls/info-Flag kommt aus der Master-Playlist — die
+  // existiert nur, wenn HLS LÄUFT. Im MJPEG-Modus war sie leer → Button
+  // aus, obwohl die Kamera Ton hat (Beweis: okam55, ffprobe pcm_alaw,
+  // hls/info audio:false nur weil HLS aus war). Die Kamera-Liste
+  // (/api/cameras → info.has_audio) kommt aus der PROBE und gilt
+  // modus-unabhängig. hls/info bleibt als Fallback für Kameras, deren
+  // Probe älter ist als die HLS-Erkenntnis.
+  const cam = state.cameras.find(c => c.id === state.selected);
+  if (cam && cam.info && cam.info.has_audio) return true;
   try {
     const info = await api("GET", `/api/cameras/${state.selected}/hls/info`);
     return !!info.audio;
