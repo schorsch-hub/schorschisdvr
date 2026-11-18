@@ -1061,3 +1061,35 @@ Die Mechanik steht und greift beim nächsten Flap (der kommt, siehe
 12.11. + 18.11.).
 
 Commits: `…` (rtsp.py + app.py, deploy rc=0).
+
+---
+
+## ✅ Erledigt: Echtzeit-Ton im MJPEG-Modus (18.11. ~02:46–03:10)
+
+**Bug (Mike):** „Der Echtzeit-Ton im MJPEG-Modus lässt sich nicht aktivieren."
+Der 🔊-Button blieb disabled.
+
+**ZWEI Bugs zusammen:**
+
+1. **`playMjpeg` disabled den Button hart** (`audioEnable(false)` —
+   Legacy aus der Zeit, als Ton nur aus dem HLS-<video> kam; seit dem
+   WS-Pfad (12.11.) ist der Ton modus-unabhängig). Fix: gleiche Prüfung
+   wie im HLS-Pfad.
+2. **`audioAvailable` fragte das falsche Flag:** `hls/info.audio` kommt
+   aus der Master-Playlist — die existiert nur bei laufendem HLS. Im
+   MJPEG-Modus: `audio: false` trotz Ton (Beweis: okam55 ffprobe
+   pcm_alaw, hls/info audio:false). Fix: Erst `cam.info.has_audio`
+   (aus der Probe, modus-unabhängig), hls/info als Fallback.
+
+**Und ein dritter auf dem Weg:** Der Autoplay-Pfad (`autoSelectStream`
+— läuft bei JEDEM Kamera-Klick) rief `audioEnable` NIE (nur der
+manuelle Play-Button tat es), und die erste Fix-Position stand hinter
+dem `if (!needProbe) return` — bei Kameras mit bekannter Auflösung
+verließ die Funktion vorher. Endposition: VOR dem needProbe-Block.
+
+**E2E (Playwright, echtes Mikrofon-freies Browser-Audio):**
+Button aktiv im MJPEG-Autoplay → Klick → 🔊 → **WS running, 1 client,
+192.000 bytes übertragen** — Echtzeit-Ton im MJPEG-Modus läuft.
+
+Commits: audioEnable-Position `…` (3 Deploys, zwei mit Syntax-/Positions-
+Fehlern — der deploy.sh-JS-Check fing den ersten sauber ab).
