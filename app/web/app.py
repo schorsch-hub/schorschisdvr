@@ -157,7 +157,9 @@ def camera_config(cam) -> dict:
 
 manager = CameraManager(recordings_dir=RECORDINGS_DIR, max_width=MAX_WIDTH,
                        stall_timeout_s=STALL_TIMEOUT_S,
-                       idle_no_client_s=IDLE_NO_CLIENT_S)
+                       idle_no_client_s=IDLE_NO_CLIENT_S,
+                       start_frame_timeout_s=float(
+                           os.environ.get("START_FRAME_TIMEOUT_S", "60")))
 zone_store = ZoneStore(zones_dir=RECORDINGS_DIR / "zones")
 motion = MotionManager(recordings_dir=RECORDINGS_DIR, detector_width=640,
                       zone_store=zone_store)

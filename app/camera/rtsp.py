@@ -259,6 +259,7 @@ class CameraManager:
                  watchdog_backoff_max_s: float = 30.0,
                  stall_timeout_s: float = 30.0,
                  idle_no_client_s: float = 60.0,
+                 start_frame_timeout_s: float = 60.0,
                  hls_segment_time: int = 2,
                  hls_window_segments: int = 30):
         self.cameras: Dict[str, Camera] = {}
@@ -296,6 +297,13 @@ class CameraManager:
         # die stdout-Pipe, ffmpeg blockiert nach 64 KB und hält trotzdem die
         # Kamera-Verbindung. Genau dieses Muster war am 8.11. der Zombie.
         self.idle_no_client_s = max(10.0, float(idle_no_client_s))
+        # No-Frame-Timeout beim Start (18.11., .61-Hang): Wenn ein Stream
+        # innerhalb dieses Fensters nach dem Start KEINEN Frame liefert,
+        # startet der Watchdog neu — unabhängig von Clients. Genau das
+        # Muster, das die .61 am 18.11. hatte: ffmpeg "lief" formal, aber
+        # die Kamera antwortete nicht (Flap) → stiller Hang bis zum Idle-
+        # Timeout, solange kein Viewer da war.
+        self.start_frame_timeout_s = max(15.0, float(start_frame_timeout_s))
         # HLS: Segmentlänge + DVR-Fenster (Segmente x Segmentlänge)
         self.hls_segment_time = max(1, int(hls_segment_time))
         self.hls_window_segments = max(3, int(hls_window_segments))
@@ -729,7 +737,7 @@ class CameraManager:
                 # bleibt für immer None), hat sie nie erreicht und wäre nie
                 # freigegeben worden. Beweis: restart_count=7, wanted=True,
                 # sec_since_client=28 — der Timer lief, die Prüfung nicht.
-                abbruch = None                      # None | tod | stall | idle
+                abbruch = None                      # None | tod | stall | idle | noframe
                 while True:
                     if proc.returncode is not None:
                         abbruch = "tod"
@@ -740,6 +748,17 @@ class CameraManager:
                     if (cam.client_seen_at is not None and
                             jetzt - cam.client_seen_at > self.idle_no_client_s):
                         abbruch = "idle"
+                        break
+                    # Fall 4 (No-Frame-Start, 18.11.): noch NIE ein Frame
+                    # seit dem Start + Fenster abgelaufen → Kamera hängt
+                    # vermutlich (Flap), Neustart — OHNE Client-Abhängigkeit.
+                    # Der Stall-Fall (unten) braucht active_clients>0 und
+                    # greift damit nie, wenn keiner zusieht; dieser Fall
+                    # schließt genau diese Lücke für den STREAM-START.
+                    if (cam.last_frame_at is None
+                            and cam.started_at is not None
+                            and jetzt - cam.started_at > self.start_frame_timeout_s):
+                        abbruch = "noframe"
                         break
                     # Fall 2 (Stall): kein Frame seit stall_timeout_s.
                     # Bezugszeit ist das letzte Frame ODER der Prozessstart —
@@ -753,6 +772,17 @@ class CameraManager:
                         break
                     await asyncio.sleep(2.0)
 
+                # Fall 4-Behandlung VOR dem Idle-Return: hier WIRD neu
+                # gestartet (die Kamera soll ja wiederkehren), der Idle-Fall
+                # gibt dagegen frei. Deshalb eigener Zweig vor "idle"-Return
+                # — kein Durchfallen in die normale Restart-Logik nötig, die
+                # Backoff-Zählung gilt genauso (ein dauerhaft toter Stream
+                # eskaliert über watchdog_max_restarts).
+                if abbruch == "noframe":
+                    logger.warning(
+                        "Watchdog %s: kein Frame %.0fs nach Start — "
+                        "Kamera hängt vermutlich (Flap), Neustart",
+                        cam_id, time.time() - (cam.started_at or 0))
                 # Fall 3: niemand schaut zu → Kamera freigeben, kein Restart.
                 # Der ffmpeg würde sonst bei voller stdout-Pipe (64 KB, keiner
                 # liest) blockieren und die Verbindung trotzdem halten — genau
