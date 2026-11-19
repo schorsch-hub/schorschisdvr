@@ -1184,3 +1184,41 @@ Image-Layer-Kontext“) ist für den Supervisor abgedeckt. Credentials
 sind seit 15.11. recreate-sicher, Config-Live-Datei jetzt auch.
 
 ---
+
+---
+
+## ✅ Erledigt: Event-Historie mit Bildern (19.11. ~21:45)
+
+**Wunsch (Mike):** „Baue die Event-Historie mit Bildern" (Ideen-Pool-1).
+
+**Feature:** Neues „🕘 Historie"-Panel in der Button-Leiste — eine
+aggregierte Chronik über ALLE Ereignis-Quellen:
+
+- **`GET /api/events/history`** (cam_id, day, limit) fusioniert drei
+  Quellen chronologisch (neueste zuerst):
+  1. **Motion-Snapshots** (Platte, recordings/motion/<cam>/) — 1930 Stück,
+     Timestamp aus dem Dateinamen geparst
+  2. **Alarm-Events** (Platte, recordings/events/<cam>/) mit Clip-Link
+     (event_full.mp4) **und Vorschaubild**: thumb.jpg wird per ffmpeg aus
+     dem Event-Video erzeugt und gecacht (erster Aufruf baut, danach
+     nur noch Lesen) — Bool-Sperre gegen Doppel-Erzeugung
+  3. **KI-Events** (Speicher) mit erkannter Klasse + Inferenz-Dauer
+     (Hinweis: nur seit letztem App-Neustart, Disk-Persistenz für
+     KI-Events fehlt noch — notiert für später)
+- **UI:** Tages-Dropdown, Kamera-Scope (folgt der aktuellen Auswahl),
+  Vorschaubild je Eintrag,far­bige Badges (motion/alarm/ki),
+  Clip-Download. Echter Lazy-Load der Bilder.
+
+**Zwei Bugs auf dem Weg (beide deployed):**
+1. `asyncio.Lock().acquire_nowait()` in einem **sync** Helfer — crashte
+   mit 500 (`AttributeError`). Fix: Bool-Set-Marker statt Lock
+   (Python-Standard-Wissen: Lock gehört in async-Code).
+2. Die erste Lock-Variante wurde nie freigegeben → alle Thumbs blieben
+   None (Endpoint lieferte img:false). Mit Log-Zeilen im Helfer
+   verifiziert: rc=0, existiert=True — jetzt img:true in der API.
+
+**E2E (Playwright):** Panel öffnet sich, 60 Einträge geladen, Badge
+1990, Scope „alle Kameras", erstes Item „Alarm (ki)" mit **geladenem
+Vorschaubild (1280px breit)**, 0 JS-Fehler.
+
+Commit: `…` (app.py + index.html + style.css).
