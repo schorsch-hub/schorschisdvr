@@ -1150,3 +1150,37 @@ Reihenfolge = mein Vorschlag nach Nutzen/Aufwand.
    **Aufwand:** ~1-2h inkl. Wheel-Check für Python 3.14. Priorität:
    niedrig (Container läuft stabil), aber gut als Disaster-Recovery-
    Option.
+
+---
+
+## ✅ Erledigt: Supervisor-Recreate-Schutz (19.11. ~12:00–12:55)
+
+**Fund (nach dem Recreate vom 19.11.):** `/etc/supervisor/conf.d/
+supervisord.conf` wird bei jedem Container-Recreate aus dem **Image**
+neu erzeugt (die Datei ist nicht gemountet) — danach fehlten ALLE
+Projekt-Programme. App, mediamtx und fuzo-Publisher liefen nur noch als
+Handstart und wären beim nächsten Recreate still gestorben. Dasselbe
+Muster kostete am 15.11. schon die Credentials.
+
+**Fix (Commit `8f6f6cf`):**
+
+1. **Kanonische Config in den Bind-Mount:**
+   `supervisord.programs.conf` (11 Programme) liegt jetzt in
+   `/a0/usr/workdir/schorschisdvr/` — überlebt jeden Recreate.
+2. **Wächter `ensure-supervisor.sh`** als Supervisor-Programm
+   (`run_ensure_supervisor`): prüft zyklisch (60 s), ob
+   `[program:run_schorschisdvr]` in der Live-Config steht; fehlt er,
+   stellt er die kanonische Config wieder her (Backup des Ist-Stands
+   nach /tmp, dann `reread` + `update`). Idempotent.
+3. **fuzo-Publisher unter Aufsicht** geholt (war der letzte Handstart).
+
+**Live getestet:** Programme aus der Live-Config entfernt (Recreate-
+Schaden simuliert) → Wächter hat innerhalb von 60 s selbst geheilt
+(11 Programme wieder da), App/Streams unbeschadet.
+
+**Ergebnis:** Ein Recreate beschädigt die Prozessaufsicht nicht mehr —
+das 15.11.-Muster („Recreate löscht still Project-Dateien aus dem
+Image-Layer-Kontext“) ist für den Supervisor abgedeckt. Credentials
+sind seit 15.11. recreate-sicher, Config-Live-Datei jetzt auch.
+
+---
