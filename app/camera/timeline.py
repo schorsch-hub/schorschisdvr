@@ -183,6 +183,31 @@ def paginate(data: dict, page: int, per_page: int = 20) -> dict:
     }
 
 
+# ---------------------------------------------------------------- Zeitraffer
+
+def collect_snapshots(cam_id: str, motion_dir: Path) -> List[dict]:
+    """Snapshots einer Kamera chronologisch — Basis für Zeitraffer.
+
+    Dateiname: <cam>_<YYYYMMDD>_<HHMMSS>_<epoch>.jpg (Motion-Modul).
+    Parse-Fehler (Fremddateien im Ordner) werden übersprungen.
+    """
+    base = Path(motion_dir) / cam_id
+    if not base.is_dir():
+        return []
+    out: List[dict] = []
+    for jpg in sorted(base.glob("*.jpg")):
+        teile = jpg.stem.split("_")
+        if len(teile) < 4:
+            continue
+        try:
+            ts = float(teile[-1])
+        except ValueError:
+            continue
+        out.append({"file": str(jpg), "ts": ts, "name": jpg.name})
+    out.sort(key=lambda s: s["ts"])
+    return out
+
+
 def slot_nav(data: dict, hour: int) -> dict:
     """Vorheriger/nächster Nicht-Leer-Slot für die Sprung-Navigation."""
     filled = [s for s in data["slots"] if s["count"] > 0]
