@@ -187,3 +187,42 @@ autorestart=true
 startretries=3
 stopasgroup=true
 killasgroup=true
+
+; Test-Publisher für 'fuzo' (17.11.): echte MP4-Videodatei im Loop.
+; WARUM AUCH DAS UNTER SUPERVISOR: beim Container-Recreate am 19.11. war
+; der Publisher ein Handstart und überlebte nur zufällig — dieselbe Falle
+; wie bei kitest/kitest169. supervise-Modus wie dort (exec statt setsid).
+[program:run_fuzo_publisher]
+command=/a0/usr/workdir/schorschisdvr/teststream.sh fuzo supervise
+user=root
+directory=/a0/usr/workdir/schorschisdvr
+stopwaitsecs=10
+startsecs=3
+stdout_logfile=/tmp/fuzo_pub.log
+stdout_logfile_maxbytes=0
+stderr_logfile=/tmp/fuzo_pub.log
+stderr_logfile_maxbytes=0
+autorestart=true
+startretries=3
+stopasgroup=true
+killasgroup=true
+
+; Waechter gegen Recreate-Verlust (19.11.): Ein Container-Recreate erzeugt
+; /etc/supervisor/conf.d/supervisord.conf aus dem Image neu — alle
+; Projekt-Programme sind dann schlagartig weg (am 19.11. real passiert,
+; die Dienste liefen danach nur als Handstart). Dieses Programm prueft das
+; zyklisch und stellt die kanonische Config aus dem Bind-Mount wieder her.
+[program:run_ensure_supervisor]
+command=/a0/usr/workdir/schorschisdvr/ensure-supervisor.sh
+user=root
+directory=/a0/usr/workdir/schorschisdvr
+stopwaitsecs=5
+startsecs=3
+stdout_logfile=/tmp/ensure-supervisor.log
+stdout_logfile_maxbytes=0
+stderr_logfile=/tmp/ensure-supervisor.log
+stderr_logfile_maxbytes=0
+autorestart=true
+startretries=3
+stopasgroup=true
+killasgroup=true
