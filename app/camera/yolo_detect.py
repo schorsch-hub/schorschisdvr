@@ -213,16 +213,17 @@ class YoloManager:
         self.tasks: Dict[str, asyncio.Task] = {}
         self.processes: Dict[str, object] = {}
         self.events: Dict[str, List[dict]] = {}
+        self.configs: Dict[str, dict] = {}
+        self.max_events = 100
         # Disk-Events je Kamera beim Start laden (19.11.) — die letzten
         # N Stück, damit die Historie/UI über Neustarts hinweg etwas
         # zu zeigen hat. Speicher bleibt die schnelle Quelle.
+        # MUSS NACH max_events stehen: _read_disk_events nutzt es.
         if self.events_dir:
             for cam_id in (c.name for c in (self.events_dir / "ki").glob("*") if c.is_dir()):
                 disk = self._read_disk_events(cam_id)
                 if disk:
                     self.events[cam_id] = disk
-        self.configs: Dict[str, dict] = {}
-        self.max_events = 100
         # Alarm-Callback: on_event(cam_id, objects) — wie im Motion-Modul
         self.on_event: Optional[object] = None
         # Letzte Erkennung je Kamera (für Overlay-Polling ohne Cooldown)
