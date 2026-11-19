@@ -33,7 +33,8 @@ from camera.rtsp import (CameraManager, probe_stream, StreamState,
 from camera import creds_store
 from camera.motion import MotionManager, MotionConfig
 from camera.record import RecordingManager, RecordConfig
-from camera.timeline import TimelineIndex, paginate, slot_nav
+from camera.timeline import (TimelineIndex, paginate, slot_nav,
+                             collect_snapshots)
 from camera.zones import Zone, ZoneStore
 from camera.storage import StorageManager, StoragePolicy
 from camera.yolo_detect import YoloManager, YoloDetector, COCO_CLASSES
@@ -1235,6 +1236,140 @@ async def timeline_nav(cam_id: str, hour: int = 0):
         raise HTTPException(400, "hour muss 0-23 sein")
     data = await timeline_index.build_timeline(cam_id)
     return slot_nav(data, hour=hour)
+
+
+# ------------------------------------------------------------------ Zeitraffer
+# Zeitraffer-/Zeitraum-Export (19.11., Mikes Wunsch): Aus den
+# Motion-Snapshots (oder einem HLS-Zeitfenster) ein Video bauen.
+#
+# Zwei Baupläne teilen sich den Endpoint:
+#   1. **Snapshots** (source=snapshots, Default): Bildsequenz → Video via
+#      ffmpeg concat — JPGs in ein MP4, wählbare Zeitraffer-Geschwindigkeit
+#      (fps der AUSGABE; Snapshots bleiben in Originalabständen).
+#   2. **HLS-Fenster** (source=hls): die TS-Segmente aus dem Ringpuffer-
+#      Fenster direkt concatenieren — ein echter Mitschnitt des
+#      betrachteten Zeitraums (kein Zeitraffer, sondern Export).
+#
+# Beide laufen im Hintergrund (Job-State-Dict wie beim ONVIF-Scan) —
+# ffmpeg dauert Sekunden und blockiert nicht den Event-Loop.
+
+_timelapse_jobs: Dict[str, dict] = {}
+
+
+@app.post("/api/cameras/{cam_id}/timelapse")
+async def timelapse_start(cam_id: str, payload: Optional[dict] = None):
+    """Zeitraffer bauen (Hintergrund-Job). Body:
+    {"source": "snapshots"|"hls", "fps": 10, "limit": 300,
+     "day": "YYYY-MM-DD"}
+    Antwort sofort, Fortschritt per GET /timelapse/status.
+    """
+    if not manager.get_camera(cam_id):
+        raise HTTPException(404, "Kamera nicht gefunden")
+    payload = payload or {}
+    source = payload.get("source", "snapshots")
+    if source not in ("snapshots", "hls"):
+        raise HTTPException(400, "source muss 'snapshots' oder 'hls' sein")
+    try:
+        fps = max(1, min(60, int(payload.get("fps", 10))))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "fps muss 1-60 sein")
+    day = str(payload.get("day") or "").strip() or None
+    if day and not re.match(r"^\d{4}-\d{2}-\d{2}$", day):
+        raise HTTPException(400, "day muss YYYY-MM-DD sein")
+    limit = min(max(1, int(payload.get("limit", 300))), 2000)
+
+    job_id = f"tl_{cam_id}_{int(time.time())}"
+    _timelapse_jobs[job_id] = {"running": True, "ok": False, "file": None,
+                               "error": None, "frames": 0, "started": time.time()}
+
+    async def _job():
+        job = _timelapse_jobs[job_id]
+        tmp = Path("/tmp") / f"{job_id}.mp4"
+        try:
+            if source == "snapshots":
+                snaps = collect_snapshots(cam_id, motion.motion_dir)
+                if day:
+                    snaps = [s for s in snaps
+                             if time.strftime("%Y-%m-%d", time.localtime(s["ts"])) == day]
+                snaps = snaps[-limit:]
+                if len(snaps) < 2:
+                    job["error"] = "zu wenige Snapshots (min. 2)"
+                    return
+                job["frames"] = len(snaps)
+                # ffmpeg-Pattern-Sequenz: Snapshots nach /tmp verlinken mit
+                # durchnummeriertem Namen (image2-Pattern will %04d.jpg).
+                # Symlinks statt Kopie — 300 JPEGs à 40 KB sind egal, aber
+                # bei 2000 LIMIT wäre Kopieren Zeitverschendung.
+                seq = Path("/tmp") / job_id
+                seq.mkdir(parents=True, exist_ok=True)
+                for i, s in enumerate(snaps):
+                    (seq / f"{i:05d}.jpg").symlink_to(s["file"])
+                cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error",
+                       "-framerate", "1", "-i", str(seq / "%05d.jpg"),
+                       "-c:v", "libx264", "-preset", "veryfast",
+                       "-pix_fmt", "yuv420p", "-r", str(fps),
+                       "-movflags", "+faststart", str(tmp)]
+                proc = await asyncio.create_subprocess_exec(
+                    *cmd, stdout=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.PIPE)
+                _, err = await asyncio.wait_for(proc.communicate(), timeout=300)
+                if proc.returncode != 0:
+                    job["error"] = err.decode(errors="replace")[-200:]
+                    return
+            else:  # hls
+                seg_dir = recorder.hls_dir / cam_id
+                segs = sorted(seg_dir.glob("index_*_*.ts")) if seg_dir.is_dir() else []
+                if day:
+                    # Timeline-Zeitraum: TS-Segmente nach mtime filtern
+                    t0 = time.mktime(time.strptime(day, "%Y-%m-%d"))
+                    t1 = t0 + 86400
+                    segs = [s for s in segs if t0 <= s.stat().st_mtime < t1]
+                segs = segs[-limit:]
+                if not segs:
+                    job["error"] = "keine HLS-Segmente im Fenster"
+                    return
+                job["frames"] = len(segs)
+                list_file = tmp.with_suffix(".txt")
+                list_file.write_text(
+                    "\n".join(f"file '{s}'" for s in segs) + "\n", encoding="utf-8")
+                cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error",
+                       "-f", "concat", "-safe", "0", "-i", str(list_file),
+                       "-c", "copy", str(tmp)]
+                proc = await asyncio.create_subprocess_exec(
+                    *cmd, stdout=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.PIPE)
+                _, err = await asyncio.wait_for(proc.communicate(), timeout=300)
+                list_file.unlink(missing_ok=True)
+                if proc.returncode != 0:
+                    job["error"] = err.decode(errors="replace")[-200:]
+                    return
+            job["ok"] = True
+            job["file"] = str(tmp)
+        except Exception as exc:
+            job["error"] = str(exc)[:200]
+        finally:
+            job["running"] = False
+
+    asyncio.create_task(_job())
+    return {"ok": True, "job_id": job_id,
+            "status_url": f"/api/cameras/{cam_id}/timelapse/status?job_id={job_id}"}
+
+
+@app.get("/api/cameras/{cam_id}/timelapse/status")
+async def timelapse_status(cam_id: str, job_id: str):
+    job = _timelapse_jobs.get(job_id)
+    if not job:
+        raise HTTPException(404, "Job unbekannt")
+    return dict(job, job_id=job_id)
+
+
+@app.get("/api/cameras/{cam_id}/timelapse/download")
+async def timelapse_download(cam_id: str, job_id: str):
+    job = _timelapse_jobs.get(job_id)
+    if not job or not job.get("ok") or not job.get("file"):
+        raise HTTPException(404, "kein fertiges Video für diesen Job")
+    name = f"timelapse_{cam_id}_{job_id}.mp4"
+    return FileResponse(job["file"], media_type="video/mp4", filename=name)
 
 
 # ------------------------------------------------------------------ Baustein 5a
