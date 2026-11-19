@@ -166,7 +166,10 @@ motion = MotionManager(recordings_dir=RECORDINGS_DIR, detector_width=640,
 recorder = RecordingManager(recordings_dir=RECORDINGS_DIR)
 yolo_mgr = YoloManager(models_dir=BASE_DIR.parent / "models", detector_width=640,
                        cpu_budget=KI_CPU_BUDGET,
-                       max_concurrent_ki=KI_MAX_CONCURRENT)
+                       max_concurrent_ki=KI_MAX_CONCURRENT,
+                       # Disk-Persistenz (19.11.): KI-Events überleben
+                       # App-Neustarts (JSONL je Kamera unter recordings/)
+                       events_dir=RECORDINGS_DIR)
 # Echtzeit-Audio (12.11.): eigener Pfad, weil MJPEG kein Audio kann und HLS
 # segment-gebunden ist (2s Segmente + Puffer = nicht echtzeitfähig).
 audio_mgr = AudioManager()

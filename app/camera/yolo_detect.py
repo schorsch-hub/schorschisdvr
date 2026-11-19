@@ -8,6 +8,7 @@ Live-Annotation.
 
 import asyncio
 import concurrent.futures
+import json
 import logging
 import os
 import threading
@@ -198,13 +199,28 @@ class YoloManager:
 
     def __init__(self, models_dir: Path, detector_width: int = 640,
                  cpu_budget: Optional[int] = None,
-                 max_concurrent_ki: Optional[int] = None):
+                 max_concurrent_ki: Optional[int] = None,
+                 events_dir: Optional[Path] = None):
         self.models_dir = Path(models_dir)
+        # Disk-Persistenz für KI-Events (19.11.): JSONL-Datei je Kamera,
+        # ein Event pro Zeile. Ohne events_dir = nur Speicher (altes
+        # Verhalten, z. B. für Tests).
+        self.events_dir = Path(events_dir) if events_dir else None
+        if self.events_dir:
+            (self.events_dir / "ki").mkdir(parents=True, exist_ok=True)
         self.detector_width = detector_width
         self.detectors: Dict[str, YoloDetector] = {}
         self.tasks: Dict[str, asyncio.Task] = {}
         self.processes: Dict[str, object] = {}
         self.events: Dict[str, List[dict]] = {}
+        # Disk-Events je Kamera beim Start laden (19.11.) — die letzten
+        # N Stück, damit die Historie/UI über Neustarts hinweg etwas
+        # zu zeigen hat. Speicher bleibt die schnelle Quelle.
+        if self.events_dir:
+            for cam_id in (c.name for c in (self.events_dir / "ki").glob("*") if c.is_dir()):
+                disk = self._read_disk_events(cam_id)
+                if disk:
+                    self.events[cam_id] = disk
         self.configs: Dict[str, dict] = {}
         self.max_events = 100
         # Alarm-Callback: on_event(cam_id, objects) — wie im Motion-Modul
@@ -306,6 +322,55 @@ class YoloManager:
         }
         self.configs[cam_id] = cfg
         return cfg
+
+    # --- Disk-Persistenz (19.11.) ---------------------------------------
+    # JSONL: eine Zeile je Event, append-only. Lesen beim Start: die
+    # letzten N Zeilen. Ein kaputter/abgeschnittener Eintrag wird beim
+    # Lesen übersprungen (Log-Zeile) statt die ganze Datei zu verwerfen.
+
+    def _ki_event_file(self, cam_id: str) -> Optional[Path]:
+        if not self.events_dir:
+            return None
+        safe = "".join(c for c in cam_id if c.isalnum() or c in "_.-")
+        d = self.events_dir / "ki" / safe
+        d.mkdir(parents=True, exist_ok=True)
+        return d / "events.jsonl"
+
+    def _read_disk_events(self, cam_id: str) -> List[dict]:
+        """Letzte max_events Einträge aus der JSONL-Datei je Kamera."""
+        f = self._ki_event_file(cam_id)
+        if not f or not f.exists():
+            return []
+        try:
+            lines = f.read_text(encoding="utf-8").splitlines()
+        except OSError as exc:
+            logger.warning("KI-Events unlesbar %s: %s", f, exc)
+            return []
+        out: List[dict] = []
+        for line in lines[-self.max_events:]:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                out.append(json.loads(line))
+            except (ValueError, TypeError):
+                logger.warning("KI-Event-Zeile kaputt in %s", f)
+                continue
+        return out
+
+    def _append_disk_event(self, cam_id: str, event: dict) -> None:
+        """Event an die JSONL-Datei hängen (append, fsync-frei)."""
+        f = self._ki_event_file(cam_id)
+        if not f:
+            return
+        try:
+            with open(f, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(event, ensure_ascii=False) + "\n")
+        except OSError as exc:
+            # Disk-Schreibfehler darf den KI-Loop nie killen — der läuft
+            # weiter und hat das Event im Speicher (gleiche Philosophie wie
+            # der Token-Refresh-Failopen).
+            logger.warning("KI-Event nicht speicherbar %s: %s", f, exc)
 
     def event_count(self, cam_id: str) -> int:
         return len(self.events.get(cam_id, []))
@@ -517,6 +582,8 @@ class YoloManager:
                             "objects": [d.to_dict() for d in dets],
                         }
                         self.events[cam_id].append(event)
+                        # Disk-Persistenz (19.11.): überlebt App-Neustart
+                        self._append_disk_event(cam_id, event)
                         logger.info(
                             "KI-Event %s: %s (%.0f ms)", cam_id,
                             [(d.cls_name, round(d.confidence, 2)) for d in dets], ms)
