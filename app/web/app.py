@@ -1010,7 +1010,11 @@ async def record_trigger(cam_id: str, payload: Optional[dict] = None):
 # Vorschaubild-Helfer für Alarm-Events (19.11.): event_full.mp4 →
 # ein JPEG-Frame per ffmpeg, einmalig erzeugt und als thumb.jpg neben
 # dem Event gecacht. Danach liest der Endpoint die Datei nur noch.
-_alarm_thumb_lock = {}
+# Einfache Bool-Sperre je Event-Verzeichnis (kein asyncio.Lock — der
+# Helfer läuft im Event-Loop-Thread des Requests und ein asyncio-Lock
+# würde hier Deadlock-artig blockieren; ein genutzt/ung SSEN-Flag reicht,
+# weil die parallele Anfrage das Bild beim NÄCHSTEN Aufruf sieht).
+_alarm_thumb_lock: set = set()
 
 
 def _alarm_thumb(cam_id: str, event_id: str) -> Optional[str]:
@@ -1024,14 +1028,13 @@ def _alarm_thumb(cam_id: str, event_id: str) -> Optional[str]:
     video = ev_dir / "event_full.mp4"
     if not video.exists():
         return None
-    # Nicht doppelt parallel erzeugen (mehrere History-Abrufe)
-    lock = _alarm_thumb_lock.setdefault(str(ev_dir), asyncio.Lock())
-    try:
-        lock.acquire_nowait()
-    except (RuntimeError, AttributeError):
-        # RuntimeError: läuft schon. AttributeError: Fallback-Umgebungen
-        # ohne acquire_nowait — dort einfach versuchen, irgendwann klappt's.
+    # Doppel-Erzeugung verhindern: wenn ein paralleler Aufruf das Bild
+    # gerade baut, gibt dieser Aufruf None zurück — beim nächsten Refresh
+    # liegt die Datei dann da.
+    marker = str(ev_dir)
+    if marker in _alarm_thumb_lock:
         return None
+    _alarm_thumb_lock.add(marker)
     try:
         import subprocess
         proc = subprocess.run(
@@ -1039,12 +1042,15 @@ def _alarm_thumb(cam_id: str, event_id: str) -> Optional[str]:
              "-i", str(video), "-frames:v", "1", "-q:v", "4",
              str(thumb)],
             timeout=30, capture_output=True)
+        logger.info("thumb %s/%s: rc=%s existiert=%s", cam_id, event_id,
+                    proc.returncode, thumb.exists())
         if proc.returncode == 0 and thumb.exists():
             return "thumb.jpg"
-    except Exception:
+    except Exception as exc:
+        logger.warning("thumb %s/%s fehlgeschlagen: %s", cam_id, event_id, exc)
         return None                        # still scheitern = kein Bild
     finally:
-        lock.release()
+        _alarm_thumb_lock.discard(marker)
     return None
 
 
