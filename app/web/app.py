@@ -1028,8 +1028,10 @@ def _alarm_thumb(cam_id: str, event_id: str) -> Optional[str]:
     lock = _alarm_thumb_lock.setdefault(str(ev_dir), asyncio.Lock())
     try:
         lock.acquire_nowait()
-    except RuntimeError:
-        return None                        # läuft schon, nächstes Mal
+    except (RuntimeError, AttributeError):
+        # RuntimeError: läuft schon. AttributeError: Fallback-Umgebungen
+        # ohne acquire_nowait — dort einfach versuchen, irgendwann klappt's.
+        return None
     try:
         import subprocess
         proc = subprocess.run(
