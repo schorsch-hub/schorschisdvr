@@ -1000,6 +1000,162 @@ async def record_trigger(cam_id: str, payload: Optional[dict] = None):
     )
 
 
+# ------------------------------------------------------------------ Events
+# Event-Historie mit Bildern (19.11., Mikes Wunsch): Ein gemeinsamer
+# Blick über ALLE Ereignis-Quellen — Motion-Snapshots (Platte),
+# Alarm-Events (Platte) und KI-Events (Speicher) — aggregiert und
+# chronologisch, mit Vorschaubild je Eintrag.
+
+
+# Vorschaubild-Helfer für Alarm-Events (19.11.): event_full.mp4 →
+# ein JPEG-Frame per ffmpeg, einmalig erzeugt und als thumb.jpg neben
+# dem Event gecacht. Danach liest der Endpoint die Datei nur noch.
+_alarm_thumb_lock = {}
+
+
+def _alarm_thumb(cam_id: str, event_id: str) -> Optional[str]:
+    """thumb.jpg für einen Alarm-Event — erzeugt bei Bedarf, cached."""
+    if not cam_id or not event_id:
+        return None
+    ev_dir = recorder.events_dir / cam_id / event_id
+    thumb = ev_dir / "thumb.jpg"
+    if thumb.exists():
+        return "thumb.jpg"
+    video = ev_dir / "event_full.mp4"
+    if not video.exists():
+        return None
+    # Nicht doppelt parallel erzeugen (mehrere History-Abrufe)
+    lock = _alarm_thumb_lock.setdefault(str(ev_dir), asyncio.Lock())
+    try:
+        lock.acquire_nowait()
+    except RuntimeError:
+        return None                        # läuft schon, nächstes Mal
+    try:
+        import subprocess
+        proc = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-loglevel", "error",
+             "-i", str(video), "-frames:v", "1", "-q:v", "4",
+             str(thumb)],
+            timeout=30, capture_output=True)
+        if proc.returncode == 0 and thumb.exists():
+            return "thumb.jpg"
+    except Exception:
+        return None                        # still scheitern = kein Bild
+    finally:
+        lock.release()
+    return None
+
+
+@app.get("/api/events/history")
+async def events_history(cam_id: Optional[str] = None,
+                         limit: int = 60,
+                         day: Optional[str] = None):
+    """Aggregierte Event-Historie: neueste zuerst, mit Bild/Clip-Pfaden.
+
+    Filter: cam_id (optional), day = "YYYY-MM-DD" (optional, lokale Zeit),
+    limit (max. 200). Quellen:
+      1. recordings/motion/<cam>/<cam>_<Datum>_<Epoch>.jpg — Motion-Snapshots
+      2. recordings/events/<cam>/<event_id>/ — Alarm-Clips (reason aus
+         meta.json; Vorschaubild wird aus event_full.mp4 erzeugt und
+         gecacht: thumb.jpg neben dem Event)
+      3. KI-Events aus dem Speicher (yolo_mgr.events) — Disk-Persistenz
+         fehlt noch, nur was seit dem letzten Neustart lief
+    """
+    limit = min(max(1, limit), 200)
+    eintraege: List[dict] = []
+
+    def _passt_cam(cid: str) -> bool:
+        return not cam_id or cid == cam_id
+
+    def _passt_day(ts: float, datum_aus_name: str) -> bool:
+        if not day:
+            return True
+        if datum_aus_name:
+            return datum_aus_name == day
+        return time.strftime("%Y-%m-%d", time.localtime(ts)) == day
+
+    # --- Quelle 1: Motion-Snapshots (Platte) ---
+    mdir = motion.motion_dir
+    if mdir.is_dir():
+        for cam in mdir.glob("*/"):
+            if not _passt_cam(cam.name):
+                continue
+            for jpg in cam.glob("*.jpg"):
+                # Name: <cam>_<YYYYMMDD>_<HHMMSS>_<epoch>.jpg
+                teile = jpg.stem.split("_")
+                if len(teile) < 4:
+                    continue
+                try:
+                    ts = float(teile[-1])
+                except ValueError:
+                    continue
+                dtag = f"{teile[-3][:4]}-{teile[-3][4:6]}-{teile[-3][6:8]}"
+                if not _passt_day(ts, dtag):
+                    continue
+                eintraege.append({
+                    "ts": ts,
+                    "time": time.strftime("%d.%m. %H:%M:%S",
+                                           time.localtime(ts)),
+                    "cam_id": cam.name,
+                    "kind": "motion",
+                    "label": "Motion",
+                    "image": jpg.name,
+                    "image_url": (
+                        f"/api/motion/events/snapshots/{jpg.name}"
+                        f"?cam_id={cam.name}"),
+                })
+
+    # --- Quelle 2: Alarm-Events (Platte) ---
+    for ev in recorder.list_events(cam_id=cam_id, limit=limit):
+        ts = float(ev.get("mtime") or 0)
+        dtag = time.strftime("%Y-%m-%d", time.localtime(ts)) if ts else ""
+        if not _passt_day(ts, dtag):
+            continue
+        eintrag = {
+            "ts": ts,
+            "time": time.strftime("%d.%m. %H:%M:%S",
+                                   time.localtime(ts)) if ts else "?",
+            "cam_id": ev.get("cam_id"),
+            "kind": "alarm",
+            "label": f"Alarm ({ev.get('reason') or 'motion'})",
+            "event_id": ev.get("event_id"),
+            "merged": bool(ev.get("merged")),
+            "video_url": (
+                f"/api/record/events/{ev.get('cam_id')}/"
+                f"{ev.get('event_id')}/event_full.mp4"
+                if ev.get("merged") else None),
+        }
+        # Vorschaubild: aus event_full.mp4 erzeugen (einmalig, danach Cache)
+        thumb = _alarm_thumb(ev.get("cam_id", ""), ev.get("event_id", ""))
+        if thumb:
+            eintrag["image_url"] = (
+                f"/api/record/events/{ev.get('cam_id')}/"
+                f"{ev.get('event_id')}/{thumb}")
+        eintraege.append(eintrag)
+
+    # --- Quelle 3: KI-Events (Speicher) ---
+    for cid, evs in (yolo_mgr.events or {}).items():
+        if not _passt_cam(cid):
+            continue
+        for e in evs:
+            ts = float(e.get("ts") or 0)
+            dtag = time.strftime("%Y-%m-%d", time.localtime(ts)) if ts else ""
+            if not _passt_day(ts, dtag):
+                continue
+            klassen = ", ".join(o["class"] for o in e.get("objects", []))
+            eintraege.append({
+                "ts": ts,
+                "time": e.get("time") or "?",
+                "cam_id": cid,
+                "kind": "ki",
+                "label": f"KI: {klassen}" if klassen else "KI",
+                "inference_ms": e.get("inference_ms"),
+            })
+
+    eintraege.sort(key=lambda e: e.get("ts") or 0, reverse=True)
+    return {"events": eintraege[:limit], "count": len(eintraege)}
+
+
 @app.get("/api/cameras/{cam_id}/record/events")
 async def record_events(cam_id: str, limit: int = 30):
     if not manager.get_camera(cam_id):

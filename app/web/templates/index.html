@@ -149,6 +149,21 @@
 
     <!-- App-Log (9.11.): schneller Blick in die Server-Diagnose ohne
          SSH. Filter + Zeilenzahl, Inhalt kommt von /api/log. -->
+    <!-- Event-Historie (19.11.): aggregierte Chronik aller Ereignisse
+         (Motion-Snapshots + Alarm-Events + KI-Events), neueste zuerst,
+         mit Vorschaubild je Eintrag. -->
+    <div class="history-panel">
+      <h3>🕘 Historie <span id="hist-count" class="badge">–</span></h3>
+      <div class="hist-controls">
+        <select id="hist-day" title="Tag (leer = alle Tage)"></select>
+        <button id="hist-refresh" type="button">Aktualisieren</button>
+        <span class="muted small" id="hist-scope"></span>
+      </div>
+      <div id="hist-list" class="hist-list">
+        <p class="muted">Lade…</p>
+      </div>
+    </div>
+
     <div class="log-panel">
       <h3>App-Log <span id="log-size" class="badge muted">–</span></h3>
       <div class="log-controls">
@@ -413,6 +428,7 @@ const MODAL_PANELS = [
   { cls: "grid-panel",     label: "Raster",      icon: "🖼️" },
   { cls: "storage-panel",  label: "Speicher",    icon: "💾" },
   { cls: "log-panel",      label: "Log",         icon: "📜" },
+  { cls: "history-panel",   label: "Historie",     icon: "🕘" },
 ];
 
 // Button-Leiste aufbauen
@@ -468,6 +484,7 @@ function openPanelModal(cls) {
     "ki-panel":      () => typeof kiRefresh === "function" && kiRefresh(),
     "motion-panel":  () => typeof pollMotion === "function" && pollMotion(),
     "record-panel":  () => typeof recordRefresh === "function" && recordRefresh(),
+    "history-panel": () => typeof histLoad === "function" && histLoad(),
     "timeline-panel":() => typeof tlLoad === "function" && tlLoad(),
     "zones-panel":   () => typeof zLoad === "function" && zLoad(),
     "grid-panel":    () => typeof gridRefresh === "function" && gridRefresh(),
@@ -2636,6 +2653,68 @@ select = async function(camId) {
 
 kiInit();
 setInterval(kiRefresh, 5000);
+
+// --- Event-Historie (19.11.) --------------------------------------------
+// Aggregierte Chronik über /api/events/history — Motion-Snapshots (Platte),
+// Alarm-Events (Platte, mit Videoclip-Link) und KI-Events (Speicher).
+// Tages-Dropdown wird aus den geladenen Events gebaut.
+let histState = { events: [], days: [] };
+
+async function histLoad() {
+  const el = $("hist-list");
+  if (!el) return;
+  const day = ($("hist-day").value || "").trim();
+  const cam = state.selected || "";
+  try {
+    const q = new URLSearchParams();
+    if (day) q.set("day", day);
+    if (cam) q.set("cam_id", cam);
+    q.set("limit", "60");
+    const data = await api("GET", `/api/events/history?${q}`);
+    histState = data;
+    // Tagesauswahl aus den Daten bauen (neueste zuerst)
+    const tage = [...new Set(histState.events.map(e => e.time.slice(6, 10) + e.time.slice(3, 5)))];
+    $("hist-count").textContent = histState.count;
+    $("hist-scope").textContent = cam ? `Kamera: ${cam}` : "alle Kameras";
+    const sel = $("hist-day");
+    if (sel && sel.options.length === 0) {
+      const o0 = document.createElement("option");
+      o0.value = ""; o0.textContent = "alle Tage";
+      sel.appendChild(o0);
+    }
+    if (!histState.events.length) {
+      el.innerHTML = "<p class='muted'>Keine Events " +
+        (day ? `an ${day} ` : "") + "gefunden.</p>";
+      return;
+    }
+    el.innerHTML = "";
+    for (const ev of histState.events) {
+      const row = document.createElement("div");
+      row.className = `hist-item hist-${ev.kind}`;
+      const bild = ev.image_url
+        ? `<img loading="lazy" src="${ev.image_url}" alt="${ev.kind}">`
+        : "";
+      const clip = ev.video_url
+        ? `<a href="${ev.video_url}" download>🎬 Clip</a>` : "";
+      const infos = [ev.inference_ms ? `${ev.inference_ms} ms` : ""].filter(Boolean).join(" · ");
+      row.innerHTML = `
+        <div class="hist-thumb">${bild}</div>
+        <div class="hist-info">
+          <strong>${escapeHtml(ev.time)}</strong>
+          <span class="hist-badge hist-badge-${ev.kind}">${escapeHtml(ev.label)}</span>
+          <span class="muted small">${escapeHtml(ev.cam_id || "")}</span>
+          ${infos ? `<span class="muted small">${infos}</span>` : ""}
+        </div>
+        <div class="hist-actions">${clip}</div>`;
+      el.appendChild(row);
+    }
+  } catch (e) {
+    el.innerHTML = `<p class="error">${escapeHtml(e.message)}</p>`;
+  }
+}
+
+if ($("hist-refresh")) $("hist-refresh").onclick = histLoad;
+if ($("hist-day")) $("hist-day").onchange = histLoad;
 
 
 

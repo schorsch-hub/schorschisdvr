@@ -133,6 +133,86 @@ h2:not(:first-child) { margin-top: 20px; }
   transition: border-color 0.15s, color 0.15s;
 }
 
+/* --- Event-Historie (19.11.) --- */
+.history-panel .hist-controls {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.hist-controls select {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font: inherit;
+  font-size: 12px;
+}
+
+.hist-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.hist-item {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.hist-thumb img {
+  width: 128px;
+  height: auto;
+  border-radius: 6px;
+  display: block;
+  background: var(--bg);
+}
+
+.hist-thumb {
+  flex: 0 0 auto;
+  min-width: 128px;
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+}
+
+.hist-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.hist-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 20px;
+  align-self: flex-start;
+  border: 1px solid var(--border);
+}
+
+.hist-badge-motion { color: var(--accent); }
+.hist-badge-alarm { color: var(--err); }
+.hist-badge-ki { color: var(--ok); }
+
+.hist-actions a {
+  font-size: 12px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
 .btn-add-camera:hover {
   border-color: var(--accent);
   color: var(--accent);
