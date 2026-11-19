@@ -13,7 +13,7 @@ import time
 from dataclasses import asdict
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 import cv2
 import numpy as np
@@ -1277,6 +1277,10 @@ async def timelapse_start(cam_id: str, payload: Optional[dict] = None):
     if day and not re.match(r"^\d{4}-\d{2}-\d{2}$", day):
         raise HTTPException(400, "day muss YYYY-MM-DD sein")
     limit = min(max(1, int(payload.get("limit", 300))), 2000)
+    # Event-Bereich (optional, 19.11.): statt Tag-Fenster einen konkreten
+    # Ausschnitt wählen — z. B. „rund um den Alarm um 23:49". Ergibt ein
+    # kurzes Video aus den Präpuffer-/Post-Segmenten des Events.
+    event_id = str(payload.get("event_id") or "").strip() or None
 
     job_id = f"tl_{cam_id}_{int(time.time())}"
     _timelapse_jobs[job_id] = {"running": True, "ok": False, "file": None,
@@ -1317,8 +1321,21 @@ async def timelapse_start(cam_id: str, payload: Optional[dict] = None):
                     job["error"] = err.decode(errors="replace")[-200:]
                     return
             else:  # hls
-                seg_dir = recorder.hls_dir / cam_id
-                segs = sorted(seg_dir.glob("index_*_*.ts")) if seg_dir.is_dir() else []
+                if event_id:
+                    # Gezielter Event-Ausschnitt: die TS-Segmente des
+                    # Event-Verzeichnisses (pre_seg_*.ts + post_buffer) —
+                    # liegt als event_full.mp4 meist schon fertig vor,
+                    # dann dient der Export als Fallback/Ersatz-Kopie.
+                    ev_dir = recorder.events_dir / cam_id / Path(event_id).name
+                    segs = sorted(ev_dir.glob("pre_seg_*.ts"))
+                    post = ev_dir / "post_buffer.mp4"
+                    if post.exists():
+                        segs = segs + [post]
+                    if (ev_dir / "event_full.mp4").exists():
+                        segs = [ev_dir / "event_full.mp4"]
+                else:
+                    seg_dir = manager.hls_dir / cam_id
+                    segs = sorted(seg_dir.glob("index_*_*.ts")) if seg_dir.is_dir() else []
                 if day:
                     # Timeline-Zeitraum: TS-Segmente nach mtime filtern
                     t0 = time.mktime(time.strptime(day, "%Y-%m-%d"))

@@ -213,6 +213,46 @@ h2:not(:first-child) { margin-top: 20px; }
   white-space: nowrap;
 }
 
+/* --- Zeitraffer / Zeitaum-Export (19.11.) --- */
+.tl-panel .tl-controls {
+  display: flex;
+  gap: 12px;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.tl-controls label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.tl-controls select,
+.tl-controls input {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 13px;
+}
+
+.tl-result {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.tl-result a {
+  align-self: flex-start;
+  font-size: 13px;
+}
+
 .btn-add-camera:hover {
   border-color: var(--accent);
   color: var(--accent);

@@ -164,6 +164,32 @@
       </div>
     </div>
 
+    <!-- Zeitraffer/Export (19.11.): Video aus Motion-Snapshots (Zeitraffer)
+         oder einem Alarm-Event (Export) bauen — Hintergrund-Job + Download. -->
+    <div class="tl-panel">
+      <h3>⏱️ Zeitraffer / Export</h3>
+      <div class="tl-controls">
+        <label>Quelle
+          <select id="tl-source">
+            <option value="hls">Alarm-Event (Export)</option>
+            <option value="snapshots">Snapshots (Zeitraffer)</option>
+          </select>
+        </label>
+        <label id="tl-event-label">Event
+          <select id="tl-event"><option value="">— lädt —</option></select>
+        </label>
+        <label id="tl-fps-label" style="display:none">Zeitraffer-FPS
+          <input id="tl-fps" type="number" value="10" min="1" max="60" step="1" style="width:64px">
+        </label>
+        <button id="tl-build" type="button">Video bauen</button>
+      </div>
+      <p id="tl-status" class="muted small">Wählt einen Alarm-Event oder baut aus Snapshots ein Zeitraffer-Video.</p>
+      <div id="tl-result" class="tl-result" style="display:none">
+        <video id="tl-video" controls style="width:100%; max-height:40vh; background:#000"></video>
+        <a id="tl-download" download>⏬ MP4 herunterladen</a>
+      </div>
+    </div>
+
     <div class="log-panel">
       <h3>App-Log <span id="log-size" class="badge muted">–</span></h3>
       <div class="log-controls">
@@ -429,6 +455,7 @@ const MODAL_PANELS = [
   { cls: "storage-panel",  label: "Speicher",    icon: "💾" },
   { cls: "log-panel",      label: "Log",         icon: "📜" },
   { cls: "history-panel",   label: "Historie",     icon: "🕘" },
+  { cls: "tl-panel",        label: "Zeitraffer",    icon: "⏱️" },
 ];
 
 // Button-Leiste aufbauen
@@ -485,6 +512,7 @@ function openPanelModal(cls) {
     "motion-panel":  () => typeof pollMotion === "function" && pollMotion(),
     "record-panel":  () => typeof recordRefresh === "function" && recordRefresh(),
     "history-panel": () => typeof histLoad === "function" && histLoad(),
+    "tl-panel":      () => typeof tlBuildLoad === "function" && tlBuildLoad(),
     "timeline-panel":() => typeof tlLoad === "function" && tlLoad(),
     "zones-panel":   () => typeof zLoad === "function" && zLoad(),
     "grid-panel":    () => typeof gridRefresh === "function" && gridRefresh(),
@@ -2715,6 +2743,90 @@ async function histLoad() {
 
 if ($("hist-refresh")) $("hist-refresh").onclick = histLoad;
 if ($("hist-day")) $("hist-day").onchange = histLoad;
+
+// --- Zeitraffer / Zeitaum-Export (19.11.) ------------------------------
+// Quelle: Alarm-Event (Export des Clips) oder Snapshots (Zeitraffer).
+// Beide laufen als Hintergrund-Job; Fortschritt wird gepollt, Ergebnis
+// erscheint als <video> + Download-Link.
+let tlPoll = null;
+
+function tlModeSichtbar() {
+  const src = $("tl-source").value;
+  $("tl-event-label").style.display = src === "hls" ? "" : "none";
+  $("tl-fps-label").style.display = src === "snapshots" ? "" : "none";
+}
+
+async function tlBuildLoad() {
+  tlModeSichtbar();
+  const sel = $("tl-event");
+  if (!sel) return;
+  const cam = state.selected;
+  if (!cam) { sel.innerHTML = "<option value=''>— keine Kamera —</option>"; return; }
+  try {
+    const data = await api("GET", `/api/cameras/${cam}/record/events?limit=40`);
+    sel.innerHTML = "";
+    if (!data.events.length) {
+      sel.innerHTML = "<option value=''>— keine Events —</option>";
+      return;
+    }
+    for (const ev of data.events) {
+      const o = document.createElement("option");
+      o.value = ev.event_id;
+      const d = new Date(ev.mtime * 1000).toLocaleString("de-DE");
+      o.textContent = `${ev.event_id.replace(/^[^_]*_/, "")} · ${reasonLabel(ev.reason)} · ${d}`;
+      sel.appendChild(o);
+    }
+  } catch { /* Auswahl bleibt leer */ }
+}
+
+if ($("tl-source")) $("tl-source").onchange = tlModeSichtbar;
+
+if ($("tl-build")) $("tl-build").onclick = async () => {
+  const cam = state.selected;
+  if (!cam) { alert("Erst eine Kamera auswählen."); return; }
+  const src = $("tl-source").value;
+  const body = { source: src };
+  if (src === "hls") {
+    const ev = $("tl-event").value;
+    if (!ev) { alert("Kein Event gewählt."); return; }
+    body.event_id = ev;
+  } else {
+    body.fps = parseInt($("tl-fps").value) || 10;
+    body.limit = 300;
+  }
+  $("tl-build").disabled = true;
+  $("tl-status").textContent = "Baue Video (Hintergrund-Job)…";
+  try {
+    const r = await api("POST", `/api/cameras/${cam}/timelapse`, body);
+    if (tlPoll) clearTimeout(tlPoll);
+    const poll = async () => {
+      try {
+        const st = await api("GET", `/api/cameras/${cam}/timelapse/status?job_id=${r.job_id}`);
+        if (st.running) {
+          $("tl-status").textContent = `Baue… (${st.frames} Teile gelesen)`;
+          tlPoll = setTimeout(poll, 1500);
+          return;
+        }
+        if (st.ok) {
+          const url = `/api/cameras/${cam}/timelapse/download?job_id=${r.job_id}`;
+          $("tl-result").style.display = "";
+          $("tl-video").src = url;
+          $("tl-download").href = url;
+          $("tl-status").textContent = "Fertig — Video unten, Download rechts.";
+        } else {
+          $("tl-status").textContent = "Fehler: " + (st.error || "unbekannt");
+        }
+      } catch (e) {
+        $("tl-status").textContent = "Status-Abfrage fehlgeschlagen: " + e.message;
+      }
+      $("tl-build").disabled = false;
+    };
+    poll();
+  } catch (e) {
+    $("tl-status").textContent = "Start fehlgeschlagen: " + e.message;
+    $("tl-build").disabled = false;
+  }
+};
 
 
 
