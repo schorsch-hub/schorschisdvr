@@ -1222,3 +1222,47 @@ aggregierte Chronik über ALLE Ereignis-Quellen:
 Vorschaubild (1280px breit)**, 0 JS-Fehler.
 
 Commit: `…` (app.py + index.html + style.css).
+
+---
+
+## ✅ Erledigt: Zeitraffer / Zeitraum-Export (19.11. ~23:40)
+
+**Wunsch (Mike):** „Zeitraffer/Zeitraum-Export" (Ideen-Pool-3).
+
+**Feature:** Neues „⏱️ Zeitraffer"-Panel mit zwei Bauplänen:
+
+1. **Alarm-Export** (`source=hls`, Default): Event-Dropdown (alle
+   Alarm-/KI-Events der gewählten Kamera) → der Clip des Events wird
+   bereitgestellt (event_full.mp4 direkt, sonst concat der
+   TS-Segmente). Ein echter **Mitschnitt** des Zeitraums.
+2. **Snapshot-Zeitraffer** (`source=snapshots`): Motion-Snapshots →
+   ffmpeg-Bildsequenz (`%05d.jpg` via Symlinks) → MP4 mit wählbarer
+   Ausgabe-FPS. Zeitraffer-Geschwindigkeit = Ausgabe-fps.
+
+**Backend:** `POST /api/cameras/{id}/timelapse` (Hintergrund-Job,
+   Job-Dict wie beim ONVIF-Scan) + `GET .../status?job_id` +
+   `GET .../download?job_id`. History-Endpoint bleibt unberührt.
+
+**UI:** Quellwahl, Event-Dropdown (aus /record/events), FPS-Feld,
+   Job-Polling (1,5s), Ergebnis als `<video>` + Download-Link.
+
+**Drei Deploy-Funde (alle gefixt):**
+1. `Dict` nicht importiert (NameError beim App-Start → Rollback)
+2. Deploy-Rollback überlagert neue Datei — docker cp nach manuellem
+   Rollback erforderte **doppeltes** Kopieren (erst Deploy schlug fehl,
+   dann cp, dann supervisorctl restart: ok)
+3. `recorder.hls_dir` existierte nicht (hls liegt am manager) —
+   `manager.hls_dir` korrigiert
+
+**E2E (Playwright):** Panel offen, 4 Events im Dropdown („KI · 19.11.
+2026, 21:28"), Klick → Job läuft → **„Fertig — Video unten, Download
+rechts"**, `<video>`-src + Download-Link auf den Job zeigen,
+0 JS-Fehler.
+
+**Material-Lage (realistisch):** Alarm-Events liefern 20-48s-Clips —
+genau das war der Plan. Reine Snapshot-Zeitraffer brauchen eine
+regelmäßige Snapshot-Quelle (derzeit nur Motion-ausgelöste Snapshots,
+also dünn gesät) — Zeitraffer wird richtig interessant, wenn eine
+Dauer-Snapshot-Option (z. B. alle 5s ein Standbild) dazukommt.
+Notiert als nächster Ausbaustufe.
+
