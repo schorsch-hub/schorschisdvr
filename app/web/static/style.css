@@ -270,6 +270,31 @@ h2:not(:first-child) { margin-top: 20px; }
   font-size: 13px;
 }
 
+/* Grid-Sync (20.11.): Canvas liegt absolut über dem Kachel-Bild */
+.cam-tile-stage {
+  position: relative;
+  display: block;
+}
+
+.cam-tile-stage img { display: block; width: 100%; }
+
+.grid-ki-canvas {
+  position: absolute;
+  display: none;
+  pointer-events: none;
+}
+
+.grid-sync-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.grid-sync-label input { cursor: pointer; }
+
 .btn-add-camera:hover {
   border-color: var(--accent);
   color: var(--accent);

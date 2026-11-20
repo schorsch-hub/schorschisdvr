@@ -316,7 +316,12 @@
       <div class="grid-controls">
         <button id="grid-start-all">Alle Streams starten</button>
         <button id="grid-stop-all">Alle stoppen</button>
-        <span class="muted small">MJPEG in allen Kacheln; Klick wählt Kamera</span>
+        <!-- Grid-Sync (20.11.): KI-Overlays in ALLEN Kacheln gleichzeitig —
+             gemeinsamer 1s-Poll über /ki/last je Kamera. -->
+        <label class="grid-sync-label" title="KI-Bounding-Boxen in allen Kacheln anzeigen (1s-Poll)">
+          <input type="checkbox" id="grid-sync-ki"> KI-Sync
+        </label>
+        <span id="grid-sync-state" class="muted small"></span>
       </div>
     </div>
 
@@ -1882,7 +1887,10 @@ async function gridLoad() {
         <strong>${escapeHtml(cam.name)}</strong>
         <span class="dot ${cam.state}"></span>${cam.state}
       </div>
-      <img data-cam="${cam.id}" alt="${escapeHtml(cam.name)}">`;
+      <div class="cam-tile-stage">
+        <img data-cam="${cam.id}" alt="${escapeHtml(cam.name)}">
+        <canvas class="grid-ki-canvas" data-cam="${cam.id}"></canvas>
+      </div>`;
     tile.onclick = () => select(cam.id);
     el.appendChild(tile);
   }
@@ -1925,6 +1933,86 @@ function gridRefresh() {
 
 $("grid-start-all").onclick = gridStartAll;
 $("grid-stop-all").onclick = gridStopAll;
+
+// --- Grid-Sync-Playback (20.11.) ---------------------------------------
+// KI-Overlays in ALLEN Kacheln gleichzeitig: ein 1s-Interval fragt
+// /ki/last je Kamera ab und zeichnet Boxen in den Kachel-Canvas. Der
+// Canvas liegt absolut über dem <img> (dieselbe Technik wie das
+// Einzel-KI-Overlay, nur pro Kachel).
+const gridSync = { timer: null };
+
+function gridSyncStop() {
+  if (gridSync.timer) { clearInterval(gridSync.timer); gridSync.timer = null; }
+  document.querySelectorAll(".grid-ki-canvas").forEach(c => {
+    const ctx = c.getContext("2d");
+    ctx.clearRect(0, 0, c.width, c.height);
+    c.style.display = "none";
+  });
+  const s = $("grid-sync-state");
+  if (s) s.textContent = "";
+}
+
+async function gridSyncTick() {
+  const tiles = document.querySelectorAll("#cam-grid .cam-tile");
+  if (!tiles.length) return;
+  let aktiv = 0, erkennt = 0;
+  await Promise.all(Array.from(tiles).map(async (tile) => {
+    const img = tile.querySelector("img[data-cam]");
+    const canvas = tile.querySelector(".grid-ki-canvas");
+    const camId = img?.dataset.cam;
+    if (!img || !canvas || !camId) return;
+    const cam = state.cameras.find(c => c.id === camId);
+    // Canvas an Bildgröße anpassen (Kachel-Layout variiert)
+    if (img.naturalWidth) {
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      canvas.style.width = img.clientWidth + "px";
+      canvas.style.height = img.clientHeight + "px";
+      canvas.style.left = img.offsetLeft + "px";
+      canvas.style.top = img.offsetTop + "px";
+    }
+    let data = null;
+    try { data = await api("GET", `/api/cameras/${camId}/ki/last`); }
+    catch { data = null; }
+    const ctx = canvas.getContext("2d");
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const objs = (data && data.objects) || [];
+    if (!objs.length || !img.naturalWidth) {
+      canvas.style.display = "none";
+      return;
+    }
+    canvas.style.display = "block";
+    aktiv += 1;
+    erkennt += objs.length;
+    const sx = canvas.width / (data.frame_w || canvas.width);
+    const sy = canvas.height / (data.frame_h || canvas.height);
+    for (const obj of objs) {
+      const x = obj.box[0] * sx, y = obj.box[1] * sy;
+      const w = obj.box[2] * sx, h = obj.box[3] * sy;
+      ctx.strokeStyle = obj.class === "person" ? "#00e5ff" : "#ffb300";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x, y, w, h);
+      ctx.fillStyle = obj.class === "person" ? "#00e5ff" : "#ffb300";
+      ctx.font = "bold 12px sans-serif";
+      const label = `${obj.class} ${(obj.confidence * 100).toFixed(0)}%`;
+      const tw = ctx.measureText(label).width;
+      ctx.fillRect(x, Math.max(0, y - 16), tw + 6, 16);
+      ctx.fillStyle = "#04222b";
+      ctx.fillText(label, x + 3, Math.max(12, y - 4));
+    }
+  }));
+  const s = $("grid-sync-state");
+  if (s) s.textContent = aktiv ? `${aktiv} Kachel(n) mit KI · ${erkennt} Objekte` : "";
+}
+
+if ($("grid-sync-ki")) $("grid-sync-ki").onchange = (e) => {
+  if (e.target.checked) {
+    gridSyncTick();
+    gridSync.timer = setInterval(gridSyncTick, 1000);
+  } else {
+    gridSyncStop();
+  }
+};
 
 // --- Speicherverwaltung ---------------------------------------------------
 const stState = { timer: null, policy: {} };
