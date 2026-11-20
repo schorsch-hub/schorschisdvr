@@ -13,6 +13,7 @@ import logging
 import os
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -219,11 +220,15 @@ class YoloManager:
         # N Stück, damit die Historie/UI über Neustarts hinweg etwas
         # zu zeigen hat. Speicher bleibt die schnelle Quelle.
         # MUSS NACH max_events stehen: _read_disk_events nutzt es.
+        # RAM-Grenze (21.11., Bugfix-Runde): append wuchs unbegrenzt —
+        # bei Dauer-KI (fuzo, 5 Events/min = 7200/Tag) frisst das RAM.
+        # Deque mit maxlen wie im Motion-Modul (bewährt): alte Events
+        # fallen automatisch hinten raus.
         if self.events_dir:
             for cam_id in (c.name for c in (self.events_dir / "ki").glob("*") if c.is_dir()):
                 disk = self._read_disk_events(cam_id)
                 if disk:
-                    self.events[cam_id] = disk
+                    self.events[cam_id] = deque(disk, maxlen=self.max_events)
         # Alarm-Callback: on_event(cam_id, objects) — wie im Motion-Modul
         self.on_event: Optional[object] = None
         # Letzte Erkennung je Kamera (für Overlay-Polling ohne Cooldown)
@@ -433,7 +438,7 @@ class YoloManager:
         except Exception as exc:
             logger.error("Detector-Init fehlgeschlagen %s: %s", cam_id, exc)
             return False
-        self.events.setdefault(cam_id, [])
+        self.events.setdefault(cam_id, deque(maxlen=self.max_events))
 
         # fps-Filter (16.11., Dauerbetrieb): ki_fps reduziert die Framerate
         # VOR der Pipe — ffmpeg dekodiert/encodiert weniger, die Pipe
