@@ -1323,3 +1323,34 @@ Tooltip erklärt den Zweck. **motion/status** liefert den Wert zurück.
 Dauer-Snapshot an (z. B. 10 s) → über den Tag sammeln → „Tag in 60
 Sekunden" mit einem Klick.
 
+
+---
+
+## ✅ Erledigt: Grid-Sync-Playback (20.11. ~23:33–00:10)
+
+**Wunsch (Mike):** „jetzt kommt das Grid-Sync-Playback" (Ideen-Pool-4).
+
+**Feature:** KI-Sync-Checkbox im Mehrkamera-Raster — **KI-Bounding-Boxen
+in ALLEN Kacheln gleichzeitig**:
+
+- **Canvas je Kachel** (`.grid-ki-canvas`), liegt absolut über dem
+  Kachel-<img> (dieselbe Technik wie das Einzel-KI-Overlay im Viewer)
+- **Gemeinsamer 1s-Poll** (`gridSyncTick`): fragt `/ki/last` je Kamera
+  parallel ab (`Promise.all`), zeichnet Boxen + Labels in den Kachel-Canvas
+- **Statuszeile:** „N Kachel(n) mit KI · M Objekte" — auf einen Blick,
+  was die KI im gesamten Raster sieht
+- **Skalierung:** Canvas nutzt die nativen Bildmaße (960/1280/2304…) und
+  skaliert per CSS auf die Kachel — Boxen bleiben exakt auf den Personen
+- **Aus-Schalter:** Checkbox aus = alle Canvas sauber leeren + Timer stop
+
+**E2E (Playwright, echte Streams + echte KI):** fuzo-KI lieferte
+9 Personen im letzten Frame → Checkbox an → **Canvas sichtbar (block,
+960px), Statuszeile „1 Kachel(n) mit KI · 4 Objekte"** (nur die letzte
+Objektgruppe im KI-Cache zählt — pollt weiter) · 0 JS-Fehler.
+Wichtig gelernt: das MJPEG-Bild braucht 5–8s bis zum ersten Frame — die
+Canvases warten korrekt auf `naturalWidth > 0` (kein Zeichnen ins Leere).
+
+**Damit abgehakt:** Ideen-Pool-4. Das Raster ist jetzt ein echtes
+Multi-Kamera-KI-Cockpit — alle KI-aktiven Kameras gleichzeitig mit
+Personen-Boxen im Blick.
+
