@@ -904,6 +904,12 @@ async def motion_start(cam_id: str, payload: Optional[dict] = None):
             min_area=int(payload.get("min_area", 500)),
             cooldown_s=float(payload.get("cooldown_s", 2.0)),
             snapshot=bool(payload.get("snapshot", True)),
+            # Dauer-Snapshot (20.11.): Sekunden-Intervall, 0 = aus.
+            # Plausibel: 2–3600s. Falsche Werte → 0 (aus), kein 400 —
+            # der Schalter ist optional und soll nie den Start blockieren.
+            timelapse_interval_s=(lambda v: (
+                float(v) if v and 2 <= float(v) <= 3600 else 0.0))(
+                payload.get("timelapse_interval_s")),
         )
     except (TypeError, ValueError) as exc:
         raise HTTPException(400, f"Ungültige Parameter: {exc}")
@@ -945,6 +951,7 @@ async def motion_status(cam_id: str):
                 "min_area": cfg.min_area,
                 "cooldown_s": cfg.cooldown_s,
                 "snapshot": cfg.snapshot,
+                "timelapse_interval_s": getattr(cfg, "timelapse_interval_s", 0.0),
             }
             if cfg
             else None

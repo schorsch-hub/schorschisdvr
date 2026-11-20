@@ -250,6 +250,9 @@
         <label>Empfindlichkeit <input type="range" id="m-sens" min="1" max="100" value="50"><span id="m-sens-v">50</span></label>
         <label>Min. Fläche <input type="number" id="m-area" value="500" min="50" step="50"></label>
         <label>Cooldown <input type="number" id="m-cool" value="2" min="0.5" step="0.5"> s</label>
+        <!-- Dauer-Snapshot (20.11.): alle N Sekunden ein Standbild —
+             unabhängig von Bewegung. Füttert den Zeitraffer (Idee 3). -->
+        <label title="Alle N Sekunden ein Standbild speichern — unabhängig von Bewegung. Füttert den Zeitraffer-Export. 0/leer = aus.">Dauer-Snapshot <input type="number" id="m-tl" value="" min="2" max="3600" step="1" placeholder="aus"> s</label>
       </div>
       <div id="motion-events" class="motion-events">
         <p class="muted">Noch keine Events.</p>
@@ -1495,6 +1498,8 @@ async function startMotion() {
     min_area: parseInt($("m-area").value, 10),
     cooldown_s: parseFloat($("m-cool").value),
     snapshot: true,
+    // Dauer-Snapshot (20.11.): leer/0 = aus, sonst Sekunden
+    timelapse_interval_s: parseFloat($("m-tl").value) || 0,
   };
   try {
     const res = await api("POST", `/api/cameras/${state.selected}/motion/start`, body);
