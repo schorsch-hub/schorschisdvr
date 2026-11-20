@@ -87,6 +87,21 @@ h2:not(:first-child) { margin-top: 20px; }
 .dot.running { background: var(--ok); }
 .dot.connecting { background: var(--warn); }
 .dot.error { background: var(--err); }
+
+/* Online-Badge im Kamera-Menü (20.11.): grün = eingeschaltet
+   (enabled/Autostart), grau = ausgeschaltet. Der kleine Punkt neben dem
+   Kamenamen — getrennt vom Stream-State (der zeigt, ob ffmpeg läuft). */
+.cam-online {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+
+.cam-online.on { background: var(--ok); box-shadow: 0 0 4px var(--ok); }
+.cam-online.off { background: var(--muted); opacity: .55; }
 .dot.stopped { background: var(--muted); }
 
 /* --- Watchdog-Indikatoren in der Kamera-Liste --- */

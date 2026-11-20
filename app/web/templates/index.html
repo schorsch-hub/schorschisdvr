@@ -838,6 +838,7 @@ function renderList(cams) {
       <div>
         <strong>${escapeHtml(cam.name)}</strong>
         <span class="muted small">${escapeHtml(cam.id)}</span>
+        <span class="cam-online ${cam.enabled ? "on" : "off"}" title="${cam.enabled ? "Kamera eingeschaltet (Autostart aktiv)" : "Kamera ausgeschaltet (im Dialog)"}"></span>
       </div>
       <div class="state">
         <span class="dot ${cam.state}"></span>${cam.state} ${wd}${rc}${hwd}${hrc}
