@@ -1295,3 +1295,31 @@ die anderen grün. Genau der gewünschte Effekt: Netzwerk-Flaps sichtbar,
 ohne dass ein Stream laufen muss.
 
 Commits: reachability-Modul + Badge-Logik + CSS (deploy rc=0).
+
+---
+
+## ✅ Erledigt: Dauer-Snapshot-Option (20.11. ~22:20–23:20)
+
+**Wunsch (Mike):** „Dauer-Snapshot-Option, einstellbar" — der fehlende
+Baustein für echte Zeitraffer (Ideen-Pool-3-Ausbau).
+
+**Feature:** `timelapse_interval_s` in der Motion-Config (Default 0 = aus):
+alle N Sekunden ein **reines Szene-Standbild** (ohne bbox/Rechteck — der
+Zeitraffer soll die Szene zeigen, nicht unsere Diagnose-Zeichnung),
+unabhängig von Bewegung, im selben Ordner wie die Motion-Snapshots →
+der Zeitraffer-Endpoint frisst beide Arten unverändert.
+
+**UI:** „Dauer-Snapshot"-Feld im Motion-Panel (2–3600 s, leer = aus),
+Tooltip erklärt den Zweck. **motion/status** liefert den Wert zurück.
+
+**E2E (echte Kamera fuzo, 5s-Intervall):**
+- Snapshots-Zuwachs: **156 → 160 in 15 s** (= 3–4 im 5s-Takt ✓)
+- Dateinamen mit 5s-Abstand: …202, …207, …212, (…214 = Motion-Event
+  dazwischen — beide Arten koexistieren) ✓
+- motion/status config: timelapse_interval_s: 5.0 ✓
+- Deploys rc=0, Motion läuft, danach sauber gestoppt.
+
+**Nutzen:** Damit baut der Zeitraffer-Endpoint jetzt echte Tag-Zeitraffer —
+Dauer-Snapshot an (z. B. 10 s) → über den Tag sammeln → „Tag in 60
+Sekunden" mit einem Klick.
+
