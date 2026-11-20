@@ -102,6 +102,8 @@ h2:not(:first-child) { margin-top: 20px; }
 
 .cam-online.on { background: var(--ok); box-shadow: 0 0 4px var(--ok); }
 .cam-online.off { background: var(--muted); opacity: .55; }
+.cam-online.err { background: var(--err); box-shadow: 0 0 4px var(--err); }
+.cam-online.on.off { background: transparent; border: 1px solid var(--ok); box-shadow: none; }
 .dot.stopped { background: var(--muted); }
 
 /* --- Watchdog-Indikatoren in der Kamera-Liste --- */

@@ -812,6 +812,26 @@ async function refresh() {
   }
 }
 
+// Online-Badge-Klasse (20.11.): Reachability-Ping schlägt Power vor —
+// eine Kamera, die AUSgeschaltet ist, aber am Netz hängt, ist online
+// (grün-hohl); eine EINGESCHALTETE mit totem Host ist offline (rot).
+// reachable === null (noch nie geprobt) → grau-neutral.
+function camBadgeKlasse(cam) {
+  if (cam.reachable === true) return cam.enabled ? "on" : "on off";
+  if (cam.reachable === false) return "err";
+  return cam.enabled ? "on" : "off";   // unbekannt: nur Power zeigen
+}
+
+function camBadgeTitel(cam) {
+  if (cam.reachable === true)
+    return cam.enabled ? "Online — Port erreichbar, eingeschaltet"
+                       : "Online — Port erreichbar (Kamera ausgeschaltet)";
+  if (cam.reachable === false)
+    return "OFFLINE — RTSP-Port nicht erreichbar (Ping alle 60s)";
+  return cam.enabled ? "Eingeschaltet — noch nie geprobt"
+                     : "Ausgeschaltet (im Dialog)";
+}
+
 function renderList(cams) {
   const el = $("camera-list");
   if (!cams.length) { el.innerHTML = "<p class='muted'>Noch keine Kameras konfiguriert.</p>"; return; }
@@ -838,7 +858,7 @@ function renderList(cams) {
       <div>
         <strong>${escapeHtml(cam.name)}</strong>
         <span class="muted small">${escapeHtml(cam.id)}</span>
-        <span class="cam-online ${cam.enabled ? "on" : "off"}" title="${cam.enabled ? "Kamera eingeschaltet (Autostart aktiv)" : "Kamera ausgeschaltet (im Dialog)"}"></span>
+        <span class="cam-online ${camBadgeKlasse(cam)}" title="${camBadgeTitel(cam)}"></span>
       </div>
       <div class="state">
         <span class="dot ${cam.state}"></span>${cam.state} ${wd}${rc}${hwd}${hrc}
