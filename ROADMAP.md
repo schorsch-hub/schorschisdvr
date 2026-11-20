@@ -1266,3 +1266,32 @@ also dünn gesät) — Zeitraffer wird richtig interessant, wenn eine
 Dauer-Snapshot-Option (z. B. alle 5s ein Standbild) dazukommt.
 Notiert als nächster Ausbaustufe.
 
+
+---
+
+## ✅ Erledigt: Online-Badge mit Reachability-Ping (20.11. ~03:05–03:25)
+
+**Wunsch (Mike):** Der Online/Offline-Badge braucht einen Timer — Ping
+alle 60 s auf einen bekannten Port, Erfolg = online.
+
+**Umsetzung:**
+- **Neues Modul `camera/reachability.py`:** ReachabilityProber, 60s-Loop
+  (start/stop am Lifespan), TCP-Connect-Test auf den **RTSP-Port aus der
+  rtsp_url** (geparst, nicht hardcoded — die .55 hat 10554, die .59 554).
+  Ergebnis: `cam.reachable` (True/False/None=ungeprüft) + `last_probe_at`.
+- **health_snapshot** liefert beide Felder an die UI.
+- **Badge-Logik (4 Zustände):**
+  - **grün leuchtend** = online + eingeschaltet
+  - **grün hohl** = online, aber ausgeschaltet (Kamera hängt am Netz, ist
+    nur per Power-Button deaktiviert)
+  - **rot** = OFFLINE (RTSP-Port nicht erreichbar — der eigentliche Alarm)
+  - **grau** = noch nie geprobt
+  Tooltips erklären jeden Zustand.
+- Ping-Intervall: 60 s (Mikes Vorgabe), konfigurierbar im Prober.
+
+**Live-Beweis:** Alle 4 Kameras geprobt (1. Lauf); im 2. Lauf war die .55
+tatsächlich offline (10554+10080 beide zu — Kamera-Flap) → Badge **rot**,
+die anderen grün. Genau der gewünschte Effekt: Netzwerk-Flaps sichtbar,
+ohne dass ein Stream laufen muss.
+
+Commits: reachability-Modul + Badge-Logik + CSS (deploy rc=0).
