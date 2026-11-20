@@ -2814,8 +2814,12 @@ async function histLoad() {
     q.set("limit", "60");
     const data = await api("GET", `/api/events/history?${q}`);
     histState = data;
-    // Tagesauswahl aus den Daten bauen (neueste zuerst)
-    const tage = [...new Set(histState.events.map(e => e.time.slice(6, 10) + e.time.slice(3, 5)))];
+    // Tagesauswahl aus den Daten bauen (neueste zuerst).
+    // time-Format: "TT.MM. HH:MM:SS" → Tag = slice(0,2)+slice(3,5)+Punkt
+    // Jahr fehlt im String (Format-Entscheidung vom 19.11.) — der Filter
+    // matched trotzdem: day="YYYY-MM-DD" vs UI-Wert "TT.MM" → beide
+    // Endpunkte nutzen die GLEICHE Normalisierung (histDayValue()).
+    const tage = [...new Set(histState.events.map(e => e.time.slice(0, 2) + "." + e.time.slice(3, 5)))];
     $("hist-count").textContent = histState.count;
     $("hist-scope").textContent = cam ? `Kamera: ${cam}` : "alle Kameras";
     const sel = $("hist-day");
@@ -2839,6 +2843,14 @@ async function histLoad() {
       const clip = ev.video_url
         ? `<a href="${ev.video_url}" download>🎬 Clip</a>` : "";
       const infos = [ev.inference_ms ? `${ev.inference_ms} ms` : ""].filter(Boolean).join(" · ");
+      // Tag-Option (falls neu) — Wert = "TT.MM" (UI-Format), analog Filter
+      const dayVal = ev.time.slice(0, 2) + "." + ev.time.slice(3, 5);
+      const selD = $("hist-day");
+      if (selD && ![...selD.options].some(o => o.value === dayVal)) {
+        const o = document.createElement("option");
+        o.value = dayVal; o.textContent = dayVal;
+        selD.appendChild(o);
+      }
       row.innerHTML = `
         <div class="hist-thumb">${bild}</div>
         <div class="hist-info">

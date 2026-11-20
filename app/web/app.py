@@ -1094,11 +1094,25 @@ async def events_history(cam_id: Optional[str] = None,
         return not cam_id or cid == cam_id
 
     def _passt_day(ts: float, datum_aus_name: str) -> bool:
+        """day-Filter: akzeptiert "YYYY-MM-DD" UND "TT.MM" (UI-Dropdown).
+        Das UI baut seine Optionen aus dem Zeitstring ("19.11.") — der
+        Backend-Vergleich normalisiert beide Formen auf dasselbe Datum.
+        """
         if not day:
             return True
         if datum_aus_name:
-            return datum_aus_name == day
-        return time.strftime("%Y-%m-%d", time.localtime(ts)) == day
+            # Motion: "YYYY-MM-DD" (aus dem Dateinamen)
+            if datum_aus_name == day:
+                return True
+        # Beide Seiten über struct_time vergleichen (Format-agnostisch)
+        try:
+            if "." in day:
+                tt, mm = day.strip(".").split(".")
+                return (time.strftime("%d.%m", time.localtime(ts))
+                        == f"{int(tt):02d}.{int(mm):02d}")
+            return time.strftime("%Y-%m-%d", time.localtime(ts)) == day
+        except (ValueError, AttributeError):
+            return False
 
     # --- Quelle 1: Motion-Snapshots (Platte) ---
     mdir = motion.motion_dir
