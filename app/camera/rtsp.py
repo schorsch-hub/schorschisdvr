@@ -103,6 +103,11 @@ class Camera:
     # damit stabil. Pro Kamera umschaltbar via 'rtsp_transport' in der
     # Config (".61" läuft seit dem Fund per UDP).
     rtsp_transport: str = "tcp"
+    # Reachability (20.11.): Online-Badge im Kamera-Menü. Wird vom
+    # ReachabilityProber gesetzt (TCP-Ping auf den RTSP-Port alle 60s).
+    # None = noch nie geprüft (z. B. kurz nach dem Start).
+    reachable: Optional[bool] = None
+    last_probe_at: Optional[float] = None
     # Power + Stream-Auswahl (15.11., Mikes Wunsch): Kamera-Dialog im UI.
     # enabled ist persistent (Autostart-Entscheid beim App-Start), streams
     # merkt sich gefundene Alternativ-URLs für die Auswahlbox.
@@ -118,6 +123,12 @@ class Camera:
     # Global-Default (max_width) bzw. volle Quell-Framerate.
     view_width: Optional[int] = None
     view_fps: Optional[float] = None
+
+    @property
+    def host(self) -> Optional[str]:
+        """IP/Hostname aus der RTSP-URL (für den Reachability-Ping)."""
+        from camera.ptz import parse_rtsp_url
+        return parse_rtsp_url(self.rtsp_url or "")
 
 
 def _ffmpeg_path() -> str:
@@ -1460,6 +1471,8 @@ class CameraManager:
                 "hls_error": cam.hls_error,
                 "error": cam.error,
                 "enabled": cam.enabled,
+                "reachable": cam.reachable,
+                "last_probe_at": cam.last_probe_at,
                 "info": {
                     "codec": cam.info.codec,
                     "resolution": f"{cam.info.width}x{cam.info.height}" if cam.info.width else "unbekannt",

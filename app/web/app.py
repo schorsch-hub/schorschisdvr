@@ -239,6 +239,10 @@ async def lifespan(app: FastAPI):
                     entry.get("name", entry["id"]),
                     bool(entry.get("enabled", True)))
     storage_mgr.start()  # Auto-Cleanup mit Retention-Policy
+    # Reachability-Prober (20.11.): TCP-Ping je Kamera alle 60s →
+    # Online-Badge im Kamera-Menü.
+    reachability = ReachabilityProber(manager, interval_s=60.0)
+    reachability.start()
 
     # Autostart (15.11., verlagert 17.11.): NACH dem yield — also erst,
     # wenn der Server (und damit /api/health) erreichbar ist. Vorher
@@ -262,7 +266,10 @@ async def lifespan(app: FastAPI):
     await motion.stop_all()
     await recorder.stop_all()
     await storage_mgr.stop()
+    reachability.stop()
 
+
+from camera.reachability import ReachabilityProber
 
 app = FastAPI(title="SchorschisDVR (Baustein 2: RTSP-Streaming + Motion)", lifespan=lifespan)
 
