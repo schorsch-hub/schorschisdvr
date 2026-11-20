@@ -1100,7 +1100,9 @@ button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err)
 .storage-panel,
 .log-panel,
 .ki-panel,
-.cam-panel {
+.cam-panel,
+.history-panel,
+.tl-panel {
   display: none;
 }
 
