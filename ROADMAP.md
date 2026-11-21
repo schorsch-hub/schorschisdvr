@@ -1410,3 +1410,57 @@ besonders nach Deploys (vorher: Raterei, ob der neue Code schon da ist;
 jetzt: Hash vergleichen).
 
 Commit: `9439179` (selbstreferenziell die erste Version im eigenen Badge).
+
+---
+
+## 💡 Neue Ideen-Runde 21.11. (Mikes Nachtschicht-Auftrag + REA-Sparring mit AgentZero)
+
+Mikes Auftrag (21.11. ~03:11): „wenn du von neuen ideen träumst, setz es
+auf die roadmap — du kannst auch agentzero um hilfe bitten, der hat REA
+onboard".
+
+### 🤖 AgentZero-Vorschläge (REA-Sparring, 21.11. ~19:30)
+
+**Technik-Nachtrag:** AgentZero-MCP läuft jetzt auf `host:60080 →
+container:80` (Web-UI auch 60080!). TOOLS.md-Pfad „5080" ist veraltet.
+
+1. **Kameraübergreifende Event-Korrelation** — YOLO-/Motion-Events der
+   4 Kameras zu einer durchgängigen Timeline verknüpfen (Person verlässt
+   Cam A → wird auf Cam B weiterverfolgt). *REA:* Person-Tracking über
+   Kamera-Grenzen wäre echtes Alleinstellungsmerkmal vs. AgentDVR.
+   **Haken:** Ohne Re-Identifikation (Gesicht/Body-Embeddings) bleibt's
+   heuristisch (Zeitfenster + Zonen-Übergänge) — als Stufe 1 machbar.
+2. **Kameras-Hot-Standby mit Failover** — Health-Check pro Stream, bei
+   Ausfall automatisch auf Backup-Stream/Zuletzt-gesehenes-Standbild.
+   *REA:* Nachts darf kein Feed schwarz bleiben. **Bei uns relevant:**
+   Genau das .61-Szenario (RTSP-Hang) — wir haben Watchdog-Stufe 1,
+   fehlendes Standbild-Fallback wäre der nächste Schritt.
+3. **KI-gefilterte Zeitleiste (Jump-to-next-event)** — nur
+   YOLO-/Motion-Ereignisse abspulen statt Stunden Leerlauf. *REA:*
+   Größte Hürde bei DVRs = Durchsehen. **Bei uns:** Historie-Panel hat's
+   halb (Event-Liste + Clip-Links) — im Player-View noch ein
+   „Nächstes Event"-Button (kleiner Aufwand, großer Gewinn).
+4. **Kontextbezogene Aufnahme-Regeln** — Recording/Alerts nach
+   Tageszeit + erkannten Mustern (z. B. verstärkte Alarmierung ab 22 Uhr).
+   *REA:* Reduziert Speicher- und False-Alarm-Last. **Bei uns:**
+   = Idee 5 (KI-Regel-Ebene), von REA bestätigt als Priorität.
+
+**Ehrliches REA-Feedback (Lücken vs. AgentDVR):**
+- Multi-User/Lizenzverwaltung (kaum relevant privat)
+- **Mobile Push mit Rich Media** → = Idee 2 (Telegram), REA-Bestätigung
+- ONVIF-Kompatibilitätsmatrix (für uns: die .61-Reboot-Lücke dokumentieren)
+
+### 🌙 Schorschs eigene Nacht-Ideen (21.11. ~03:15)
+
+5. **Motion-Heatmap über den Tag** — Stundenverteilung der Events
+   (12/24-Stunden-Histogramm) „Wann läuft was?" — nützlich für
+   Kamera-Feinabstimmung, klein und hübsch.
+6. **Snapshot-Diff-Alarm** — Dauer-Snapshots vergleichen; Alarm wenn sich
+   was ändert OHNE Motion-Trigger (Sicherung für knifflige
+   Motion-Empfindlichkeit).
+7. **Export-Bundle** — Zeitraffer + Historie + Clips als ZIP für
+   Archivierung/Fallübergabe.
+
+**Priorisierung (Schorsch-Vorschlag):** 3 (Jump-to-event) & 4/5
+(Regel-Ebene) zuerst — kleinste Hebel, größte Wucht. 1 (Korrelation)
+als großes Ziel, 5 (Heatmap) als schnelles UI-Schmankerl.
