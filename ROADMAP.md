@@ -1385,3 +1385,28 @@ ohne Filter → 2664 (alle). JSONL-Wachstum jetzt durch maxlen begrenzt
 Storage-Retention).
 
 Commits: b190546, 13ebdae, 6a630c3 (+ Deploys).
+
+---
+
+## ✅ Erledigt: Versions-Badge + Credit im Header (21.11. ~02:55–03:05)
+
+**Wunsch (Mike):** Im WebUI-Titel (neben „SchorschisDVR") die
+Versionsnummer + „developed by Schorsch (KI-Assistent)".
+
+**Umsetzung:**
+- **deploy.sh schreibt den Git-Commit + Datum in
+  `/tmp/schorschisdvr-version`** (docker cp nach Stufe 2) — die Version
+  ist damit DEPLOY-gebunden, nicht manuell gepflegt
+- **App-Index ersetzt `{{ version }}`** beim Ausliefern (Fallback:
+  Datei-Datum, falls die Versions-Datei fehlt)
+- **Header:** Versions-Badge (Akzent-Farbe, Git-Hash + Deploy-Datum)
+  + rechtsbündiger Credit „developed by **Schorsch** (KI-Assistent)"
+
+**E2E:** Badge zeigt `9439179 21.11.26 03:03` (der Deploy-Commit von eben
+— automatisch), Credit rechts im Topbar, 0 JS-Fehler.
+
+Nutzen: Mike sieht auf einen Blick, WELCHE Version im Browser läuft —
+besonders nach Deploys (vorher: Raterei, ob der neue Code schon da ist;
+jetzt: Hash vergleichen).
+
+Commit: `9439179` (selbstreferenziell die erste Version im eigenen Badge).
