@@ -21,6 +21,33 @@ body {
   font-size: 14px;
 }
 
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Versions-Badge (21.11.): Git-Commit + Datum vom Server geliefert */
+.version-badge {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--accent);
+  background: rgba(0, 170, 255, .08);
+  border: 1px solid rgba(0, 170, 255, .35);
+  padding: 1px 8px;
+  border-radius: 10px;
+  letter-spacing: .3px;
+}
+
+/* „developed by Schorsch“ (21.11., Mikes Wunsch) */
+.developed-by {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.developed-by strong { color: var(--text); font-weight: 600; }
+
 .topbar {
   display: flex;
   align-items: center;

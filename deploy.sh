@@ -221,6 +221,12 @@ else
   fi
 fi
 DEPLOY_COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "?")
+# Version für die WebUI (21.11.): der Commit-Hash wandert in eine Datei
+# im Container, die App liest sie beim Index-Aufruf und zeigt sie im
+# Header — Mike sieht immer, WELCHE Version läuft.
+echo -n "$DEPLOY_COMMIT $(date '+%d.%m.%y %H:%M')" > /tmp/.deploy-version-tmp
+docker cp /tmp/.deploy-version-tmp "$CONTAINER:/tmp/schorschisdvr-version" >/dev/null 2>&1 \
+  && rm -f /tmp/.deploy-version-tmp
 
 if [ "$DRY_RUN" -eq 1 ]; then
   say "Dry-Run: Prüfungen bestanden, kein Deployment durchgeführt"

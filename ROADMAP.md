@@ -1354,3 +1354,34 @@ Canvases warten korrekt auf `naturalWidth > 0` (kein Zeichnen ins Leere).
 Multi-Kamera-KI-Cockpit — alle KI-aktiven Kameras gleichzeitig mit
 Personen-Boxen im Blick.
 
+
+---
+
+## ✅ Erledigt: Bugfix-Runde (21.11. ~00:30–01:15)
+
+**Anlass (Mike):** „und jetzt noch ne bugfix-runde."
+
+**Vier Funde, alle gefixt + deployed (rc=0 je Stufe):**
+
+1. **KI-Events-RAM-Wachstum (schwer):** `self.events[cam_id].append(event)`
+   in eine **unbegrenzte Liste** — bei Dauer-KI (fuzo, ~5 Events/min =
+   **7200/Tag**) frisst das RAM sichtbar. Fix: `deque(maxlen=100)` wie im
+   Motion-Modul (bewährtes Muster), inkl. beim Disk-Load.
+2. **Reachability-Probing serial:** eine hängende Kamera (3s-Timeout)
+   verzögerte alle dahinter — bei 4 Kameras mit Flap bis zu 12s gestaffelte
+   Badge-Updates. Fix: `asyncio.gather` parallel.
+3. **hist-day-Filter Format-Mismatch:** Das UI baute seine Tages-Optionen
+   aus dem Zeitstring (`"19.11."`), der Backend-Filter verglich aber
+   `"YYYY-MM-DD"` → **der Filter griff nie** (0 Events für jeden Tag).
+   Fix: Backend akzeptiert beide Formen (Normalisierung über struct_time),
+   UI baut Optionen als `"TT.MM"` dynamisch aus den Events.
+4. **Day-Optionen dynamisch:** Statt statischem Dropdown werden die
+   vorhandenen Tage beim Laden in die Selectbox injiziert (nur Tage mit
+   Events erscheinen überhaupt).
+
+**Verifikation:** `day=21.11` → 0 (korrekt, noch keine Events heute),
+ohne Filter → 2664 (alle). JSONL-Wachstum jetzt durch maxlen begrenzt
+(100 je Kamera im RAM; die Platte wächst weiter — dafür gibt's ja die
+Storage-Retention).
+
+Commits: b190546, 13ebdae, 6a630c3 (+ Deploys).

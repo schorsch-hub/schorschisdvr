@@ -307,8 +307,25 @@ async def index():
     # klicken" — neuer Auto-Play-Code war serverseitig längst deployed).
     # FileResponse selbst setzt ETag/Last-Modified; dazu no-store, damit
     # bedingte Requests (If-None-Match/304) gar nicht erst greifen.
-    return FileResponse(
-        BASE_DIR / "templates" / "index.html",
+    #
+    # Version (21.11., Mikes Wunsch): Git-Short-Hash der laufenden App —
+    # beim Deploy in /tmp geschrieben (deploy.sh Stufe 2 kennt den Commit),
+    # hier gelesen. Fallback: Build-Datum der Datei.
+    version = "?"
+    try:
+        vfile = Path("/tmp/schorschisdvr-version")
+        if vfile.exists():
+            version = vfile.read_text(encoding="utf-8").strip()[:12]
+        else:
+            version = time.strftime("%d.%m.%y", time.localtime(
+                (BASE_DIR / "templates" / "index.html").stat().st_mtime))
+    except Exception:
+        pass
+    html = (BASE_DIR / "templates" / "index.html").read_text(encoding="utf-8")
+    html = html.replace("{{ version }}", version)
+    return Response(
+        content=html,
+        media_type="text/html",
         headers={"Cache-Control": "no-cache, no-store, must-revalidate",
                  "Pragma": "no-cache"},
     )
