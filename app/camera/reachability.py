@@ -68,14 +68,25 @@ class ReachabilityProber:
             await asyncio.sleep(self.interval_s)
 
     async def probe_all(self) -> None:
-        for cam in self.manager.list_cameras():
-            host = cam.host
-            if not host:
-                cam.reachable = None          # unbekannt (z. B. localhost ohne IP)
-                continue
-            port = rtsp_port_from_url(cam.rtsp_url)
-            cam.reachable = await ping_port(host, port)
-            cam.last_probe_at = time.time()
-            if not cam.reachable:
-                logger.info("Reachability %s: %s:%s offline",
-                            cam.name, host, port)
+        # Parallel mit Timeout-Grenze (21.11., Bugfix-Runde): vorher SERIELL
+        # — eine hängende Kamera (3s-Timeout) verzögerte alle dahinter um
+        # ihre Wartezeit; bei 4 Kameras mit Flap waren das bis zu 12s pro
+        # Zyklus, in denen die Badge-States gestaffelt aktualisiert wurden.
+        cams = [c for c in self.manager.list_cameras()]
+        ergebnisse = await asyncio.gather(
+            *(self._probe_eins(c) for c in cams), return_exceptions=True)
+        for cam, res in zip(cams, ergebnisse):
+            if isinstance(res, Exception):
+                logger.warning("Probe %s fehlgeschlagen: %s", cam.id, res)
+
+    async def _probe_eins(self, cam) -> None:
+        host = cam.host
+        if not host:
+            cam.reachable = None          # unbekannt (z. B. localhost ohne IP)
+            return
+        port = rtsp_port_from_url(cam.rtsp_url)
+        cam.reachable = await ping_port(host, port)
+        cam.last_probe_at = time.time()
+        if not cam.reachable:
+            logger.info("Reachability %s: %s:%s offline",
+                        cam.name, host, port)
