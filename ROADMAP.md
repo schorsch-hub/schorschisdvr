@@ -1555,3 +1555,22 @@ automatisch (≤5 min Lücke, Guard-Intervall).
 AgentZero-seitig offen (nicht DVR): Inline-Update-Abstürze —
 Mike/AgentZero sehen da nach. Konsequenz (Recreate) ist unabhängig
 davon abgedeckt.
+
+### 🛠️ AgentZero-Update-Fix: Root Cause der Inline-Fehlschläge (22.11. ~05:30)
+Mikes Hinweis (04:56) bestätigt & gelöst: Die Inline-Self-Updates
+"krachten", weil der Update-Backup **50 GB** zippt — `/a0/usr/workdir`
+ist ein Host-Bind-Mount (AgentDVR-Nachbau 38G + SchorschisDVR 12G),
+der NICHT in den Backup-Exclusions stand. Single-Thread ~3 MB/s →
+~3h. (24.10. — letztes funktionierendes Update — war der Zip 37 KB.)
+
+**Fix:** `/exe/self_update_manager.py` gepatcht (`.bak-20261122`):
+`workdir` (Bind-Mount, Host-persistent) wird aus dem usr-Backup
+ausgeschlossen. Sicherheit: Bind-Mount ist separates FS (git clean
+unantastbar) + `.gitignore usr/**/*` + `clean -ffd` ohne `-x`.
+
+**Beweis:** Neuer Trigger → **v2.14 → v2.16 in 26 s** (statt ~3 h),
+Backup-Zip 7,7 MB, workdir 50 G intakt, DVR-Health ok, AgentZero
+antwortet per MCP. Update-Mechanismus-Doku: `trigger-update` schreibt
+`/exe/a0-self-update.yaml`, `run_ui`-Neustart konsumiert es
+(Inline: git-fetch/reset in `/a0` — **kein** Container-Recreate;
+Recreate-Fallback erst bei Inline-Fehler → dort greift der DVR-Guard).
