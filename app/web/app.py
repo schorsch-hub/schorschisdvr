@@ -37,6 +37,7 @@ from camera.timeline import (TimelineIndex, paginate, slot_nav,
                              collect_snapshots)
 from camera.zones import Zone, ZoneStore
 from camera.storage import StorageManager, StoragePolicy
+from camera.context_rules import ContextRuleEngine, DAYS as RULE_DAYS
 from camera.yolo_detect import YoloManager, YoloDetector, COCO_CLASSES
 from camera.ptz import PtzController, parse_rtsp_url
 from camera.audio_ws import AudioManager, SAMPLE_RATE, CHANNELS
@@ -162,6 +163,10 @@ manager = CameraManager(recordings_dir=RECORDINGS_DIR, max_width=MAX_WIDTH,
                        start_frame_timeout_s=float(
                            os.environ.get("START_FRAME_TIMEOUT_S", "60")))
 zone_store = ZoneStore(zones_dir=RECORDINGS_DIR / "zones")
+# Kontext-Regeln (22.11.): Persistenz neben den Zonen, eigene Datei.
+rule_engine = ContextRuleEngine(RECORDINGS_DIR / "rules")
+motion.rule_engine = rule_engine
+recorder.rule_engine = rule_engine
 motion = MotionManager(recordings_dir=RECORDINGS_DIR, detector_width=640,
                       zone_store=zone_store)
 recorder = RecordingManager(recordings_dir=RECORDINGS_DIR)
@@ -177,9 +182,18 @@ audio_mgr = AudioManager()
 
 
 async def on_motion_event(cam_id: str, coverage: float) -> None:
-    """Auto-Trigger: Alarm-Aufzeichnung bei Bewegungserkennung."""
+    """Auto-Trigger: Alarm-Aufzeichnung bei Bewegungserkennung.
+
+    Kontext-Regeln (22.11.): vor dem Trigger prüfen, ob ein aktives Zeitfenster
+    Motion-Alarme unterdrückt (z. B. „Nachbarn mähen um 18:00“). Die
+    Sensitivität selbst wurde bereits im Loop per Regel-Boost angepasst.
+    """
     cam = manager.get_camera(cam_id)
     if not cam:
+        return
+    if not rule_engine.check_trigger(cam_id, "motion").allowed:
+        logger.info("Motion-Alarm unterdrückt (Kontext-Regel): %s (coverage=%.2f%%)",
+                    cam_id, coverage * 100)
         return
     # Ringpuffer sicherstellen (Pre-Buffer sonst leer)
     if not recorder.rolling_active(cam_id):
@@ -199,9 +213,20 @@ motion.on_event = on_motion_event
 # --- KI→Alarm-Auto-Trigger -------------------------------------------
 
 async def on_ki_event(cam_id: str, objects: list) -> None:
-    """Auto-Trigger: Alarm-Aufzeichnung bei KI-Erkennung."""
+    """Auto-Trigger: Alarm-Aufzeichnung bei KI-Erkennung.
+
+    Kontext-Regeln (22.11.): klassenfilternde Zeitfenster (z. B. „nur person“)
+    oder generelle Unterdrückung greifen VOR dem Trigger — so bleiben
+    „irrelevante“ Erkennungen (cat bei Tag) still, „relevante“ (person
+    nachts) lösen weiter Alarme aus.
+    """
     cam = manager.get_camera(cam_id)
     if not cam:
+        return
+    klassen = [o.get("class") for o in objects if o.get("class")]
+    if not rule_engine.check_trigger(cam_id, "ki", klassen).allowed:
+        logger.info("KI-Alarm unterdrückt (Kontext-Regel): %s (%s)",
+                    cam_id, ", ".join(klassen))
         return
     # Ringpuffer sicherstellen (Pre-Buffer sonst leer)
     if not recorder.rolling_active(cam_id):
@@ -1283,6 +1308,205 @@ async def timeline_nav(cam_id: str, hour: int = 0):
     return slot_nav(data, hour=hour)
 
 
+# ------------------------------------------------------------------ Jump-to-event
+# REA-Idee 3 (22.11., AgentZero-Sparring): statt Stunden Leerlauf manuell
+# abzuscrollen, springt der Player direkt auf die Segmente rund um ein
+# (Alarm-)Event. Quelle: der HLS-Ringpuffer auf Platte (hls_dir/<cam>/
+# index_*.ts + die m3u8-Datei mit den EXTINF-Zeilen). Das Event selbst
+# liefert die Zeit (meta.json started_at); daraus werden die passenden
+# Segmente ausgewählt und als VOD-Playlist (ENDLIST) gebaut, die hls.js
+# ohne Live-DVR-Wartezeit abspielt.
+#
+# Wichtig: Die Segmente werden NICHT verschoben — die Playlist verweist auf
+# die Original-Dateien. Der Ringpuffer-Loop darf weiterlaufen, er löscht
+# nur Segmente, die auch aus der Playlist herausfallen (delete_segments).
+
+_jump_m3u8: Dict[str, dict] = {}   # job_id -> {path, exp_at}
+
+
+def _parse_playlist_times(m3u8: Path) -> List[dict]:
+    """Liest eine ffmpeg-HLS-Playlist und liefert
+    [{name, start, dur, seq}, ...].
+
+    ffmpeg schreibt bei -hls_list_size eine Playlist mit #EXT-X-MEDIA-
+    SEQUENCE + EXTINF-Zeilen. Da es sich um einen Ringpuffer handelt, ist
+    das absolute Wall-Clock-Datum unbekannt — die RELATIVEN Abstände
+    (start = Summe der vorangegangenen Duren) genügen für das Anspringen.
+    """
+    try:
+        lines = m3u8.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    seq = 0
+    dur = 0.0
+    raw: List[dict] = []
+    for ln in lines:
+        ln = ln.strip()
+        if ln.startswith("#EXT-X-MEDIA-SEQUENZ:"):
+            try:
+                seq = int(ln.split(":", 1)[1])
+            except ValueError:
+                pass
+        elif ln.startswith("#EXTINF:"):
+            try:
+                dur = float(ln.split(":", 1)[1].split(",")[0])
+            except ValueError:
+                dur = 0.0
+        elif ln.startswith("#EXT-X-DURATION:"):
+            try:
+                dur = float(ln.split(":", 1)[1])
+            except ValueError:
+                pass
+        elif ln.startswith("#") or not ln:
+            continue
+        raw.append({"name": Path(ln).name, "start": 0.0,
+                    "dur": dur, "seq": seq})
+        seq += 1
+    acc = 0.0
+    for s in raw:
+        s["start"] = round(acc, 2)
+        acc += s["dur"]
+    return raw
+
+
+def _segments_around(segs: List[dict], rel_event_s: float,
+                     before_s: float, after_s: float) -> List[dict]:
+    """Wählt Segmente, die [rel_event_s - before_s, rel_event_s + after_s]
+    überlappen. rel_event_s = Sekunden SEIT Playlist-Anfang (relativ, weil
+    der Ringpuffer keine Absolutzeit speichert)."""
+    if not segs:
+        return []
+    lo = rel_event_s - before_s
+    hi = rel_event_s + after_s
+    total = segs[-1]["start"] + segs[-1]["dur"]
+    lo = max(0.0, lo)
+    hi = min(total, hi)
+    return [s for s in segs if s["start"] + s["dur"] > lo and s["start"] < hi]
+
+
+@app.get("/api/cameras/{cam_id}/jump")
+async def jump_to_event(cam_id: str, ts: Optional[float] = None,
+                        event_id: Optional[str] = None,
+                        before: float = 6, after: float = 6):
+    """VOD-Playlist rund um einen Zeitpunkt bauen.
+
+    Parameter (einer der beiden):
+      ts        – Epoche (Sekunden, lokal), z. B. aus der Historie
+      event_id  – Alarm-Event-ID; die Zeit kommt aus meta.json started_at
+    before/after – Sekunden vor/nach dem Ereignis (Default je 6s).
+
+    Antwort:
+      {"ok": true, "playlist_url": "/api/cameras/<id>/jump/<job>.m3u8",
+       "segments": 9, "from_s": ..., "to_s": ..., "event_ts": 123.45,
+       "window_seconds": 60, "note": ...}
+    """
+    cam = manager.get_camera(cam_id)
+    if not cam:
+        raise HTTPException(404, "Kamera nicht gefunden")
+
+    # Zeit ermitteln
+    event_ts: Optional[float] = ts
+    if event_ts is None and event_id:
+        meta = recorder.events_dir / cam_id / Path(event_id).name / "meta.json"
+        try:
+            event_ts = float(json.loads(
+                meta.read_text(encoding="utf-8")).get("started_at"))
+        except Exception:
+            raise HTTPException(404, f"Event/Zeit nicht gefunden: {event_id}")
+    if event_ts is None:
+        raise HTTPException(400, "Entweder ts oder event_id angeben")
+    if not 0 < before <= 60 or not 0 < after <= 60:
+        raise HTTPException(400, "before/after müssen 1-60s sein")
+
+    cam_hls = manager.hls_dir / cam_id
+    variants = list(cam_hls.glob("index_*.m3u8")) if cam_hls.is_dir() else []
+    if not variants:
+        return {"ok": False,
+                "error": ("Kein HLS-Fenster verfügbar — der Live-HLS-Stream"
+                          " läuft nicht (deshalb ist nichts auf Platte).")}
+
+    # Variante mit höchster Auflösung wählen (ffmpeg: index_0 = niedrigste,
+    # 1 = höchste bei 2 Maps). Einfacher: die längste Playlist.
+    variant = max(variants, key=lambda p: len(
+        p.read_text(encoding="utf-8", errors="replace").splitlines()))
+
+    # Fenster aus den ECHTEN Segmenten berechnen (22.11. E2E): ffmpeg-
+    # Segmente sind hier 3.2s (Keyframe-Distanz -g 48 @ ~15fps), nicht die
+    # nominale hls_segment_time=2s — die Nenn-Fenstergröße (60s) würde die
+    # Event-Position um ~12s falsch verorten. Letztes Segment endet bei
+    # „jetzt“ (live edge) → Summe der Duren = echtes Fenster.
+    all_segs = _parse_playlist_times(variant)
+    if not all_segs:
+        return {"ok": False,
+                "error": "HLS-Fenster liegt an, aber Playlist ist leer/kaputt"}
+    window_s = all_segs[-1]["start"] + all_segs[-1]["dur"]
+    now = time.time()
+    age = now - event_ts          # wie alt das Event ist (Sekunden)
+    # Playlist reicht von (window_s - N*dur) ... window_s (relativ zu jetzt,
+    # letztes Segment endet bei ~0 „von jetzt“). In playlist-relativ (0 =
+    # erstes Segment): event_pos = window_s - age.
+    event_pos = window_s - age
+    if event_pos < 0 or event_pos > window_s:
+        # Event liegt außerhalb des Rings (z. B. > 60s alt) → kein Jump
+        # möglich, aber ein Standbild/Clip aus dem Event-Verzeichnis ja.
+        return {"ok": False,
+                "error": (f"Event ist {int(age)}s alt — das HLS-Fenster"
+                          f" reicht nur {int(window_s)}s zurück. Nutze"
+                          f" stattdessen den Clip-Link des Events (Historie"
+                          f" → 🎬).")}
+
+    chosen = _segments_around(all_segs, event_pos, before, after)
+    if not chosen:
+        return {"ok": False,
+                "error": "Keine passenden Segmente gefunden (Fenster zu klein?)"}
+
+    # VOD-Playlist bauen: EXT-X-TARGETDURATION, EXT-X-ENDLIST, absolute
+    # Segment-URLs auf die Original-Dateien (kein Kopieren nötig).
+    target = int(max(s["dur"] for s in chosen)) + 1
+    job = f"jp_{cam_id}_{int(now)}_{int(event_ts)}"
+    lines = ["#EXTM3U", "#EXT-X-VERSION:3",
+             f"#EXT-X-TARGETDURATION:{target}",
+             "#EXT-X-MEDIA-SEQUENCE:0"]
+    first_start = chosen[0]["start"]
+    for s in chosen:
+        lines.append(f"#EXTINF:{s['dur']:.3f},")
+        lines.append(f"/api/cameras/{cam_id}/hls/{s['name']}")
+    lines.append("#EXT-X-ENDLIST")
+    job_dir = cam_hls / "jump"
+    job_dir.mkdir(exist_ok=True)
+    pl = job_dir / f"{job}.m3u8"
+    pl.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    _jump_m3u8[job] = {"path": str(pl), "exp_at": now + 3600}
+    # Aufräumen alter Job-Playlists (die TS-Dateien bleiben im Ring)
+    for j, meta2 in list(_jump_m3u8.items()):
+        if time.time() > meta2["exp_at"]:
+            try:
+                Path(meta2["path"]).unlink(missing_ok=True)
+            except OSError:
+                pass
+            _jump_m3u8.pop(j, None)
+
+    return {
+        "ok": True,
+        "playlist_url": f"/api/cameras/{cam_id}/jump/{job}.m3u8",
+        "segments": len(chosen),
+        "from_s": round(first_start, 2),
+        "to_s": round(chosen[-1]["start"] + chosen[-1]["dur"], 2),
+        "event_ts": event_ts,
+        "window_seconds": window_s,
+        "age_s": round(age, 1),
+    }
+
+
+@app.get("/api/cameras/{cam_id}/jump/{job}.m3u8")
+async def jump_playlist(cam_id: str, job: str):
+    if job not in _jump_m3u8:
+        raise HTTPException(404, "Jump-Playlist nicht gefunden (veraltet?)")
+    manager.note_hls_client_seen(cam_id)
+    return FileResponse(_jump_m3u8[job]["path"],
+                        media_type="application/vnd.apple.mpegurl")
+
+
 # ------------------------------------------------------------------ Zeitraffer
 # Zeitraffer-/Zeitraum-Export (19.11., Mikes Wunsch): Aus den
 # Motion-Snapshots (oder einem HLS-Zeitfenster) ein Video bauen.
@@ -1504,6 +1728,63 @@ async def zones_mask(cam_id: str, width: int = 640, height: int = 360):
     if not ok:
         raise HTTPException(500, "Masken-Rendering fehlgeschlagen")
     return Response(content=buf.tobytes(), media_type="image/png")
+
+
+# ------------------------------------------------------------------ Kontext-Regeln
+# REA-Idee 4 (22.11., AgentZero-Sparring): Aufnahme/Alarmierung nach
+# Tageszeit + erkannten Mustern steuern. Persistenz in
+# recordings/rules/rules.json (eine Datei für alle Regeln).
+
+@app.get("/api/rules")
+async def rules_get():
+    cams = [c.id for c in manager.list_cameras()]
+    return {"rules": rule_engine.list(),
+            "cameras": cams, "days": [list(d) for d in RULE_DAYS]}
+
+
+@app.post("/api/rules")
+async def rules_set(payload: dict):
+    """Gesamte Regel-Liste atomar ersetzen: {"rules": [...]}."""
+    raw = payload.get("rules", [])
+    if not isinstance(raw, list):
+        raise HTTPException(400, "'rules' muss eine Liste sein")
+    fehler = rule_engine.replace_all(raw)
+    if fehler:
+        raise HTTPException(400, "Regeln ungültig: " + " | ".join(fehler))
+    return {"ok": True, "count": len(rule_engine.rules),
+            "rules": rule_engine.list()}
+
+
+@app.delete("/api/rules/{rule_id}")
+async def rules_delete(rule_id: str):
+    if not rule_engine.delete(rule_id):
+        raise HTTPException(404, "Regel nicht gefunden")
+    return {"ok": True, "rules": rule_engine.list()}
+
+
+@app.get("/api/rules/preview")
+async def rules_preview(cam_id: Optional[str] = None,
+                        now: Optional[float] = None):
+    """Welche Regeln greifen JETZT (optional für eine Kamera)? — für die
+    UI-„aktiv jetzt“-Anzeige und zum Testen ohne Event."""
+    cams = ([cam_id] if cam_id and manager.get_camera(cam_id)
+            else [c.id for c in manager.list_cameras()])
+    jetzt = now or time.time()
+    out = []
+    for cid in cams:
+        d = rule_engine.evaluate(cid, jetzt)
+        base = motion.configs.get(cid)
+        out.append({
+            "cam_id": cid,
+            "allowed": d.allowed,
+            "sensitivity_base": base.sensitivity if base else 50,
+            "sensitivity_effective": rule_engine.effective_sensitivity(cid, base.sensitivity if base else 50, jetzt),
+            "labels": d.labels,
+            "required_class": d.required_class,
+            "active_rule_ids": d.active_rule_ids,
+        })
+    return {"time": time.strftime("%d.%m.%y %H:%M:%S", time.localtime(jetzt)),
+            "now": jetzt, "results": out}
 
 
 @app.get("/api/cameras/{cam_id}/snapshot.jpg")

@@ -67,6 +67,9 @@ class RecordingManager:
         self.active: Dict[str, ActiveRecording] = {}
         self.completed: List[ActiveRecording] = []
         self._merge_workers: List[asyncio.Task] = []
+        # Kontext-Regeln (22.11.): optional — taggt Events mit dem gültigen
+        # Zeitfenster-Label (wird in app.py gesetzt, analog motion.rule_engine).
+        self.rule_engine = None
 
     # --- Verwaltung -----------------------------------------------------
 
@@ -186,13 +189,21 @@ class RecordingManager:
         )
 
         # Metadaten: Auslöser (motion/ki/manual) für spätere Auswertung
-        (ev_dir / "meta.json").write_text(json.dumps({
+        meta = {
             "event_id": event_id,
             "cam_id": cam_id,
             "reason": reason,
             "started_at": rec.started_at,
             "post_s": post,
-        }, indent=2, ensure_ascii=False), encoding="utf-8")
+        }
+        # Kontext-Regeln (22.11.): gültiges Zeitfenster-Label mitspeichern
+        # (z. B. "Nachtmodus") — erscheint in Historie & UI.
+        if self.rule_engine is not None:
+            labels = self.rule_engine.evaluate(cam_id).labels
+            if labels:
+                meta["rule_labels"] = labels
+        (ev_dir / "meta.json").write_text(json.dumps(
+            meta, indent=2, ensure_ascii=False), encoding="utf-8")
 
         # Post-Buffer als MP4 aufnehmen
         post_name = "post_buffer.mp4"
@@ -303,17 +314,20 @@ class RecordingManager:
             files = {f.name: f.stat().st_size for f in d.iterdir() if f.is_file()}
             # Auslöser aus Metadaten (Default "motion" für Alt-Events)
             reason = "motion"
+            rule_labels: List[str] = []
             meta_file = d / "meta.json"
             if meta_file.exists():
                 try:
-                    reason = json.loads(
-                        meta_file.read_text(encoding="utf-8")).get("reason", "motion")
+                    meta = json.loads(meta_file.read_text(encoding="utf-8"))
+                    reason = meta.get("reason", "motion")
+                    rule_labels = meta.get("rule_labels", [])
                 except Exception as exc:
                     logger.warning("meta.json unlesbar %s: %s", d.name, exc)
             entries.append({
                 "cam_id": d.parent.name,
                 "event_id": d.name,
                 "reason": reason,
+                "rule_labels": rule_labels,
                 "pre_segments": sum(1 for f in files if f.startswith("pre_")),
                 "post": "post_buffer.mp4" in files,
                 "merged": "event_full.mp4" in files,

@@ -51,14 +51,21 @@ class MotionDetector:
         self.mask = mask  # uint8 0/255; None = ganzes Bild
         self._prev_gray: Optional[np.ndarray] = None
         self.frame_index = 0
-
+        # Kontext-Regeln (22.11.): effektive Sensitivität, die der Loop aus
+        # der Rule-Engine einspeist. None = Config-Wert gilt unverändert.
+        self.sensitivity_override: Optional[int] = None
     def set_mask(self, mask: Optional[np.ndarray]) -> None:
         """Zone-Maske zur Laufzeit tauschen (None = ganzes Bild)."""
         self.mask = mask
 
     def _threshold(self) -> int:
         # Empfindlichkeit 1..100 -> Schwellwert 60..5 (höher sens = niedriger threshold)
-        return max(5, min(60, int(60 - (self.config.sensitivity / 100) * 55)))
+        # Kontext-Regeln (22.11.): sensitiv_override erlaubt den Loop einen
+        # tageszeitabhängigen Wert einzuspeisen (z. B. Nacht +15).
+        sens = self.config.sensitivity
+        if self.sensitivity_override is not None:
+            sens = max(1, min(100, self.sensitivity_override))
+        return max(5, min(60, int(60 - (sens / 100) * 55)))
 
     def process(self, frame_bgr: np.ndarray) -> Optional[tuple]:
         """Gibt (coverage, bbox) zurück, wenn Bewegung erkannt wurde."""
@@ -122,6 +129,9 @@ class MotionManager:
         # Zonen (Baustein 5): Masken je Kamera; None = ganzes Bild
         self.zone_store = zone_store
         self.active_zones: Dict[str, bool] = {}  # cam_id -> Zonen aktiv?
+        # Kontext-Regeln (22.11.): liefert tageszeitabhängige
+        # Sensitivitäts-Boosts. Optionaler Referenz; None = keine Regeln.
+        self.rule_engine = None
 
     # --- Verwaltung -----------------------------------------------------
 
@@ -134,6 +144,23 @@ class MotionManager:
 
     def event_count(self, cam_id: str) -> int:
         return len(self.events.get(cam_id, ()))
+
+    def refresh_rule_sensitivity(self, cam_id: str) -> None:
+        """Kontext-Regeln (22.11.): tageszeitabhängige Sensitivität für den
+        laufenden Detektor einspeisen. Alle ~30s vom Loop aufgerufen —
+        Regeln, die z. B. um 22:00 anspringen, greifen ohne Neustart."""
+        if self.rule_engine is None:
+            det = self.detectors.get(cam_id)
+            if det is not None:
+                det.sensitivity_override = None
+            return
+        cfg = self.configs.get(cam_id)
+        det = self.detectors.get(cam_id)
+        if cfg is None or det is None:
+            return
+        eff = self.rule_engine.effective_sensitivity(
+            cam_id, cfg.sensitivity)
+        det.sensitivity_override = eff if eff != cfg.sensitivity else None
 
     def last_event(self, cam_id: str) -> Optional[MotionEvent]:
         ev = self.events.get(cam_id)
@@ -262,12 +289,19 @@ class MotionManager:
         buffer = b""
         last_event_ts = 0.0
         last_tl_ts = 0.0          # letzter Dauer-Snapshot (20.11.)
+        last_rule_ts = 0.0        # letzter Kontext-Regel-Refresh (22.11.)
         try:
             while proc.returncode is None:
                 chunk = await proc.stdout.read(8192)
                 if not chunk:
                     break
                 buffer += chunk
+                # Kontext-Regeln (22.11.): tageszeitabhängige Sensitivität
+                # ~alle 30s frisch aus der Engine ziehen (Regeln können um
+                # 22:00 etc. ohne Neustart anfangen zu greifen).
+                if time.time() - last_rule_ts >= 30:
+                    last_rule_ts = time.time()
+                    self.refresh_rule_sensitivity(cam_id)
                 while True:
                     start = buffer.find(b"\xff\xd8")
                     end = buffer.find(b"\xff\xd9", start + 2) if start >= 0 else -1
