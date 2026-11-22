@@ -1464,3 +1464,31 @@ container:80` (Web-UI auch 60080!). TOOLS.md-Pfad „5080" ist veraltet.
 **Priorisierung (Schorsch-Vorschlag):** 3 (Jump-to-event) & 4/5
 (Regel-Ebene) zuerst — kleinste Hebel, größte Wucht. 1 (Korrelation)
 als großes Ziel, 5 (Heatmap) als schnelles UI-Schmankerl.
+
+---
+
+## ✅ Erledigt: Recreate-Fix — Host-Guard für Supervisor-Programme (22.11. ~02:45–02:55)
+
+**Problem (2. Vorkommnis nach 15.11. Credentials):** Container-Recreate
+erzeugt `/etc/supervisor/conf.d/supervisord.conf` neu aus dem Image →
+alle 6 DVR-Programme weg. Der In-Container-Wächter
+(`run_ensure_supervisor`) überlebt ein Recreate NICHT, weil er selbst
+ein beaufsichtigtes Programm ist.
+
+**Fix (Defense in Depth, 2. Ebene):**
+- **Host-Guard** `/home/tecci/.openclaw/scripts/agentzero-dvr-supervisor-guard.sh`
+  — läuft als **root crontab alle 5 min** (lebt außerhalb des
+  Containers, überlebt JEDES Recreate):
+  - Marker `[program:run_schorschisdvr]` fehlt in der Container-Config →
+    kanonische Config aus Bind-Mount zurückkopieren (mit
+    Sicherheits-Snapshot), `supervisorctl reread + update`, verifizieren
+  - Sonst ruhiger Exit (kein Log, keine Aktionen)
+- **E2E-bewiesen:** Marker simuliert entfernt → Guard hat's in ~6s
+  repariert (Log: AKTION → OK, App RUNNING), idempotenter Regelbetrieb
+  ohne Log-Spam.
+- In-Container-Wächter bleibt als 1. Ebene (60s-Zyklus), Host-Guard als
+  2. (5min-Zyklus) — beide idempotent, beide aus derselben kanonischen
+  Quelle im Bind-Mount.
+
+**Log:** `/home/tecci/.openclaw/scripts/agentzero-dvr-supervisor-guard.log`
+(cron `*/5`, root). Recreate ist damit kein DVR-Fallrisiko mehr.
