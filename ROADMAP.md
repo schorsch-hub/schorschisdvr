@@ -1593,3 +1593,76 @@ Mikes Wunsch: Update-Lauf als Cron, **Montag 18:00**.
 - root crontab `0 18 * * 1`. **E2E-bewiesen** (live-Testlauf, harmlos da
   latest: 34 s, success, v2.16→v2.16, DVR ok).
 - Log: `~/.openclaw/scripts/agentzero-weekly-update.log`
+
+---
+
+## 🧠 Architektur-Idee (22.11. ~06:20, Mikes Idee): SchorschisDVR bekommt einen **eigenen Container**
+
+**Kernaussage:** Die DVR lebt heute im AgentZero-Container (`agentzero`, Image
+`agentzero-migrated:20261110`) als Supervisor-Programme (`run_schorschisdvr`,
+`run_mediamtx`, 3× Publisher, `run_ensure_supervisor`). Das ist der
+Kopplungsgrund **aller** Schutzmechanismen, die wir die letzte Woche gebaut
+haben — und sie alle heben nur Symptome, nicht die Ursache.
+
+**Warum ein eigener Container (Motivation, direkt aus der Erfahrung):**
+1. **Update-Kopplung:** AgentZero updatet sich selbst (Self-Update) →
+   Container-Recreate → Supervisor-Config aus dem Image → DVR-Programme
+   weg. Der 15.11. (Credentials) + 21.11. (Supervisor) + 22.11. (Patch-Reset)
+   waren alles *derselbe* Grund in drei Verkleidungen. Ein eigener Container
+   macht AgentZero-Updates **irrelevant** für die DVR — der 50-GB-Bind-Mount,
+   der Update-Patch und der Recreate-Guard wären alle überflüssig.
+2. **Isolation:** DVR-Load (4× ffmpeg-MJPEG + HLS + YOLO-KI-Loop, die
+   Load-Average treiben auf 4 Kernen auf 9–12) konkurriert heute direkt
+   mit AgentZero (REA, Browser, Codex-CLI, UI). Getrennte Container =
+   separate Resource-View, `cpus`/`mem` Limits je Container, ein Crash/
+   Update auf einer Seite trifft die andere nicht.
+3. **Eigener Lifecycle:** DVR deployen/neustarten ohne AgentZero zu
+   rühren und umgekehrt. Saubere `docker compose` für die DVR,
+   eigene Health-Checks, eigene Backups.
+4. **Port-Sauberkeit:** 8091 (DVR) + 80 (AgentZero-UI) + mediamtx 8554
+   hocken heute alle auf einem Container; getrennt ist nachvollziehbarer.
+
+**Zustand/Abhängigkeiten zu klären (vor dem Bau):**
+- **Persistenz:** `recordings/`, `config.json`, `rules/`, `zones/`,
+  `models/`, HLS-Ring müssen als **Bind-Mounts** an den neuen Container
+  (oder Volumes) — so überlebt er Recreate wie jetzt. `recordings/` liegt
+  aktuell im AgentZero-Bind-Mount `./workdir:/a0/usr/workdir` →
+  `recordings/schorschisdvr`/`recordings` müssten auf Host neu gemountet
+  oder migriert werden (50 GB, ein `rsync`, kein Problem).
+- **Netzwerk:** Kameras (.59/.55/.61/.60) sind im LAN `192.168.178.0/24` —
+  neuer Container braucht `network_mode: host` ODER ein Bridge-Netz, das
+  die FritzBox-Reiches erreichen kann. Aktuell nutzt die DVR im
+  AgentZero-Container das Container-Netz; RTSP/ONVIF zum LAN muss weiter
+  funktionieren (ggf. `--add-host` / host-Netz).
+- **KI-Modelle:** `models/yolo11n_opset21.onnx` (10 MB) + `onnxruntime`
+  in die neue Image/venv.
+- **Deploy-Pipeline:** `deploy.sh` deployt heute per `docker cp` in den
+  AgentZero-Container (`agentzero`) + `supervisorctl restart`. Für einen
+  eigenen Container: `docker compose` mit Build/Recreate, `deploy.sh`
+  entsprechend umbauen (Compose-Datei + Image-Build statt cp+supervisor).
+- **Audio/Speise:** mediamtx (RTSP-Testquelle `kitest`/`kitest169`) gehört
+  dann entweder mit in die DVR-Compose oder bleibt Test-Artefakt.
+
+**Empfohlene Umsetzung (Stufen, low-risk):**
+1. **Dockerfile + docker-compose.yml** für SchorschisDVR (Python 3.x base,
+   `uvicorn web.app:app`, `ffmpeg`, `mediamtx`, ONNX-Runtime; Bind-Mounts
+   für recordings/config/rules/zones/models).
+2. **Paralleler Betrieb:** neuer Container bauen + starten, beide
+   kurz parallel (Port 8091 frei machen für die Test-Instanz), E2E
+   (4 Kameras, KI, Motion, Timeline, PTZ, Jump, Regeln) — beweisen, dass
+   der eigenständige Container alles kann.
+3. **Cutover:** AgentZero-DVR-Programme aus der Supervisor-Config nehmen
+   (oder Container-Port 8091 umleiten), Host-DNS/Doku auf die neue
+   Adresse zeigen, alten Pfad als Fallback behalten.
+4. **Aufräumen:** Guard/Recreate-Fix-Logik vereinfachen (die war
+   Kopplungs-Symptom-Handling); nur noch der DVR-eigene
+   Lifecycle-Schutz bleibt.
+
+**Trade-off (ehrlich):** Ein eigener Container kostet ein Image zu
+bauen + Deploy-Pipeline-Umbau + kurz Zeit bei Migration, dafür verschwindet
+die ganze AgentZero-Kopplung (Updates, Recreate, Patch-Reset, CPU-
+Konkurrenz) auf einen Schlag. Die Guards, die wir gebaut haben, werden
+nicht *falsch* — sie wären nur *nicht mehr nötig*.
+
+**Status:** Idee auf Mikes Auftrag (22.11. ~06:20). Noch nicht gebaut —
+nächster Schritt wäre Schritt 1 (Dockerfile + Compose), sobald Mike GO gibt.
