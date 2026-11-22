@@ -165,11 +165,13 @@ manager = CameraManager(recordings_dir=RECORDINGS_DIR, max_width=MAX_WIDTH,
 zone_store = ZoneStore(zones_dir=RECORDINGS_DIR / "zones")
 # Kontext-Regeln (22.11.): Persistenz neben den Zonen, eigene Datei.
 rule_engine = ContextRuleEngine(RECORDINGS_DIR / "rules")
-motion.rule_engine = rule_engine
-recorder.rule_engine = rule_engine
 motion = MotionManager(recordings_dir=RECORDINGS_DIR, detector_width=640,
                       zone_store=zone_store)
 recorder = RecordingManager(recordings_dir=RECORDINGS_DIR)
+# Kontext-Regeln (22.11.): Engine in die Manager verdrahten — NACH der
+# Instanziierung, sonst NameError.
+motion.rule_engine = rule_engine
+recorder.rule_engine = rule_engine
 yolo_mgr = YoloManager(models_dir=BASE_DIR.parent / "models", detector_width=640,
                        cpu_budget=KI_CPU_BUDGET,
                        max_concurrent_ki=KI_MAX_CONCURRENT,
