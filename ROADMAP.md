@@ -1492,3 +1492,52 @@ ein beaufsichtigtes Programm ist.
 
 **Log:** `/home/tecci/.openclaw/scripts/agentzero-dvr-supervisor-guard.log`
 (cron `*/5`, root). Recreate ist damit kein DVR-Fallrisiko mehr.
+
+---
+
+## ✅ Erledigt: Feature-Runde 22.11. — REA-Ideen 3 & 4 (22.11. ~03:00–04:50)
+
+**Ideenquelle:** AgentZero-REA-Sparring (21.11.), Mikes Segen: „machen
+wir 3 und 4".
+
+### 3) Jump-to-event (Player springt auf Events)
+- **`GET /api/cameras/{cam_id}/jump?ts=…&before=6&after=6`** baut aus dem
+  HLS-Ringpuffer eine **VOD-Playlist** (ENDLIST) rund um den Event-
+  Zeitpunkt — Segmente werden NICHT kopiert, nur referenziert
+- **Window wird aus der echten Playlist geparst** (E2E-Fund: ffmpeg-
+  Segmente sind 3.2s, nicht die nominale 2s — Nennwert hätte Events um
+  ~12s falsch verortet); Event außerhalb des Rings → saubere Ablehnung
+  mit Hinweis auf den Clip-Link
+- **UI:** Jeder Historie-Eintrag bekommt „▶ Event" (springt im Player zum
+  ±6s-Fenster), Player zeigt VOD-Banner mit „⏮ Zurück zum Live"
+- **Bug des Tages (gefixt, E2E-Nachweis):** Parser-Branch für
+  `#EXTINF:` hatte kein `continue` → EXTINF-Zeilen landeten als
+  Segment-Namen in der Jump-Playlist. Kontrollierter 19-Segment-Test +
+  30×-Loop + Playwright-E2E (frisches Event → Banner „▶ Alarm (e2e-fresh)",
+  3 Segmente, „▶ läuft (JUMP)", 0 JS-Fehler)
+
+### 4) Kontext-Regeln (tageszeitabhängige Alarmierung)
+- **`app/camera/context_rules.py`** — Engine + JSON-Persistenz
+  (`recordings/rules/rules.json`, Bind-Mount → überlebt Recreate)
+- **Effekte (kombinierbar):** Sensitivitäts-Boost (−100…+100, wirkt
+  LIVE im Motion-Loop, 30s-Refresh), KI-Klassen-Filter („nur person"),
+  Alarm-Unterdrücken, Label (in Historie/Event-Meta sichtbar)
+- **Gate-Logik:** `on_motion_event`/`on_ki_event` prüfen VOR dem Trigger
+  (`check_trigger`); Recorder taggt Events mit `rule_labels`
+- **API:** `GET/POST /api/rules`, `DELETE /api/rules/{id}`,
+  `GET /api/rules/preview` („aktiv jetzt" — pro Kamera: Sens Basis→effektiv,
+  Labels, Alarm an/aus)
+- **UI:** neues Panel „🕐 Regeln" (Liste + Live-Preview + Editor mit
+  Wochentag-Chips, Kamera-, Zeitfenster-, Klassen-, Boost-, Label-,
+  Unterdrückungs-Feld)
+- **Bug des Tages #2 (gefixt):** Rule-Engine wurde vor der
+  `MotionManager`-Instanzierung verdrahtet → `NameError: motion` beim
+  Start (Deploy-Rollback fing's, App blieb laufen). Reihenfolge korrigiert.
+- **E2E:** Nachtmodus-Testregel 22–06 Uhr → Preview 03:44 zeigte
+  „Sens 50 → 65 · Label Nacht" pro Kamera, Trigger-Gate loggte
+  Unterdrückungen; Testregel danach wieder gelöscht
+
+**Commits:** Engine+Gate+API, Parser-Fix, UI (siehe git log).
+**Nächster Kandidat aus dem REA-Sparring:** 2 (Standbild-Failover bei
+RTSP-Hang) — direkt motiviert durch die .61-Saga; oder 5 (Motion-Heatmap)
+als schnelles UI-Schmankerl.
