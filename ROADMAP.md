@@ -1541,3 +1541,17 @@ wir 3 und 4".
 **Nächster Kandidat aus dem REA-Sparring:** 2 (Standbild-Failover bei
 RTSP-Hang) — direkt motiviert durch die .61-Saga; oder 5 (Motion-Heatmap)
 als schnelles UI-Schmankerl.
+
+### 🛡️ Recreate-Fix: Update-Pfad E2E-bewiesen (22.11. ~05:00)
+Mikes Erklärung (04:56): AgentZero updatet sich regelmäßig selbst
+(self_update_manager.py), Inline-Updates scheitern oft → Container-
+Recreate. **Das ist der reale Trigger für den Recreate-Fix** — kein
+einmaliger Zufall. E2E gegen den Update-Pfad: Supervisor-Config auf
+"Recreate-Zustand" gesimmt (nur Image-Programme) → Host-Guard
+ausgeführt → alle 6 DVR-Programme wiederhergestellt, 12/12 RUNNING,
+DVR-Health ok. Ab jetzt überlebt die DVR **jedes** AgentZero-Self-Update
+automatisch (≤5 min Lücke, Guard-Intervall).
+
+AgentZero-seitig offen (nicht DVR): Inline-Update-Abstürze —
+Mike/AgentZero sehen da nach. Konsequenz (Recreate) ist unabhängig
+davon abgedeckt.
