@@ -1584,3 +1584,12 @@ stellt ihn nach jedem Reset wieder her (≤5 min) und frscht die .bak mit
 der gepatchten Version auf. E2E-bewiesen (Simulation 05:46:28).
 **Endzustand:** AgentZero-Updates = dauerhaft ~26 s (nicht ~3 h),
 DVR überlebt jedes Update/Recreate, 50-GB-Bind-Mount dreifach gesichert.
+
+### ⏰ AgentZero-Weekly-Update-Cron (22.11. ~05:55)
+Mikes Wunsch: Update-Lauf als Cron, **Montag 18:00**.
+- Wrapper `~/.openclaw/scripts/agentzero-weekly-update.sh` (host-cron-
+  Pattern): Guard vorgelassen → trigger → run_ui-Neustart → auf
+  Status-**MTIME** warten (ehrliches Signal) → Report.
+- root crontab `0 18 * * 1`. **E2E-bewiesen** (live-Testlauf, harmlos da
+  latest: 34 s, success, v2.16→v2.16, DVR ok).
+- Log: `~/.openclaw/scripts/agentzero-weekly-update.log`
