@@ -1574,3 +1574,13 @@ antwortet per MCP. Update-Mechanismus-Doku: `trigger-update` schreibt
 `/exe/a0-self-update.yaml`, `run_ui`-Neustart konsumiert es
 (Inline: git-fetch/reset in `/a0` — **kein** Container-Recreate;
 Recreate-Fallback erst bei Inline-Fehler → dort greift der DVR-Guard).
+
+### 🛡️ Self-Update-Patch-Loop geschlossen (22.11. ~05:46)
+**Befund:** Der Self-Update resetet `self_update_manager.py` (tracked in
+`/a0`) → der workdir-Backup-Patch war nach dem Update WEG. Lösung im
+bekannten Schema: kanonische gepatchte Version auf dem Host
+(`~/.openclaw/scripts/agentzero-selfupdate-patched.py`), Guard-Check 2
+stellt ihn nach jedem Reset wieder her (≤5 min) und frscht die .bak mit
+der gepatchten Version auf. E2E-bewiesen (Simulation 05:46:28).
+**Endzustand:** AgentZero-Updates = dauerhaft ~26 s (nicht ~3 h),
+DVR überlebt jedes Update/Recreate, 50-GB-Bind-Mount dreifach gesichert.
