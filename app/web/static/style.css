@@ -257,6 +257,78 @@ h2:not(:first-child) { margin-top: 20px; }
   white-space: nowrap;
 }
 
+/* Jump-Button in der Historie (22.11.) */
+.hist-jump {
+  font-size: 11px;
+  padding: 1px 8px;
+  margin-right: 6px;
+  color: var(--accent);
+  background: rgba(0, 180, 216, .1);
+  border: 1px solid rgba(0, 180, 216, .4);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.hist-jump:hover { background: rgba(0, 180, 216, .25); }
+
+/* Kontext-Regeln (22.11., REA-Idee 4) --------------------------------- */
+.rules-panel .rules-preview { margin: 6px 0; }
+.rules-pv-line { padding: 1px 0; }
+.rules-list { max-height: 320px; overflow-y: auto; }
+.rules-item {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+}
+.rules-item.off { opacity: .5; }
+.rules-item-head { display: flex; justify-content: space-between; align-items: center; }
+.rules-en { font-size: 12px; color: var(--muted); cursor: pointer; }
+.rules-item-body { margin: 4px 0; }
+.rules-tag {
+  display: inline-block;
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 9px;
+  margin-right: 4px;
+  border: 1px solid var(--border);
+}
+.rules-tag.up { color: var(--ok); border-color: var(--ok); }
+.rules-tag.down { color: #e67e22; border-color: #e67e22; }
+.rules-tag.kclass { color: #9b59b6; border-color: #9b59b6; }
+.rules-tag.suppress { color: var(--err); border-color: var(--err); }
+.rules-tag.label { color: var(--accent); border-color: var(--accent); }
+.rules-item-actions { margin-top: 6px; display: flex; gap: 6px; }
+.rules-item-actions button { font-size: 12px; padding: 2px 8px; }
+.rules-controls { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+.rules-editor {
+  margin-top: 10px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  padding: 10px;
+  background: rgba(0, 180, 216, .04);
+}
+.rules-editor h4 { margin: 0 0 8px; }
+.rules-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+.rules-form label { font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 3px; }
+.rules-form input, .rules-form select { font-size: 13px; }
+.rules-check { flex-direction: row !important; align-items: center; gap: 6px !important; }
+.rules-days { grid-column: 1 / -1; display: flex; gap: 5px; flex-wrap: wrap; }
+.rules-day {
+  font-size: 12px;
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.rules-day.on { color: var(--accent); border-color: var(--accent); background: rgba(0, 180, 216, .12); }
+.rules-actions { margin-top: 8px; display: flex; gap: 8px; align-items: center; }
+
 /* --- Zeitraffer / Zeitaum-Export (19.11.) --- */
 .tl-panel .tl-controls {
   display: flex;
@@ -567,6 +639,23 @@ button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err)
 }
 
 .stage img, .stage video { max-width: 100%; max-height: 100%; object-fit: contain; }
+
+/* Jump-to-event-Banner (22.11., REA-Idee 3): oben über dem Player, wenn
+   ein Event-Fenster (VOD) abspielt statt Live. */
+#jump-banner {
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  background: rgba(0, 40, 60, .85);
+  border-bottom: 1px solid var(--accent);
+  backdrop-filter: blur(4px);
+  z-index: 5;
+}
+#jump-banner .jump-label { color: var(--accent); font-weight: 600; font-size: 13px; }
+#jump-banner #btn-jump-live { margin-left: auto; padding: 3px 10px; font-size: 12px; }
 
 .placeholder { color: var(--muted); font-size: 14px; }
 

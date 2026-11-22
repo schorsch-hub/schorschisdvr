@@ -44,6 +44,14 @@
       <img id="mjpeg" alt="Kein Stream aktiv" style="display:none">
       <video id="hls" playsinline muted controls style="display:none; width:100%; height:100%; object-fit:contain"></video>
       <div class="placeholder" id="placeholder">Keine Kamera ausgewählt</div>
+      <!-- Jump-to-event (22.11., REA-Idee 3): Banner, wenn der Player ein
+           Event-Fenster (VOD) abspielt statt Live. "Zurück zum Live" kehrt
+           zum gewohnten Stream zurück. -->
+      <div id="jump-banner" style="display:none">
+        <span id="jump-label" class="jump-label">▶ Event</span>
+        <span id="jump-range" class="muted small"></span>
+        <button id="btn-jump-live" type="button" class="danger">⏮ Zurück zum Live</button>
+      </div>
     </div>
     <div class="meta" id="meta">—</div>
 
@@ -161,6 +169,44 @@
       </div>
       <div id="hist-list" class="hist-list">
         <p class="muted">Lade…</p>
+      </div>
+    </div>
+
+    <!-- Kontext-Regeln (22.11., REA-Idee 4): Aufnahme/Alarmierung nach
+         Tageszeit + Muster steuern. Regeln kombinieren: Zeitfenster +
+         Wochentage + Kamera, Effekt = Sensitivitäts-Boost, KI-Klassen-
+         Filter, Unterdrücken und Label. -->
+    <div class="rules-panel">
+      <h3>🕐 Kontext-Regeln <span id="rules-count" class="badge">0</span></h3>
+      <p class="muted small">Alarmierung tageszeitabhängig steuern: z. B. „Nachtmodus: +Empfindlichkeit, Label Nacht" oder „Nachbar mäht um 18:00: Motion unterdrücken". Sensitivitäts-Boost wirkt live auf die Bewegungserkennung; Filter/Unterdrücken greifen vor dem Alarm-Trigger.</p>
+      <div id="rules-preview" class="rules-preview"></div>
+      <div id="rules-list" class="rules-list"><p class="muted">Keine Regeln.</p></div>
+      <div class="rules-controls">
+        <button id="rules-add" type="button">+ Neue Regel</button>
+        <button id="rules-refresh" type="button">Aktualisieren</button>
+        <span id="rules-status" class="muted small"></span>
+      </div>
+      <!-- Regel-Editor (einmalig, füllt sich bei "+ Neue Regel"/Klick) -->
+      <div id="rules-editor" class="rules-editor" style="display:none">
+        <h4>Regel bearbeiten</h4>
+        <div class="rules-form">
+          <label>Name <input id="rule-name" placeholder="z. B. Nachtmodus"></label>
+          <label>Kamera
+            <select id="rule-cam"></select>
+          </label>
+          <label>Von (HH:MM) <input id="rule-start" placeholder="22:00"></label>
+          <label>Bis (HH:MM) <input id="rule-end" placeholder="06:00"></label>
+          <label>Sensitivität ± <input id="rule-boost" type="number" min="-100" max="100" value="0" title="Empfindlichkeits-Boost im Fenster (-100…+100)"></label>
+          <label>KI-Klasse (nur) <select id="rule-class"><option value="">— keine (alle) —</option></select></label>
+          <label>Label <input id="rule-label" placeholder="z. B. Nacht (optional)"></label>
+          <label class="rules-check"><input id="rule-suppress" type="checkbox"> Alarme im Fenster <strong>unterdrücken</strong></label>
+          <div class="rules-days" id="rule-days"></div>
+        </div>
+        <div class="rules-actions">
+          <button id="rule-save" type="button">Speichern</button>
+          <button id="rule-cancel" type="button" class="muted-btn">Abbrechen</button>
+          <span id="rule-error" class="error small"></span>
+        </div>
       </div>
     </div>
 
@@ -463,6 +509,7 @@ const MODAL_PANELS = [
   { cls: "storage-panel",  label: "Speicher",    icon: "💾" },
   { cls: "log-panel",      label: "Log",         icon: "📜" },
   { cls: "history-panel",   label: "Historie",     icon: "🕘" },
+  { cls: "rules-panel",    label: "Regeln",       icon: "🕐" },
   { cls: "tl-panel",        label: "Zeitraffer",    icon: "⏱️" },
 ];
 
@@ -520,6 +567,7 @@ function openPanelModal(cls) {
     "motion-panel":  () => typeof pollMotion === "function" && pollMotion(),
     "record-panel":  () => typeof recordRefresh === "function" && recordRefresh(),
     "history-panel": () => typeof histLoad === "function" && histLoad(),
+    "rules-panel":   () => typeof rulesLoad === "function" && rulesLoad(),
     "tl-panel":      () => typeof tlBuildLoad === "function" && tlBuildLoad(),
     "timeline-panel":() => typeof tlLoad === "function" && tlLoad(),
     "zones-panel":   () => typeof zLoad === "function" && zLoad(),
@@ -1191,6 +1239,94 @@ async function playHls() {
   // ohne Audiospur lassen die Buttons aus — kein blinder Regler.
   audioEnable(await audioAvailable());
 }
+
+// --- Jump-to-event (22.11., REA-Idee 3) ----------------------------
+// Statt Live-Stream: das Segment-Fenster RUND UM ein Event aus dem
+// HLS-Ringpuffer als VOD abspielen. Der Server baut eine ENDLIST-Playlist
+// (hls/jump). hls.js spielt die ohne Live-DVR-Wartezeit ab. „Zurück zum
+// Live" stellt den gewohnten HLS-Stream wieder her.
+let jumpState = null;   // { cam, label, range } während VOD-Playback
+
+function _attachHls(src, vid) {
+  if (window.Hls && window.Hls.isSupported()) {
+    if (window._hls) { try { window._hls.destroy(); } catch {} window._hls = null; }
+    const hls = new Hls({ lowLatencyMode: false, enableWorker: true,
+                          maxBufferLength: 20 });
+    window._hls = hls;
+    hls.loadSource(src);
+    hls.attachMedia(vid);
+    hls.on(Hls.Events.ERROR, (ev, data) => {
+      if (data.fatal) {
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) hls.startLoad();
+        else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
+        else { hls.destroy(); }
+      }
+    });
+    return hls;
+  } else if (vid.canPlayType("application/vnd.apple.mpegurl")) {
+    vid.src = src; return null;   // Safari nativ
+  }
+  return "unsupported";
+}
+
+async function jumpToEvent(camId, ts, label, before, after) {
+  const vid = $("hls");
+  if (!camId) return;
+  stopView();
+  $("placeholder").style.display = "none";
+  vid.style.display = "block";
+  streamStateSet("⏳ Springe zum Event…", "muted");
+  let d;
+  try {
+    const q = new URLSearchParams();
+    if (ts) q.set("ts", String(ts));
+    if (before) q.set("before", String(before));
+    if (after) q.set("after", String(after));
+    d = await api("GET", `/api/cameras/${camId}/jump?${q}`);
+  } catch (e) {
+    streamStateSet("■ Jump fehlgeschlagen", "muted");
+    $("placeholder").style.display = "block";
+    $("placeholder").textContent = "Jump: " + e.message;
+    vid.style.display = "none";
+    return;
+  }
+  if (!d.ok) {
+    streamStateSet("■ Kein Jump möglich", "muted");
+    $("placeholder").style.display = "block";
+    $("placeholder").textContent = d.error || "Kein Jump möglich";
+    vid.style.display = "none";
+    return;
+  }
+  const h = _attachHls(d.playlist_url + "?t=" + Date.now(), vid);
+  if (h === "unsupported") {
+    $("placeholder").style.display = "block";
+    $("placeholder").textContent = "HLS nicht unterstützt";
+    vid.style.display = "none";
+    return;
+  }
+  viewStream = { cam: camId, kind: "jump", at: Date.now() };
+  jumpState = { cam: camId, label: label || "Event",
+                range: `Fenster ${d.from_s}–${d.to_s}s · ${d.segments} Segmente · Alter ${d.age_s}s` };
+  streamStateSet("▶ Event-Playback", "ok");
+  await vid.play().catch(() => {});
+  // Banner anzeigen
+  const bn = $("jump-banner");
+  if (bn) {
+    $("jump-label").textContent = "▶ " + jumpState.label;
+    $("jump-range").textContent = jumpState.range;
+    bn.style.display = "flex";
+  }
+}
+
+function exitJumpToLive() {
+  const cam = jumpState ? jumpState.cam : state.selected;
+  jumpState = null;
+  const bn = $("jump-banner");
+  if (bn) bn.style.display = "none";
+  if (cam) playHls();
+}
+
+if ($("btn-jump-live")) $("btn-jump-live").onclick = exitJumpToLive;
 
 async function probe() {
   if (!state.selected) return;
@@ -2851,6 +2987,11 @@ async function histLoad() {
         o.value = dayVal; o.textContent = dayVal;
         selD.appendChild(o);
       }
+      // Jump-to-event (22.11., REA-Idee 3): "▶ Event" springt im Player
+      // zum Segment-Fenster rund um diesen Zeitpunkt (aus dem HLS-Ring).
+      const jumpBtn = ev.ts
+        ? `<button class="hist-jump" title="Im Player zum Event springen (±6s Fenster aus dem HLS-Ringpuffer)">▶ Event</button>`
+        : "";
       row.innerHTML = `
         <div class="hist-thumb">${bild}</div>
         <div class="hist-info">
@@ -2859,7 +3000,11 @@ async function histLoad() {
           <span class="muted small">${escapeHtml(ev.cam_id || "")}</span>
           ${infos ? `<span class="muted small">${infos}</span>` : ""}
         </div>
-        <div class="hist-actions">${clip}</div>`;
+        <div class="hist-actions">${jumpBtn}${clip}</div>`;
+      if (jumpBtn) {
+        const jb = row.querySelector(".hist-jump");
+        jb.onclick = () => jumpToEvent(ev.cam_id, ev.ts, ev.label, 6, 6);
+      }
       el.appendChild(row);
     }
   } catch (e) {
@@ -2869,6 +3014,220 @@ async function histLoad() {
 
 if ($("hist-refresh")) $("hist-refresh").onclick = histLoad;
 if ($("hist-day")) $("hist-day").onchange = histLoad;
+
+// --- Kontext-Regeln (22.11., REA-Idee 4) ------------------------------
+// Tageszeitabhängige Alarm-Steuerung. Eine Regel kombiniert: Zeitfenster
+// (Von/Bis, über Mitternacht erlaubt) + Wochentage + Kamera, und einen
+// Effekt: Sensitivitäts-Boost (live), KI-Klassen-Filter, Unterdrücken,
+// Label. Gesamte Regel-Liste wird atomar gespeichert (POST /api/rules).
+let rulesState = { rules: [], cameras: [], days: ["Mo","Di","Mi","Do","Fr","Sa","So"], classes: [] };
+let ruleEditId = null;   // null = neue Regel
+
+function _ruleDayBoxes() {
+  const wrap = $("rule-days");
+  if (!wrap) return;
+  wrap.innerHTML = "";
+  const N = rulesState.days.length ? rulesState.days : ["Mo","Di","Mi","Do","Fr","Sa","So"];
+  for (let i = 0; i < 7; i++) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "rules-day";
+    b.textContent = N[i];
+    b.dataset.day = String(i);
+    b.onclick = () => b.classList.toggle("on");
+    wrap.appendChild(b);
+  }
+}
+
+async function rulesLoadClasses() {
+  if (rulesState.classes.length) return rulesState.classes;
+  try {
+    const d = await api("GET", "/api/ki/classes");
+    rulesState.classes = (d && d.classes) || [];
+  } catch { rulesState.classes = []; }
+  return rulesState.classes;
+}
+
+async function rulesLoad() {
+  const list = $("rules-list");
+  if (!list) return;
+  try {
+    const d = await api("GET", "/api/rules");
+    rulesState.rules = d.rules || [];
+    rulesState.cameras = d.cameras || [];
+    if (d.days) rulesState.days = d.days;
+    $("rules-count").textContent = rulesState.rules.length;
+    await rulesLoadClasses();
+    rulesRenderList();
+    rulesLoadPreview();
+  } catch (e) {
+    list.innerHTML = `<p class="error">${escapeHtml(e.message)}</p>`;
+  }
+}
+
+function _ruleSummary(r) {
+  const w = (r.window_start && r.window_end)
+    ? `${r.window_start}–${r.window_end}` : "24 h";
+  const d = r.days && r.days.length
+    ? r.days.map(x => (rulesState.days[x] || x)).join(",") : "alle Tage";
+  const cam = r.cam_ids && r.cam_ids.length ? r.cam_ids.join(",") : "alle Kameras";
+  return `${w} · ${d} · ${cam}`;
+}
+
+function rulesRenderList() {
+  const list = $("rules-list");
+  if (!list) return;
+  if (!rulesState.rules.length) {
+    list.innerHTML = "<p class='muted'>Keine Regeln — mit \u201e+ Neue Regel\u201c anfangen.</p>";
+    return;
+  }
+  list.innerHTML = "";
+  for (const r of rulesState.rules) {
+    const row = document.createElement("div");
+    row.className = "rules-item" + (r.enabled ? "" : " off");
+    const eff = [];
+    if (r.sensitivity_boost) eff.push(`<span class="rules-tag ${r.sensitivity_boost > 0 ? "up" : "down"}">Sens ${r.sensitivity_boost > 0 ? "+" : ""}${r.sensitivity_boost}</span>`);
+    if (r.require_class) eff.push(`<span class="rules-tag kclass">\ud83c\udfaf ${escapeHtml(r.require_class)}</span>`);
+    if (r.suppress) eff.push(`<span class="rules-tag suppress">\u26d4 unterdr\u00fct</span>`);
+    if (r.label) eff.push(`<span class="rules-tag label">\ud83c\udff7 ${escapeHtml(r.label)}</span>`);
+    row.innerHTML = `
+      <div class="rules-item-head">
+        <strong>${escapeHtml(r.name)}</strong>
+        <label class="rules-en"><input type="checkbox" ${r.enabled ? "checked" : ""}> an</label>
+      </div>
+      <div class="rules-item-body">${eff.join(" ") || "<span class='muted small'>kein Effekt</span>"}</div>
+      <div class="muted small">${_ruleSummary(r)}</div>
+      <div class="rules-item-actions">
+        <button class="rules-edit" type="button">\u270f\ufe0f Bearbeiten</button>
+        <button class="rules-del danger" type="button">L\u00f6schen</button>
+      </div>`;
+    row.querySelector(".rules-edit").onclick = () => rulesOpenEditor(r.id);
+    row.querySelector(".rules-del").onclick = async () => {
+      if (!confirm(`Regel \u201e${r.name}\u201c l\u00f6schen?`)) return;
+      try {
+        await api("DELETE", `/api/rules/${r.id}`);
+        rulesStatus("Gel\u00f6scht");
+        rulesLoad();
+      } catch (e) { rulesStatus("Fehler: " + e.message, true); }
+    };
+    row.querySelector("input[type=checkbox]").onchange = async (ev) => {
+      r.enabled = ev.target.checked;
+      try {
+        await rulesSaveAll();
+        rulesRenderList();
+      } catch (e) { r.enabled = !r.enabled; ev.target.checked = r.enabled; rulesStatus("Fehler: " + e.message, true); }
+    };
+    list.appendChild(row);
+  }
+}
+
+async function rulesLoadPreview() {
+  const pv = $("rules-preview");
+  if (!pv) return;
+  try {
+    const d = await api("GET", "/api/rules/preview");
+    if (!d.results || !d.results.length) { pv.innerHTML = ""; return; }
+    const aktiv = d.results.filter(r => r.active_rule_ids.length);
+    if (!aktiv.length) {
+      pv.innerHTML = `<div class="rules-pv-line muted small">Aktiv jetzt (${escapeHtml(d.time)}): keine</div>`;
+      return;
+    }
+    pv.innerHTML = `<div class="rules-pv-line"><strong>Aktiv jetzt (${escapeHtml(d.time)}):</strong></div>` +
+      aktiv.map(r => {
+        const s = r.sensitivity_base !== r.sensitivity_effective
+          ? ` \u2192 <strong>${r.sensitivity_effective}</strong>` : "";
+        const tag = !r.allowed ? " \u26d4 alarm aus" : (r.labels.length ? ` \ud83c\udff7 ${escapeHtml(r.labels.join(","))}` : "");
+        return `<div class="rules-pv-line muted small">\u00b7 ${escapeHtml(r.cam_id)}: Sens ${r.sensitivity_base}${s}${tag}</div>`;
+      }).join("");
+  } catch { pv.innerHTML = ""; }
+}
+
+function rulesStatus(msg, isErr) {
+  const el = $("rules-status");
+  if (!el) return;
+  el.textContent = msg || "";
+  el.classList.toggle("error", !!isErr);
+  if (msg) setTimeout(() => { el.textContent = ""; el.classList.remove("error"); }, 4000);
+}
+
+async function rulesSaveAll() {
+  await api("POST", "/api/rules", { rules: rulesState.rules });
+}
+
+function rulesOpenEditor(id) {
+  const ed = $("rules-editor");
+  if (!ed) return;
+  const r = rulesState.rules.find(x => x.id === id) || null;
+  ruleEditId = id || null;
+  const camSel = $("rule-cam");
+  camSel.innerHTML = "<option value=''>Alle Kameras</option>";
+  for (const c of rulesState.cameras) {
+    const o = document.createElement("option"); o.value = c; o.textContent = c; camSel.appendChild(o);
+  }
+  const clsSel = $("rule-class");
+  clsSel.innerHTML = "<option value=''>— keine (alle) —</option>";
+  for (const c of rulesState.classes) {
+    const o = document.createElement("option"); o.value = c; o.textContent = c; clsSel.appendChild(o);
+  }
+  _ruleDayBoxes();
+  $("rule-name").value = r ? r.name : "";
+  camSel.value = (r && r.cam_ids.length === 1) ? r.cam_ids[0] : "";
+  $("rule-start").value = r ? (r.window_start || "") : "";
+  $("rule-end").value = r ? (r.window_end || "") : "";
+  $("rule-boost").value = r ? (r.sensitivity_boost || 0) : 0;
+  clsSel.value = r ? (r.require_class || "") : "";
+  $("rule-label").value = r ? (r.label || "") : "";
+  $("rule-suppress").checked = r ? !!r.suppress : false;
+  $("rule-error").textContent = "";
+  const onDays = (r && r.days) || [];
+  for (const b of $("rule-days").querySelectorAll(".rules-day")) {
+    b.classList.toggle("on", onDays.includes(parseInt(b.dataset.day)));
+  }
+  ed.style.display = "block";
+  $("rule-name").focus();
+}
+
+function rulesCloseEditor() {
+  const ed = $("rules-editor");
+  if (ed) ed.style.display = "none";
+  ruleEditId = null;
+}
+
+async function rulesSave() {
+  $("rule-error").textContent = "";
+  const days = [...$("rule-days").querySelectorAll(".rules-day.on")].map(b => parseInt(b.dataset.day));
+  const rule = {
+    id: ruleEditId || ("r" + Date.now()),
+    name: $("rule-name").value.trim(),
+    enabled: true,
+    cam_ids: $("rule-cam").value ? [$("rule-cam").value] : [],
+    window_start: $("rule-start").value.trim() || null,
+    window_end: $("rule-end").value.trim() || null,
+    days: days,
+    sensitivity_boost: parseInt($("rule-boost").value) || 0,
+    require_class: $("rule-class").value || null,
+    suppress: $("rule-suppress").checked,
+    label: $("rule-label").value.trim() || null,
+  };
+  const idx = rulesState.rules.findIndex(x => x.id === rule.id);
+  if (idx >= 0) rulesState.rules[idx] = rule; else rulesState.rules.push(rule);
+  try {
+    const d = await api("POST", "/api/rules", { rules: rulesState.rules });
+    rulesState.rules = d.rules;
+    $("rules-count").textContent = rulesState.rules.length;
+    rulesCloseEditor();
+    rulesRenderList();
+    rulesLoadPreview();
+    rulesStatus("Gespeichert \u2713");
+  } catch (e) {
+    $("rule-error").textContent = e.message;
+  }
+}
+
+if ($("rules-add")) $("rules-add").onclick = () => rulesOpenEditor(null);
+if ($("rules-refresh")) $("rules-refresh").onclick = rulesLoad;
+if ($("rule-save")) $("rule-save").onclick = rulesSave;
+if ($("rule-cancel")) $("rule-cancel").onclick = rulesCloseEditor;
 
 // --- Zeitraffer / Zeitaum-Export (19.11.) ------------------------------
 // Quelle: Alarm-Event (Export des Clips) oder Snapshots (Zeitraffer).
