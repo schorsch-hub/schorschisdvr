@@ -1344,22 +1344,25 @@ def _parse_playlist_times(m3u8: Path) -> List[dict]:
     raw: List[dict] = []
     for ln in lines:
         ln = ln.strip()
-        if ln.startswith("#EXT-X-MEDIA-SEQUENZ:"):
-            try:
-                seq = int(ln.split(":", 1)[1])
-            except ValueError:
-                pass
-        elif ln.startswith("#EXTINF:"):
-            try:
-                dur = float(ln.split(":", 1)[1].split(",")[0])
-            except ValueError:
-                dur = 0.0
-        elif ln.startswith("#EXT-X-DURATION:"):
-            try:
-                dur = float(ln.split(":", 1)[1])
-            except ValueError:
-                pass
-        elif ln.startswith("#") or not ln:
+        if not ln or ln.startswith("#"):
+            if ln.startswith("#EXT-X-MEDIA-SEQUENZ:"):
+                try:
+                    seq = int(ln.split(":", 1)[1])
+                except ValueError:
+                    pass
+            elif ln.startswith("#EXTINF:"):
+                try:
+                    dur = float(ln.split(":", 1)[1].split(",")[0])
+                except ValueError:
+                    dur = 0.0
+            elif ln.startswith("#EXT-X-DURATION:"):
+                try:
+                    dur = float(ln.split(":", 1)[1])
+                except ValueError:
+                    pass
+            # Alle Kommentar-Zeilen (inkl. EXTINF) werden hier consumed —
+            # ein `continue` ist Pflicht, sonst landet die EXTINF-Zeile
+            # unten als Segment-Name (Bug vom 22.11., 1. E2E-Test).
             continue
         raw.append({"name": Path(ln).name, "start": 0.0,
                     "dur": dur, "seq": seq})
@@ -1741,7 +1744,7 @@ async def zones_mask(cam_id: str, width: int = 640, height: int = 360):
 async def rules_get():
     cams = [c.id for c in manager.list_cameras()]
     return {"rules": rule_engine.list(),
-            "cameras": cams, "days": [list(d) for d in RULE_DAYS]}
+            "cameras": cams, "days": list(RULE_DAYS)}
 
 
 @app.post("/api/rules")
