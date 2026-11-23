@@ -9,6 +9,14 @@ Stand: 23. November 2026, ~17:20 — DVR läuft EIGENSTÄNDIG (Cutover 23.11.); 
 >   committet (`agentzero-migrated:20261123`) — Recreate-fall behoben.
 > - **Kontext-Regeln-Panel** jetzt wie die anderen Panels standardmäßig
 >   versteckt (Button „Regeln“).
+> - **Log-Panel-Fix:** uvicorn-Output jetzt zusätzlich in
+>   `/tmp/schorschisdvr-app.log` (Tee-Entry-Point, 20-MB-Cap) — das Panel
+>   zeigte sonst „kein Log“ (Commit 4ff0253).
+> - **Speicher-Aufräumen-Fix:** `cleanup()` sah nur `events/`, nicht
+>   `buffer/` (Rolling, 14,68 GB, ohne Alters-Retention) → „Jetzt
+>   aufräumen“ räumte nix auf. Neu: `buffer_max_age_days` (Default 7),
+>   Buffer-Statistik + Policy-Feld in der UI; erster Lauf: 23.989
+>   Segments / 7,24 GB weg (inaktive Kameras) (Commit 6c7416c).
 >
 > **Historische Standzeilen (vor 23.11.)** stehen weiter unten;
 > die 16.11.-Übersicht (KI-Dauerbetrieb, Kamera-Dialog, Credentials) bleibt
