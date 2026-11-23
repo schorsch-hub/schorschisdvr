@@ -254,10 +254,22 @@
             <option value="ERROR">ERROR</option>
           </select>
         </label>
+        <label class="checkbox">
+          <input type="checkbox" id="log-auto" checked> Auto
+        </label>
+        <label>alle
+          <select id="log-interval">
+            <option value="1">1 s</option>
+            <option value="2">2 s</option>
+            <option value="5" selected>5 s</option>
+            <option value="10">10 s</option>
+            <option value="30">30 s</option>
+          </select>
+        </label>
         <button id="log-refresh">Aktualisieren</button>
       </div>
       <pre id="log-output" class="log-output">Lade…</pre>
-      <p class="muted small">Zeigt die letzten Zeilen von <code>/tmp/schorschisdvr-app.log</code> im Container. Auto-Aktualisierung alle 5 s, solange das Panel offen ist.</p>
+      <p class="muted small">Zeigt die letzten Zeilen von <code>/tmp/schorschisdvr-app.log</code> im Container. Auto-Aktualisierung ein-/ausschaltbar, Intervall wählbar — Einstellung bleibt gespeichert (solange das Panel offen ist).</p>
     </div>
 
     <div class="ptz-panel">
@@ -2248,26 +2260,58 @@ async function logLoad() {
   }
 }
 
-// Auto-Aktualisierung nur solange das Panel offen ist (sonst fragt ein
-// geschlossenes Fenster endlos den Server — genau das war der Fehler vom
-// ersten Versuch dieses Musters).
+// Auto-Aktualisierung nur solange das Panel offen IST und Auto aktiv ist
+// (sonst fragt ein geschlossenes Fenster endlos den Server — genau das war
+// der Fehler vom ersten Versuch dieses Musters). 23.11.: Auto + Intervall
+// einstellbar, Persistenz in localStorage.
 function logAutoStart() {
   if (logState.timer) return;
+  if (!(($("log-auto") || {}).checked)) return;
   logLoad();
+  const iv = $("log-interval") ? parseInt($("log-interval").value, 10) : 5;
+  const ms = (iv >= 1 ? iv : 5) * 1000;
   logState.timer = setInterval(() => {
     const p = document.querySelector(".log-panel");
-    if (!p || !p.classList.contains("open")) { logAutoStop(); return; }
+    if (!p || !p.classList.contains("open") || !(($("log-auto") || {}).checked)) {
+      logAutoStop(); return;
+    }
     logLoad();
-  }, 5000);
+  }, ms);
 }
 
 function logAutoStop() {
   if (logState.timer) { clearInterval(logState.timer); logState.timer = null; }
 }
 
+function logSavePrefs() {
+  try {
+    localStorage.setItem("schorschisdvr-logprefs", JSON.stringify({
+      auto: ("$" in window && $("log-auto")) ? $("log-auto").checked : true,
+      interval: $("log-interval") ? $("log-interval").value : "5",
+    }));
+  } catch (e) { /* Privater Modus: egal */ }
+}
+
+function logRestorePrefs() {
+  try {
+    const p = JSON.parse(localStorage.getItem("schorschisdvr-logprefs") || "{}");
+    if (typeof p.auto === "boolean" && $("log-auto")) $("log-auto").checked = p.auto;
+    if (p.interval && $("log-interval")) $("log-interval").value = p.interval;
+  } catch (e) { /* Defaults bleiben */ }
+}
+
+logRestorePrefs();
 if ($("log-refresh")) $("log-refresh").onclick = logLoad;
 if ($("log-lines")) $("log-lines").onchange = logLoad;
 if ($("log-level")) $("log-level").onchange = logLoad;
+if ($("log-auto")) $("log-auto").onchange = () => {
+  logSavePrefs();
+  if ($("log-auto").checked) logAutoStart(); else logAutoStop();
+};
+if ($("log-interval")) $("log-interval").onchange = () => {
+  logSavePrefs();
+  if ($("log-auto").checked) { logAutoStop(); logAutoStart(); }
+};
 
 async function stRefresh() {
   try {
