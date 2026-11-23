@@ -1,19 +1,11 @@
-# SchorschisDVR — eigener Container (22.11., Mikes GO).
+# SchorschisDVR — eigenständiger Container (Cutover 23.11. abgeschlossen).
 #
-# Ziel: DVR unabhängig vom AgentZero-Container betreiben. AgentZero-
-# Updates/Recreates haben dann KEINE Auswirkung mehr auf die DVR (das war
-# der Kopplungsgrund für Recreate-Guard, Update-Patch, 50-GB-Backup-Fix).
+# DVR läuft unabhängig vom AgentZero-Container: AgentZero-Updates/-Recreates
+# haben keine Auswirkung mehr. Deploy: docker compose up -d --build
+# (dasselbe Kommando im Repo-Root — die Root-docker-compose.yml verweist hierher).
 #
-# PARALLELER BETRIEB (Schritt 2, sicher):
-#   - Host-Port 8092 (DVR_HOST_PORT) statt 8091, damit die LIVE-Instanz im
-#     AgentZero-Container weiterläuft und beide nebeneinander laufen können.
-#   - Eigene Daten-Dir (DVR_DATA_DIR) statt der LIVE-Recordings — kein
-#     Schreibkonflikt (beide würden sonst in dasselbe hls/-Verzeichnis).
-#   Cutover (Schritt 4): alte Supervisor-Programme aus, DVR_HOST_PORT=8091,
-#   DVR_DATA_DIR auf die LIVE-Daten zeigen, legacy-creds-Mount wegräumen.
-#
-# Laufzeit-Netzwerk: Bridge (NAT an Host) — reicht, um die LAN-Kameras
-# (192.168.178.0/24) zu erreichen, exakt wie agentzero_default.
+# Netzwerk: Bridge (NAT an Host) — reicht, um die LAN-Kameras
+# (192.168.178.0/24) zu erreichen.
 
 name: schorschisdvr
 
@@ -23,38 +15,36 @@ services:
       context: ..
       dockerfile: standalone/Dockerfile
       # Build-Schritte (apt-get) brauchen DNS — BuildKit-Sandbox hat keins,
-      # host-Netz nutzt die Host-Resolver (ebenso wie der agentzero-Container).
+      # host-Netz nutzt die Host-Resolver.
       network: host
     image: schorschisdvr:local
     container_name: schorschisdvr
     restart: unless-stopped
     network_mode: bridge
     ports:
-      # Parallelphase: 8092 (LIVE-Instanz hält 8091). Cutover: auf 8091.
-      - "${DVR_HOST_PORT:-8092}:8091"
+      - "${DVR_HOST_PORT:-8091}:8091"
     environment:
-      # Daten-Pfade (im Container). Host-Quellen kommen per Bind-Mount unten.
+      # Daten-Pfade im Container — Host-Quellen kommen per Bind-Mount.
       RECORDINGS_DIR: /data/recordings
       CONFIG_PATH: /data/config.json
       CREDS_DIR: /data/creds
       STREAM_MAX_WIDTH: "1280"
       # KI-Ressourcen (4-Kern-Box, AgentZero läuft daneben) — bewusst
-      # beschränkt, damit die DVR die Box nicht allein frisst. Override-
-      # fähig.
+      # beschränkt, damit die DVR die Box nicht allein frisst.
       KI_CPU_BUDGET: "${DVR_KI_CPU_BUDGET:-2}"
       KI_MAX_CONCURRENT: "${DVR_KI_MAX_CONCURRENT:-2}"
     volumes:
-      # LIVE-ungefährdete eigene Daten (prepare-data.sh füllt config/creds/
-      # models; recordings startet leer und füllt sich im Testbetrieb).
+      # Alle Daten sind Bind-Mounts — überleben jeden Rebuild/Recreate
+      # (dieselbe Lektion wie 15.11.: nie Daten in den Writable-Layer).
       - ${DVR_DATA_DIR}/recordings:/data/recordings
       - ${DVR_DATA_DIR}/config.json:/data/config.json
       - ${DVR_DATA_DIR}/creds:/data/creds
       - ${DVR_DATA_DIR}/models:/app/models
-      # LEGACY-BRIDGE: die LIVE-Config hat für die .61 einen HARDCODETEN
-      # absoluten Pfad token_cred_file=/a0/usr/workdir/schorschisdvr/creds/
-      # .glynav.env. Damit die UNVERÄNDERTE Config in beiden Containern
-      # läuft, wird dieselbe reale creds-Dir zusätzlich dort gemountet.
-      # Cutover: Config sauberschreiben (CREDS_DIR nutzen), Mount entfernen.
+      # LEGACY-BRIDGE (solange): die Config enthält noch 2 HARDCODETE
+      # Pfade aus der A0-Ära (okam55, .61-glynav) unter
+      # /a0/usr/workdir/schorschisdvr/creds/. Dieselbe reale creds-Dir wird
+      # zusätzlich dort gemountet, damit die UNVERÄNDERTE Config läuft.
+      # Aufräumen, sobald config.json auf CREDS_DIR umgestellt ist.
       - ${DVR_DATA_DIR}/creds:/a0/usr/workdir/schorschisdvr/creds
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:8091/api/health',timeout=3); sys.exit(0 if r.status==200 else 1)"]
@@ -64,7 +54,7 @@ services:
       retries: 3
     # CPU/ISO: DVR ist stream- + KI-hungrig; harte Obergrenzen halten die
     # Box auch unter Last stabil (Lektion: 4× ffmpeg + YOLO treibt Load auf
-    # 9–12 bei 4 Kernen). Bewusst großzügig, Override-fähig.
+    # 9–12 bei 4 Kernen).
     deploy:
       resources:
         limits:

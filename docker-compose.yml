@@ -1,0 +1,9 @@
+# SchorschisDVR — Repo-Root Einstieg.
+#
+# Alles (Service, Build, Mounts) liegt in standalone/docker-compose.yml —
+# diese Datei nur, damit man aus dem Projekt-Root heraus deployen kann:
+#   docker compose up -d --build
+#
+# Details/Kommentare: standalone/docker-compose.yml
+include:
+  - ./standalone/docker-compose.yml
