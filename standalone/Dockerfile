@@ -1,0 +1,47 @@
+# syntax=docker/dockerfile:1
+# SchorschisDVR — eigener Container (22.11., Mikes GO).
+#
+# Design:
+#   * Code wird bei Build kopiert (versioniert im Image) — deploy = rebuild + up.
+#   * Daten kommen als Bind-Mounts (recordings/config/creds/models) und
+#     überleben damit jeden Rebuild/Recreate (dieselbe Lektion wie 15.11.).
+#   * Unabhängig vom AgentZero-Container: Updates/Recreates von AgentZero
+#     haben keine Auswirkung mehr auf die DVR.
+#
+# Base: python:3.12-slim (Debian Bookworm) + ffmpeg + libglib (OpenCV).
+# Pakete sind an die laufende, E2E-bewiesene Version im AgentZero-Container
+# gepinnt (22.11. gemessen) — keine Überraschungen beim Cutover.
+
+FROM python:3.12-slim
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PATH="/opt/venv/bin:$PATH"
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ffmpeg \
+        libglib2.0-0 \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN python3 -m venv /opt/venv && \
+    /opt/venv/bin/pip install --no-cache-dir --upgrade pip
+
+WORKDIR /app
+
+COPY standalone/requirements.txt /tmp/requirements.txt
+RUN /opt/venv/bin/pip install --no-cache-dir -r /tmp/requirements.txt
+
+# Code (Rein: nur camera/ + web/ — config/recordings/creds/models kommen
+# per Bind-Mount, damit der Container austauschbar bleibt).
+COPY app/camera/ /app/camera/
+COPY app/web/ /app/web/
+
+# Daten-Verzeichnis (wird per Bind-Mount gefüllt):
+RUN mkdir -p /data/recordings && chmod 0777 /data
+
+EXPOSE 8091
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD python -c "import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:8091/api/health', timeout=3); sys.exit(0 if r.status==200 else 1)"
+
+CMD ["python", "-m", "uvicorn", "web.app:app", "--host", "0.0.0.0", "--port", "8091"]

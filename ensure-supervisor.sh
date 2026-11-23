@@ -30,7 +30,7 @@ if [ ! -f "$CANON" ]; then
 fi
 
 while :; do
-  if ! grep -q '^\[program:run_schorschisdvr\]' "$CONF" 2>/dev/null; then
+  if ! grep -q '^\[program:run_mediamtx\]' "$CONF" 2>/dev/null; then
     log "Projekt-Programme fehlen in $CONF — stelle aus $CANON wieder her"
     # Sicherung des Ist-Stands, damit nichts verloren geht
     cp "$CONF" "/tmp/supervisord.broken.$(date +%s).conf" 2>/dev/null

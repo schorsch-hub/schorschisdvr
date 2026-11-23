@@ -1666,3 +1666,31 @@ nicht *falsch* — sie wären nur *nicht mehr nötig*.
 
 **Status:** Idee auf Mikes Auftrag (22.11. ~06:20). Noch nicht gebaut —
 nächster Schritt wäre Schritt 1 (Dockerfile + Compose), sobald Mike GO gibt.
+
+---
+
+## ✅ 23.11.2026: DVR eigenständig (Cutover DONE)
+
+**Meilenstein:** SchorschisDVR läuft nicht mehr im AgentZero-Container, sondern in
+eigenem Container `schorschisdvr` (Port 8091, Compose in `standalone/`).
+AgentZero-Updates/Recreates treffen die DVR **nicht** mehr.
+
+Ablauf + Verifikation: `standalone/CUTOVER-LOG.md` (durchgeführt 23.11. ~01:00–01:45).
+
+### Was damit erledigt/entkoppelt ist
+- [x] Standalone-Image `schorschisdvr:local` (Dockerfile + Compose + prepare-data.sh)
+- [x] E2E auf 8092 (alle 3 echten Kameras: .59, .55, .61 + fuzo-Testquelle)
+- [x] 19 GB LIVE-Daten übernommen (cp, reversibel; Rollback-Sicherheitsnetz steht)
+- [x] Cutover auf 8091, Live-Aufzeichnung verifiziert
+- [x] DVR aus A0 entfernt: Supervisor-Block weg, `supervisord.programs.conf`
+      (kanonische Quelle) ohne DVR, Marker in `ensure-supervisor.sh` + Guard auf
+      `run_mediamtx`, A0-Compose ohne `8091:8091`
+- [x] Guard-Cron: schützt jetzt A0-Projekt-Programme (nicht mehr die DVR)
+
+### Nachsoak-Cleanup (sofern neue DVR ~1 Woche stabil)
+- [ ] Orphan-Daten `docker/agentzero/workdir/schorschisdvr/` (19 GB) aus A0 räumen
+      (damit A0-Self-Update-Backup wieder ~26 s dauert) — **nach** .61-Beobachtung
+      und Stabilitäts-Soak
+- [ ] `/tmp/*`-Backups im A0-Container räumen
+- [ ] Bei dauerhaft stabil: `standalone/docker-compose.yml`-Kommentare (Parallelphase)
+      aufräumen, legacy-creds-Mount kann bleiben (läuft)

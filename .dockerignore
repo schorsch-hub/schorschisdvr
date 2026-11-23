@@ -1,0 +1,17 @@
+# Build-Kontext schlank halten: nur Code + Dockerdateien sind nötig.
+.git
+.gitignore
+*.md
+shots/
+memory/
+rea-evidence/
+container/
+__pycache__/
+**/__pycache__/
+*.pyc
+*.swp
+*.jpg
+*.mp4
+*.ts
+.env
+.env.example
