@@ -1260,7 +1260,8 @@ button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err)
 .ki-panel,
 .cam-panel,
 .history-panel,
-.tl-panel {
+.tl-panel,
+.rules-panel {
   display: none;
 }
 
