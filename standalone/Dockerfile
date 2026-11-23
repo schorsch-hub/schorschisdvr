@@ -39,9 +39,15 @@ COPY app/web/ /app/web/
 # Daten-Verzeichnis (wird per Bind-Mount gefüllt):
 RUN mkdir -p /data/recordings && chmod 0777 /data
 
+# 23.11.: Log-Tee-Entry-Point (uvicorn-Log zusätzlich nach
+# /tmp/schorschisdvr-app.log für das UI-Log-Panel; docker logs bleibt
+# Primärquelle). Ohne die Datei zeigte das Panel "kein Log existiert".
+COPY standalone/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+
 EXPOSE 8091
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
     CMD python -c "import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:8091/api/health', timeout=3); sys.exit(0 if r.status==200 else 1)"
 
-CMD ["python", "-m", "uvicorn", "web.app:app", "--host", "0.0.0.0", "--port", "8091"]
+CMD ["/usr/local/bin/docker-entrypoint.sh"]
