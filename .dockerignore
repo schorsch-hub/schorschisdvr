@@ -15,3 +15,5 @@ __pycache__/
 *.ts
 .env
 .env.example
+docker-compose.yml
+standalone/docker-compose.yml
