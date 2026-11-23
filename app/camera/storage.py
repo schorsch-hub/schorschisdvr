@@ -302,6 +302,66 @@ class StorageManager:
                     report["freed_gb"])
         return report
 
+    def purge(self, reason: str = "manual-purge") -> dict:
+        """Harter Löschlauf (23.11., Mike): ALLE ungeschützten Aufnahmen +
+        Buffer-Segments löschen — unabhängig von der Policy.
+        Geschützte Events (LOCK) bleiben. Der Policy-basierte Cleanup
+        bleibt dem Auto-Cleanup vorbehalten; der UI-Button macht genau
+        das, was er verspricht: komplett aufräumen."""
+        now = self._clock()
+        events = self._event_stats()
+        before_bytes = sum(s.size_bytes for s in events)
+
+        freed = 0
+        removed = 0
+        for s in events:
+            if s.locked:
+                continue
+            freed += s.size_bytes
+            self._delete_event(s)
+            removed += 1
+
+        # Buffer: ALLE Segments (kein Alters-Limit, kein Lock-Konzept).
+        # Achtung: Path.unlink() gibt IMMER None zurück (auch missing_ok) —
+        # nicht als Truth-Value verwenden, sonst zählt buf_removed nie.
+        buf = self.root / "buffer"
+        buf_removed = 0
+        if buf.is_dir():
+            for cam_dir in buf.iterdir():
+                if not cam_dir.is_dir():
+                    continue
+                for f in cam_dir.iterdir():
+                    if not f.is_file():
+                        continue
+                    try:
+                        sz = f.stat().st_size
+                        f.unlink()
+                        freed += sz
+                        buf_removed += 1
+                    except FileNotFoundError:
+                        pass
+                    except OSError:
+                        pass
+
+        report = {
+            "ts": int(now),
+            "reason": reason,
+            "removed": removed,
+            "buffer_removed": buf_removed,
+            "emergency_removed": 0,
+            "freed_bytes": freed,
+            "freed_gb": round(freed / 1024 ** 3, 3),
+            "events_before": len(events),
+            "events_after": len(self._event_stats()),
+            "bytes_before": before_bytes,
+            "locked_kept": sum(1 for s in events if s.locked),
+        }
+        self.last_cleanup = report
+        logger.info("Purge (%s): %d Events + %d Buffer-Segments gelöscht, %.2f GB frei (%d geschützt behalten)",
+                    reason, removed, buf_removed, report["freed_gb"],
+                    report["locked_kept"])
+        return report
+
     # --- Auto-Task -----------------------------------------------------------
 
     async def _loop(self) -> None:

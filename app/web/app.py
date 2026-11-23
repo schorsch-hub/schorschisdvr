@@ -2219,7 +2219,11 @@ async def storage_usage():
 
 @app.post("/api/storage/cleanup")
 async def storage_cleanup():
-    return storage_mgr.cleanup(reason="manual")
+    """Jetzt aufräumen = harter Löschlauf (23.11., Mike): alle UNGESCHÜTZTEN
+    Aufnahmen + Buffer-Segments weg. Der Policy-basierte Cleanup läuft
+    automatisch (alle check_interval_s); der Button soll voll räumen.
+    Geschützte Events (LOCK) bleiben immer."""
+    return storage_mgr.purge(reason="manual-purge")
 
 
 @app.get("/api/storage/events")

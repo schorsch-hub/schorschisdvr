@@ -2308,7 +2308,7 @@ $("st-save").onclick = async () => {
 };
 
 $("st-clean-now").onclick = async () => {
-  if (!confirm("Jetzt aufräumen? Überfällige Events UND Buffer-Segments werden gelöscht,\ngeschützte Events bleiben erhalten.")) return;
+  if (!confirm("Jetzt KOMPLETT aufräumen?\n\nAlle ungeschützten Aufnahmen (Events) UND der gesamte\nRolling-Buffer werden gelöscht.\nGeschützte Events (\u{1F512}) bleiben erhalten.")) return;
   try {
     const r = await api("POST", "/api/storage/cleanup");
     alert(`Fertig: ${r.removed} Events gelöscht, ${r.freed_gb} GB frei geworden.`);
