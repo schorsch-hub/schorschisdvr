@@ -152,6 +152,33 @@ class RecordingManager:
         # neueres existiert (das aktive wird vom Schreiber evtl. noch befüllt).
         return segs[:-1][-count:] if len(segs) > 1 else []
 
+    def get_dvr_segments(self, cam_id: str) -> List[dict]:
+        """Rolling-Buffer-Segmente, chronologisch (23.11., DVR-Modus).
+
+        Für den Timeline-DVR-Modus: das komplette Roll-Fenster als
+        seekbare VOD (statt nur des 60s-HLS-Live-Fensters). Liefert
+        [{name, mtime}] — das aktiv geschriebene Segment (letztes) wird
+        wie in _buffer_segments ausgeschlossen, weil es unvollständig sein
+        kann. mtime = Zeitstempel am Ende des Segments (ffmpeg schreib-
+        zeitpunkt), die Basis für Fenster-Anfang/-Ende im API-Report.
+        """
+        buf = self.cam_buffer_dir(cam_id)
+        out: List[dict] = []
+        if not buf.is_dir():
+            return out
+        try:
+            segs = sorted(buf.glob("seg_*.ts"), key=lambda p: p.stat().st_mtime)
+        except OSError:
+            return out
+        if len(segs) > 1:
+            segs = segs[:-1]
+        for p in segs:
+            try:
+                out.append({"name": p.name, "mtime": p.stat().st_mtime})
+            except OSError:
+                continue
+        return out
+
     # --- Alarm-Aufzeichnung ----------------------------------------------
 
     async def trigger(self, cam_id: str, rtsp_url: str, reason: str = "motion",

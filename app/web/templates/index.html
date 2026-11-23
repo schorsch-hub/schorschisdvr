@@ -341,6 +341,7 @@
         <div class="tl-viewer-bar">
           <span id="tl-mode-label" class="muted small">Clip-Modus</span>
           <button id="tl-dvr-toggle" class="muted-btn">DVR-Modus</button>
+          <span id="tl-dvr-pos" class="muted small"></span>
         </div>
         <video id="tl-video" controls playsinline preload="metadata"></video>
       </div>
@@ -1844,8 +1845,13 @@ async function tlLoadClips() {
         <button class="tl-clip-play" data-url="${c.url}">▶</button>
         <span class="tl-clip-time">${c.time}</span>
         <span class="muted small">${c.duration}s · ${c.kind === "merged" ? "voll" : "Post"}</span>`;
-      row.querySelector(".tl-clip-play").onclick = (ev) => {
+      row.querySelector(".tl-clip-play").onclick = async (ev) => {
         const url = ev.currentTarget.dataset.url;
+        // Clip-Play bricht den DVR-Modus ab (sonst würde die VOD-Quelle
+        // vom v.src getauscht, ohne dass Label/Button zurückgedreht werden).
+        if (typeof tlDvr !== "undefined" && tlDvr.active) {
+          await tlDvrStop();
+        }
         const v = $("tl-video");
         v.src = url;
         v.play().catch(() => {});
@@ -1858,11 +1864,18 @@ async function tlLoadClips() {
 }
 
 async function tlGotoSlot(hour) {
+  if (!state.selected) return;
+  const targetTs = new Date().setHours(hour, 0, 0, 0);
   try {
     const nav = await api("GET", `/api/cameras/${state.selected}/timeline/nav?hour=${hour}`);
     $("tl-pos").textContent = `${String(hour).padStart(2, "0")}:00 · ${nav.current_count} Clips`;
     $("tl-prev").disabled = nav.prev === null;
     $("tl-next").disabled = nav.next === null;
+    // DVR-Modus aktiv: statt (oder zusätzlich zur) Clip-Liste direkt
+    // in das Rolling-Fenster seeken — der wahre DVR-Moment.
+    if (typeof tlDvr !== "undefined" && tlDvr.active) {
+      tlDvrSeek(targetTs);
+    }
   } catch (e) { $("tl-pos").textContent = "Nav fehlgeschlagen"; }
 }
 
@@ -3439,34 +3452,42 @@ if ($("tl-build")) $("tl-build").onclick = async () => {
 
 
 
-// --- DVR-Scrubbing: Timeline-Video auf Live-HLS umschalten -------------
-// Clip-Modus (bisher): einzelne MP4-Clips abspielen.
-// DVR-Modus (neu): den laufenden HLS-Stream laden — das Video-Element
-// wird damit über das 60s-Roll-Fenster seekable (hin- und herspulen).
-const tlDvr = { active: false, hls: null, startedAt: 0 };
+// --- DVR-Modus (23.11., Mike): Timeline-Video auf das Rolling-Buffer umschalten ---
+// Clip-Modus: einzelne MP4-Clips abspielen.
+// DVR-Modus: das KOMPLETTE Rolling-Buffer-Fenster (alle Segmente auf der
+// Platte, aktuell 7-15 min) als seekbare VOD - nicht nur das 60s-HLS-
+// Live-Fenster. VOD-Playlist (ENDLIST) vom Server; hls.js spielt ab, der
+// Scrubber ist aktiv, Klick auf die Timeline-Leiste seekt zum Zeitpunkt.
+// Die Playlist ist ein Foto-Moment: neue Segmente fallen erst beim
+// naechsten Umschalten/Reload auf (der Ringpuffer laeuft weiter).
+const tlDvr = { active: false, hls: null, fromTs: 0, toTs: 0, clockTimer: null };
+
+function tlDvrClockUpdate() {
+  const v = $("tl-video");
+  const pos = $("tl-dvr-pos");
+  if (!v || !pos || !tlDvr.active) return;
+  if (isFinite(v.currentTime)) {
+    const t = new Date(tlDvr.fromTs + v.currentTime);
+    pos.textContent = "\u{1F553} " + t.toLocaleTimeString("de-DE");
+  }
+}
 
 async function tlDvrStart() {
   if (!state.selected) return;
   const v = $("tl-video");
   try {
-    // HLS serverseitig starten
-    await api("POST", `/api/cameras/${state.selected}/hls/start`);
-    const info = await api("GET", `/api/cameras/${state.selected}/hls/info`);
-    if (!info.active) {
-      alert("HLS-Stream ist nicht aktiv.");
+    const d = await api("GET", `/api/cameras/${state.selected}/dvr`);
+    if (!d.ok) {
+      alert("DVR-Modus: " + (d.error || "nicht verfuegbar"));
       return;
     }
-    const src = `/api/cameras/${state.selected}/hls/index.m3u8?t=${Date.now()}`;
     // Alte Clip-Quelle entfernen
     v.removeAttribute("src");
     try { v.load(); } catch {}
 
+    const src = d.playlist_url + "?t=" + Date.now();
     if (window.Hls && window.Hls.isSupported()) {
-      // hls.js hat Vorrang: Chromium meldet canPlayType('maybe') (truthy),
-      // kann natives HLS aber nicht wirklich.
-      if (tlDvr.hls) { tlDvr.hls.destroy(); tlDvr.hls = null; }
-      // Config wie im manuellen Debugverifikations-Lauf (der geladen hat):
-      // nur lowLatencyMode gesetzt, Defaults für den Rest.
+      if (tlDvr.hls) { try { tlDvr.hls.destroy(); } catch {} }
       const hls = new Hls({ lowLatencyMode: false });
       tlDvr.hls = hls;
       hls.loadSource(src);
@@ -3476,22 +3497,25 @@ async function tlDvrStart() {
           hls.startLoad();
         }
       });
-      // Alte Player-Instanz fürs Aufräumen merken
       window._hls = hls;
     } else if (v.canPlayType("application/vnd.apple.mpegurl")) {
       v.src = src;
     } else {
-      alert("HLS nicht unterstützt (Safari nativ, sonst hls.js).");
+      alert("HLS nicht unterstuetzt (Safari nativ, sonst hls.js).");
       return;
     }
 
     tlDvr.active = true;
-    tlDvr.startedAt = Date.now();
+    tlDvr.fromTs = d.from_ts;
+    tlDvr.toTs = d.to_ts;
     $("tl-mode-label").textContent =
-      `DVR-Modus · ${info.window_seconds}s Fenster`;
+      `DVR-Modus \u00b7 ${Math.round(d.window_s / 60)} min Fenster`;
     const btn = $("tl-dvr-toggle");
     btn.textContent = "Clip-Modus";
     btn.classList.add("danger");
+    v.addEventListener("timeupdate", tlDvrClockUpdate);
+    tlDvr.clockTimer = setInterval(tlDvrClockUpdate, 1000);
+    tlDvrClockUpdate();
     await v.play().catch(() => {});
   } catch (e) {
     alert("DVR-Start fehlgeschlagen: " + e.message);
@@ -3500,6 +3524,8 @@ async function tlDvrStart() {
 
 async function tlDvrStop() {
   const v = $("tl-video");
+  if (tlDvr.clockTimer) { clearInterval(tlDvr.clockTimer); tlDvr.clockTimer = null; }
+  v.removeEventListener("timeupdate", tlDvrClockUpdate);
   if (tlDvr.hls) {
     try { tlDvr.hls.destroy(); } catch {}
     tlDvr.hls = null;
@@ -3509,11 +3535,29 @@ async function tlDvrStop() {
   v.removeAttribute("src");
   try { v.load(); } catch {}
   $("tl-mode-label").textContent = "Clip-Modus";
+  const pos = $("tl-dvr-pos");
+  if (pos) pos.textContent = "";
   const btn = $("tl-dvr-toggle");
   btn.textContent = "DVR-Modus";
   btn.classList.remove("danger");
   // Clip-Liste neu laden, damit Play-Buttons wieder funktionieren
   await tlLoadClips();
+}
+
+// DVR-Seek: Timeline-Position (Wall-Clock-Epoche) ins Fenster uebersetzen.
+// Falls der Ring schon weitergerollt ist (Ziel vor Fenster-Anfang) ->
+// Hinweis statt Silent-No-Op.
+function tlDvrSeek(targetTs) {
+  const v = $("tl-video");
+  if (!tlDvr.active) return;
+  const rel = targetTs - tlDvr.fromTs;
+  if (rel < 0) {
+    $("tl-mode-label").textContent = "DVR-Modus \u00b7 \u26A0 ausserhalb des Fensters";
+    return;
+  }
+  const max = v.duration && isFinite(v.duration) ? v.duration : 1e9;
+  v.currentTime = Math.min(rel, Math.max(0, max - 0.5));
+  v.play().catch(() => {});
 }
 
 if ($("tl-dvr-toggle")) $("tl-dvr-toggle").onclick = async () => {

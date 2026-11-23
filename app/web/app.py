@@ -1512,6 +1512,115 @@ async def jump_playlist(cam_id: str, job: str):
                         media_type="application/vnd.apple.mpegurl")
 
 
+# ------------------------------------------------------------------ DVR-Modus
+# Timeline-DVR (23.11., Mike): das komplette Rolling-Buffer-Fenster als
+# seekbare VOD — statt nur des 60s-HLS-Live-Fensters. Baut eine ENDLIST-
+# Playlist über die abgeschlossenen Buffer-Segmente; neue Segmente fallen
+# auf (der Ringpuffer läuft weiter, die Playlist ist ein Foto-Moment).
+# Segments werden nicht kopiert — die Playlist verweist auf die
+# Original-Dateien (gleiche Architektur wie Jump-to-Event).
+
+_dvr_jobs: Dict[str, dict] = {}
+
+
+def _prune_dvr_jobs() -> None:
+    for j, meta in list(_dvr_jobs.items()):
+        if time.time() > meta["exp_at"]:
+            try:
+                Path(meta["path"]).unlink(missing_ok=True)
+            except OSError:
+                pass
+            _dvr_jobs.pop(j, None)
+
+
+@app.get("/api/cameras/{cam_id}/dvr")
+async def dvr_window(cam_id: str):
+    """VOD-Playlist über das komplette Rolling-Buffer-Fenster bauen.
+
+    Antwort: {ok, playlist_url, segments, window_s, from_ts, to_ts, note}
+    from_ts/to_ts = Wall-Clock-Epoche des Fenster-Anfangs/-Endes (aus den
+    Segment-mtimes) — für die UI-Uhr im DVR-Modus.
+    """
+    cam = manager.get_camera(cam_id)
+    if not cam:
+        raise HTTPException(404, "Kamera nicht gefunden")
+
+    segs = recorder.get_dvr_segments(cam_id)
+    if len(segs) < 2:
+        return {"ok": False,
+                "error": ("Rolling-Buffer ist leer (Kamera liefert keinen"
+                          " Stream oder Aufnahme aus). DVR-Modus braucht"
+                          " mindestens 2 abgeschlossene Segments.")}
+
+    # Segmentdauer: nominal aus der Config (2s), mit der echten Datei-
+    # größe als Plausibilitäts-Hinweis. Für hls.js ist die Dauer in der
+    # Playlist wichtig — hier 2s nominal (segment_time), +1 Puffer für
+    # TARGETDURATION.
+    cfg = recorder.configs.get(cam_id)
+    seg_dur = float(cfg.segment_time) if cfg else 2.0
+    buf = recorder.cam_buffer_dir(cam_id)
+    # Echte Segment-Dauer aus der letzten Datei abschätzen (Dateigröße /
+    # mittlerer Bitrate ist zu ungenau — stattdessen: mtime-Abstände)
+    if len(segs) >= 3:
+        deltas = [segs[i + 1]["mtime"] - segs[i]["mtime"]
+                  for i in range(len(segs) - 1)]
+        deltas = [d for d in deltas if 0.5 < d < 60]
+        if deltas:
+            seg_dur = sum(deltas) / len(deltas)
+
+    now = time.time()
+    job = f"dvr_{cam_id}_{int(now)}"
+    lines = ["#EXTM3U", "#EXT-X-VERSION:3",
+             f"#EXT-X-TARGETDURATION:{int(seg_dur) + 1}",
+             "#EXT-X-MEDIA-SEQUENCE:0"]
+    for s in segs:
+        lines.append(f"#EXTINF:{seg_dur:.3f},")
+        lines.append(f"/api/cameras/{cam_id}/buffer/{s['name']}")
+    lines.append("#EXT-X-ENDLIST")
+    job_dir = buf / "dvr"
+    job_dir.mkdir(exist_ok=True)
+    pl = job_dir / f"{job}.m3u8"
+    pl.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    _dvr_jobs[job] = {"path": str(pl), "exp_at": now + 600}
+    _prune_dvr_jobs()
+
+    window_s = seg_dur * len(segs)
+    from_ts = segs[0]["mtime"] - seg_dur      # erstes Segment endet bei mtime[0]
+    to_ts = segs[-1]["mtime"]
+    return {
+        "ok": True,
+        "playlist_url": f"/api/cameras/{cam_id}/dvr/{job}.m3u8",
+        "segments": len(segs),
+        "segment_s": round(seg_dur, 2),
+        "window_s": round(window_s, 1),
+        "from_ts": from_ts,
+        "to_ts": to_ts,
+    }
+
+
+@app.get("/api/cameras/{cam_id}/dvr/{job}.m3u8")
+async def dvr_playlist(cam_id: str, job: str):
+    if job not in _dvr_jobs:
+        raise HTTPException(404, "DVR-Playlist nicht gefunden (veraltet?)")
+    return FileResponse(_dvr_jobs[job]["path"],
+                        media_type="application/vnd.apple.mpegurl")
+
+
+@app.get("/api/cameras/{cam_id}/buffer/{segment}")
+async def buffer_segment(cam_id: str, segment: str):
+    """Raw TS-Segment aus dem Rolling-Buffer (DVR-Modus-Quelle)."""
+    cam = manager.get_camera(cam_id)
+    if not cam:
+        raise HTTPException(404, "Kamera nicht gefunden")
+    safe = Path(segment).name
+    if not safe.startswith("seg_") or not safe.endswith(".ts"):
+        raise HTTPException(400, "Ungültiger Segmentname")
+    path = recorder.cam_buffer_dir(cam_id) / safe
+    if not path.exists():
+        raise HTTPException(404, "Segment nicht mehr im Ring (bereits ersetzt)")
+    return FileResponse(path, media_type="video/mp2t")
+
+
 # ------------------------------------------------------------------ Zeitraffer
 # Zeitraffer-/Zeitraum-Export (19.11., Mikes Wunsch): Aus den
 # Motion-Snapshots (oder einem HLS-Zeitfenster) ein Video bauen.
