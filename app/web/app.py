@@ -2190,6 +2190,8 @@ async def storage_policy_set(payload: dict):
             enabled=bool(payload.get("enabled", True)),
             max_total_gb=float(payload.get("max_total_gb", storage_mgr.policy.max_total_gb)),
             max_age_days=int(payload.get("max_age_days", storage_mgr.policy.max_age_days)),
+            buffer_max_age_days=int(payload.get("buffer_max_age_days",
+                                               storage_mgr.policy.buffer_max_age_days)),
             min_free_gb=float(payload.get("min_free_gb", storage_mgr.policy.min_free_gb)),
             check_interval_s=int(payload.get("check_interval_s",
                                              storage_mgr.policy.check_interval_s)),
@@ -2200,6 +2202,8 @@ async def storage_policy_set(payload: dict):
         raise HTTPException(400, "max_total_gb muss 0.05–10000 sein")
     if pol.max_age_days < 0 or pol.max_age_days > 3650:
         raise HTTPException(400, "max_age_days muss 0–3650 sein (0 = kein Limit)")
+    if pol.buffer_max_age_days < 0 or pol.buffer_max_age_days > 3650:
+        raise HTTPException(400, "buffer_max_age_days muss 0–3650 sein (0 = kein Limit)")
     if pol.min_free_gb < 0 or pol.min_free_gb > 10000:
         raise HTTPException(400, "min_free_gb muss 0–10000 sein")
     if pol.check_interval_s < 30 or pol.check_interval_s > 86400:

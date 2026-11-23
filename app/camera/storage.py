@@ -21,6 +21,9 @@ DEFAULT_POLICY = {
     "enabled": True,          # Auto-Cleanup aktiv
     "max_total_gb": 2.0,      # harte Grenze: älteste löschen bis erreicht
     "max_age_days": 7,        # Events älter als X Tage löschen (0 = nie)
+    "buffer_max_age_days": 7, # Buffer-Segments (Rolling) älter als X Tage
+                              # löschen (0 = nie) — 23.11.: ohne dieses Limit
+                              # wuchs buffer/ endlos (14+ GB)
     "min_free_gb": 5.0,       # Notlauf: nie unter X GB freien Speicher kommen
     "check_interval_s": 300,  # Auto-Check alle 5 Min
 }
@@ -42,6 +45,7 @@ class StoragePolicy:
     enabled: bool = True
     max_total_gb: float = 2.0
     max_age_days: int = 7
+    buffer_max_age_days: int = 7
     min_free_gb: float = 5.0
     check_interval_s: int = 300
 
@@ -51,6 +55,7 @@ class StoragePolicy:
             enabled=bool(d.get("enabled", True)),
             max_total_gb=float(d.get("max_total_gb", 2.0)),
             max_age_days=int(d.get("max_age_days", 7)),
+            buffer_max_age_days=int(d.get("buffer_max_age_days", 7)),
             min_free_gb=float(d.get("min_free_gb", 5.0)),
             check_interval_s=int(d.get("check_interval_s", 300)),
         )
@@ -139,17 +144,40 @@ class StorageManager:
         total = sum(s.size_bytes for s in stats)
         disk = shutil.disk_usage(self.root)
         locked = sum(1 for s in stats if s.locked)
+        buf = self._buffer_stats()
         return {
             "events": len(stats),
             "locked_events": locked,
             "total_bytes": total,
             "total_gb": round(total / 1024 ** 3, 3),
+            "buffer_bytes": buf["bytes"],
+            "buffer_gb": round(buf["bytes"] / 1024 ** 3, 3),
+            "buffer_segments": buf["segments"],
             "disk_free_gb": round(disk.free / 1024 ** 3, 1),
             "disk_total_gb": round(disk.total / 1024 ** 3, 1),
             "oldest_event": time.strftime("%Y-%m-%d %H:%M", time.localtime(
                 stats[0].mtime)) if stats else None,
             "policy": asdict(self.policy),
         }
+
+    def _buffer_stats(self) -> dict:
+        """Größe/Anzahl der Rolling-Buffer-Segments (23.11. —
+        buffer/ war der unsichtbare Speicherplatzfresser)."""
+        buf = self.root / "buffer"
+        n = 0
+        sz = 0
+        if buf.is_dir():
+            for cam_dir in buf.iterdir():
+                if not cam_dir.is_dir():
+                    continue
+                for f in cam_dir.iterdir():
+                    if f.is_file():
+                        try:
+                            sz += f.stat().st_size
+                            n += 1
+                        except OSError:
+                            continue
+        return {"bytes": sz, "segments": n}
 
     # --- Lösch-Logik --------------------------------------------------------
 
@@ -184,6 +212,30 @@ class StorageManager:
                 total -= s.size_bytes
         return doomed
 
+    def _buffer_would_clean(self, now: float) -> list:
+        """Buffer-Segments, die wegen Alters gelöscht werden (23.11.).
+        0 = kein Limit. Lock-Marker gibt's im Buffer nicht — das ist
+        bewusst: Rolling-Aufzeichnung ist kein bewahrtes Material."""
+        if self.policy.buffer_max_age_days <= 0:
+            return []
+        buf = self.root / "buffer"
+        if not buf.is_dir():
+            return []
+        cutoff = now - self.policy.buffer_max_age_days * 86400
+        doomed = []
+        for cam_dir in buf.iterdir():
+            if not cam_dir.is_dir():
+                continue
+            for f in cam_dir.iterdir():
+                if not f.is_file():
+                    continue
+                try:
+                    if f.stat().st_mtime < cutoff:
+                        doomed.append(f)
+                except OSError:
+                    continue
+        return doomed
+
     def cleanup(self, reason: str = "manual") -> dict:
         """Führt Retention aus. Gibt Report zurück."""
         now = self._clock()
@@ -193,10 +245,28 @@ class StorageManager:
 
         freed = 0
         removed = 0
+        buf_removed = 0
         for s in doomed:
             self._delete_event(s)
             freed += s.size_bytes
             removed += 1
+
+        # Buffer-Aufzeichnung: Segments jenseits von buffer_max_age_days
+        # löschen (23.11. — buffer/ war der unsichtbare Speicherplatzfresser).
+        # Zählt NICHT mit in `removed` (Events), damit der Report/Log sauber
+        # trennt: removed = Events, buffer_removed = Buffer-Segments.
+        buf_doomed = self._buffer_would_clean(now)
+        for f in buf_doomed:
+            try:
+                freed += f.stat().st_size
+            except OSError:
+                pass
+            try:
+                f.unlink()
+            except OSError:
+                pass
+            else:
+                buf_removed += 1
 
         # min_free_gb: Notlauf-Reserve — wenn wenig Speicher, mehr löschen
         after = self._event_stats()
@@ -218,18 +288,18 @@ class StorageManager:
             "ts": int(now),
             "reason": reason,
             "removed": removed,
+            "buffer_removed": buf_removed,
             "emergency_removed": emergency,
-            "freed_bytes": freed + (0 if not emergency else 0),
-            "freed_gb": round((sum(s.size_bytes for s in doomed) +
-                               sum(s.size_bytes for s in after[:emergency]))
-                              / 1024 ** 3, 3) if doomed or emergency else 0.0,
+            "freed_bytes": freed,
+            "freed_gb": round(freed / 1024 ** 3, 3),
             "events_before": len(events),
             "events_after": len(self._event_stats()),
             "bytes_before": before_bytes,
         }
         self.last_cleanup = report
-        logger.info("Cleanup (%s): %d Events gelöscht, %.2f GB frei",
-                    reason, report["removed"], report["freed_gb"])
+        logger.info("Cleanup (%s): %d Events + %d Buffer-Segments gelöscht, %.2f GB frei",
+                    reason, report["removed"], report["buffer_removed"],
+                    report["freed_gb"])
         return report
 
     # --- Auto-Task -----------------------------------------------------------

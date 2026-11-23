@@ -384,6 +384,10 @@
           <strong id="st-used">–</strong>
         </div>
         <div class="usage-item">
+          <span class="muted small">Buffer (Rolling)</span>
+          <strong id="st-buffer">–</strong>
+        </div>
+        <div class="usage-item">
           <span class="muted small">Limit</span>
           <strong id="st-limit">–</strong>
         </div>
@@ -407,6 +411,9 @@
         </label>
         <label>Max. Alter (Tage, 0 = nie)
           <input type="number" id="st-max-age" min="0" max="3650" value="7">
+        </label>
+        <label>Buffer-Alter (Tage, 0 = nie)
+          <input type="number" id="st-buffer-age" min="0" max="3650" value="7">
         </label>
         <label>Reserve frei (GB)
           <input type="number" id="st-min-free" min="0" step="0.5" value="5">
@@ -2163,6 +2170,8 @@ function stRenderUsage(u) {
   }
   $("st-events").textContent = u.events;
   $("st-used").textContent = u.total_gb.toFixed(2) + " GB";
+  if ($("st-buffer"))
+    $("st-buffer").textContent = (u.buffer_gb || 0).toFixed(2) + " GB";
   $("st-limit").textContent = (p.max_total_gb || 0).toFixed(1) + " GB";
   $("st-free").textContent = u.disk_free_gb.toFixed(0) + " GB";
   $("st-locked").textContent = u.locked_events;
@@ -2271,6 +2280,7 @@ async function stRefresh() {
     const p = pol;
     $("st-max-gb").value = p.max_total_gb;
     $("st-max-age").value = p.max_age_days;
+    if ($("st-buffer-age")) $("st-buffer-age").value = p.buffer_max_age_days;
     $("st-min-free").value = p.min_free_gb;
     $("st-interval").value = p.check_interval_s;
     $("st-enabled").checked = p.enabled;
@@ -2289,6 +2299,7 @@ $("st-save").onclick = async () => {
       enabled: $("st-enabled").checked,
       max_total_gb: parseFloat($("st-max-gb").value),
       max_age_days: parseInt($("st-max-age").value, 10),
+      buffer_max_age_days: parseInt($("st-buffer-age").value, 10),
       min_free_gb: parseFloat($("st-min-free").value),
       check_interval_s: parseInt($("st-interval").value, 10),
     });
@@ -2297,7 +2308,7 @@ $("st-save").onclick = async () => {
 };
 
 $("st-clean-now").onclick = async () => {
-  if (!confirm("Jetzt aufräumen? Älteste Events werden gelöscht, geschützte bleiben erhalten.")) return;
+  if (!confirm("Jetzt aufräumen? Überfällige Events UND Buffer-Segments werden gelöscht,\ngeschützte Events bleiben erhalten.")) return;
   try {
     const r = await api("POST", "/api/storage/cleanup");
     alert(`Fertig: ${r.removed} Events gelöscht, ${r.freed_gb} GB frei geworden.`);
