@@ -1,6 +1,18 @@
 # ROADMAP — SchorschisDVR
 
-Stand: 16. November 2026, ~21:00 — Live-View: Zustandsanzeige + Auflösung/FPS pro Kamera; KI-Dauerbetrieb gelöst
+Stand: 23. November 2026, ~17:20 — DVR läuft EIGENSTÄNDIG (Cutover 23.11.); A0 entkoppelt, A0 auf v2.16 recreate-fest
+
+> **Neu (23.11. — großer Meilenstein):**
+> - **DVR eigenständig:** eigener Container `schorschisdvr` auf Port 8091,
+>   19 GB Daten übernommen, A0-Kopplung komplett gelöst (Details:
+>   `standalone/CUTOVER-LOG.md`). A0-Update v2.14 → v2.16, A0-Image neu
+>   committet (`agentzero-migrated:20261123`) — Recreate-fall behoben.
+> - **Kontext-Regeln-Panel** jetzt wie die anderen Panels standardmäßig
+>   versteckt (Button „Regeln“).
+>
+> **Historische Standzeilen (vor 23.11.)** stehen weiter unten;
+> die 16.11.-Übersicht (KI-Dauerbetrieb, Kamera-Dialog, Credentials) bleibt
+> referenzierbar, ist aber überholt durch die Abschnitte ab 19.–23.11.
 
 > **Neu (16.11. abends):**
 > - **KI-Dauerbetrieb gelöst:** `ki_fps`-Parameter (ffmpeg fps-Filter vor
@@ -1099,57 +1111,32 @@ Fehlern — der deploy.sh-JS-Check fing den ersten sauber ab).
 ## 💡 Ideen-Pool (18.11. ~03:35, Mike sammelt Erfahrungen — freie Vorschläge)
 
 Nicht beauftragt, aber aus der Architektur heraus sinnvoll weiterzubauen.
-Reihenfolge = mein Vorschlag nach Nutzen/Aufwand.
+Reihenfolge = mein Vorschlag nach Nutzen/Aufwand. _(Stand 23.11.: Abhängigkeiten aktualisiert.)_
 
-1. **Event-Historie mit Bildern** — Motion/KI-Events existieren mit
-   Snapshots; ein „was war los um HH:MM"-Blick mit Bildern wäre der
-   dicke Mehrwert (Bausteine: timeline + events + snapshot-Dateien —
-   fehlt nur die UI-Aggregation).
+1. ~~**Event-Historie mit Bildern**~~ — ✅ **erledigt 19.11.** (eigener Abschnitt).
 2. **Benachrichtigungen** — KI-Erkennung (z. B. Person auf dem Balkon,
    .61) → Push aufs Handy. Telegram-Kanal existiert im Setup; der
-   on_event-Callback ist die einzige Verdrahtungsstelle.
-3. **Zeitraffer / Zeitraum-Export** — Recordings liegen vor; „Tag in 60
-   Sekunden" als MP4 aus den Segmenten (ffmpeg concat) — schön für
-   Verlaufsanalysen.
+   on_event-Callback ist die einzige Verdrahtungsstelle. *(23.11.: jetzt
+   trivial im eigenständigen Container — keine A0-Kopplung mehr.)*
+3. ~~**Zeitraffer / Zeitraum-Export**~~ — ✅ **erledigt 19.11.** (eigener Abschnitt).
 4. **Grid-Sync-Playback** — Mehrkamera-Raster existiert; Live-Sync aller
    Streams mit gemeinsamer Timeline-Position wäre der nächste Schritt
    (HLS-Latenz macht das knifflig, MJPEG einfacher).
-5. **KI-Regel-Ebene** — Zonen + Klassen + Zeitfenster kombinieren:
-   „Person in Zone X ABER nur 22:00–06:00 → Alarm". Bausteine vorhanden
-   (zonen, trigger_classes, cooldown), es fehlt die Regel-Engine + UI.
+5. **KI-Regel-Ebene** — ✅ **Kern erledigt 22.11. als Kontext-Regeln**
+   (Zeitfenster + Wochentage + Klassenfilter + Unterdrücken + Boost, Panel
+   „Regeln"). Übrig: Zonen-Einbindung in die Regeln („Person in Zone X
+   ABER nur 22:00–06:00") — Bausteine vorhanden (zonen + rule_engine).
 6. **No-Frame-Watchdog-Erweiterung** — der 18.11.-Fall („.61 hängt
-   formal-laufend") ist behoben;.next level: Flap-Erkennung mit
+   formal-laufend") ist behoben; next level: Flap-Erkennung mit
    exponentiellem Backoff PRO Kamera (verhindert Reboot-Churn bei
-   dauerhaft toter Hardware).
+   dauerhaft toter Hardware). *(23.11.: .61 hat WLAN-Zicken gehabt —
+   Kandidat, falls es sich wiederholt.)*
 
-
-7. **Native Installation auf dem Homelab-Host** (18.11. ~04:20, Mikes Frage
-   „würde es theoretisch auch nativ laufen?" — Analyse gemacht, Antwort: ja)
-
-   **Host-Voraussetzungen bereits erfüllt:** Python 3.14.4, ffmpeg/ffprobe
-   installiert, venv-Support ok, mediamtx läuft als portables Binary.
-   Requirements sind 4 reine Python-Pakete; cv2/onnxruntime/numpy via pip
-   in eigenem venv.
-
-   **Vorteile nativ:** kein Bridge-NAT bei den RTSP-Streams, kein
-   Container-Recreate-Risiko für Credentials (der 15.11.-Ausfall wäre
-   unmöglich), volle 4 Kerne ohne Overhead.
-
-   **Nachteile:** keine Isolation (ffmpeg-Leak frisst Host-RAM direkt),
-   Python 3.14 ist brandneu (onnxruntime/opencv-Wheels müssen passen —
-   zu prüfen), deploy.sh-Flow (7 Stufen mit Backup/Rollback) müsste auf
-   systemd-Units umgebaut werden.
-
-   **Umsetzungsidee:** `install-native.sh` (venv + deps + systemd-Unit
-   `schorschisdvr.service`), App-Code ist so portabel, dass nichts
-   angepasst werden muss (alles env-gesteuert: CONFIG_PATH,
-   RECORDINGS_DIR, APP_PORT). **Hybrid-Gedanke:** Container bleibt
-   Primär, native Installation als Fallback/Zweitinstanz — beide könnten
-   sogar parallel laufen (unterschiedliche Ports).
-
-   **Aufwand:** ~1-2h inkl. Wheel-Check für Python 3.14. Priorität:
-   niedrig (Container läuft stabil), aber gut als Disaster-Recovery-
-   Option.
+7. ~~**Native Installation auf dem Homelab-Host**~~ — **obsolet (23.11.):**
+   der eigenständige Container ist die sauberere Lösung — Isolation bleibt
+   erhalten, das Recreate-Risiko ist durch den A0-Entkopplung weg, und
+   das Image `schorschisdvr:local` ist der Disaster-Recovery-Baustein
+   (Rebuild aus `standalone/Dockerfile` in ~2 min).
 
 ---
 
@@ -1664,8 +1651,8 @@ die ganze AgentZero-Kopplung (Updates, Recreate, Patch-Reset, CPU-
 Konkurrenz) auf einen Schlag. Die Guards, die wir gebaut haben, werden
 nicht *falsch* — sie wären nur *nicht mehr nötig*.
 
-**Status:** Idee auf Mikes Auftrag (22.11. ~06:20). Noch nicht gebaut —
-nächster Schritt wäre Schritt 1 (Dockerfile + Compose), sobald Mike GO gibt.
+**Status:** ✅ **ERLEDIGT 23.11.** — siehe Meilenstein-Abschnitt
+„✅ 23.11.2026: DVR eigenständig (Cutover DONE)" unten.
 
 ---
 
@@ -1687,10 +1674,14 @@ Ablauf + Verifikation: `standalone/CUTOVER-LOG.md` (durchgeführt 23.11. ~01:00�
       `run_mediamtx`, A0-Compose ohne `8091:8091`
 - [x] Guard-Cron: schützt jetzt A0-Projekt-Programme (nicht mehr die DVR)
 
-### Nachsoak-Cleanup (sofern neue DVR ~1 Woche stabil)
-- [ ] Orphan-Daten `docker/agentzero/workdir/schorschisdvr/` (19 GB) aus A0 räumen
-      (damit A0-Self-Update-Backup wieder ~26 s dauert) — **nach** .61-Beobachtung
-      und Stabilitäts-Soak
-- [ ] `/tmp/*`-Backups im A0-Container räumen
-- [ ] Bei dauerhaft stabil: `standalone/docker-compose.yml`-Kommentare (Parallelphase)
-      aufräumen, legacy-creds-Mount kann bleiben (läuft)
+### Nachsoak-Cleanup — ✅ erledigt 23.11. ~03:00 (Mike: vorzeitig)
+- [x] Orphan-Daten `docker/agentzero/workdir/schorschisdvr/` (17 GB)
+      selektiv geräumt — **wichtig:** A0-Testinfrastruktur blieb stehen
+      (mediamtx, teststream.sh, Fixture-Bilder, Wächter-Dateien; die laufen
+      die A0-Programme)
+- [x] `/tmp/*`-Backups im A0-Container räumen (48× broken-Backups + Cutover)
+- [x] ensure-supervisor-Loop fixiert (Marker → run_mediamtx, neu gestartet)
+- [ ] Bei dauerhaft stabil: `standalone/docker-compose.yml`-Kommentare
+      (Parallelphase) aufräumen — Kosmetik, kein Risiko
+- [x] A0-Image auf v2.16 neu committet (20261123) + Compose-Punkt —
+      Recreate-Rückfall auf v2.14 damit behoben
