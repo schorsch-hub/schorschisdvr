@@ -46,6 +46,11 @@ services:
       # zusätzlich dort gemountet, damit die UNVERÄNDERTE Config läuft.
       # Aufräumen, sobald config.json auf CREDS_DIR umgestellt ist.
       - ${DVR_DATA_DIR}/creds:/a0/usr/workdir/schorschisdvr/creds
+      # Token-Datei der .61 (GLY/NAV) — der ONVIF-Adopt-Fallback (und der
+      # Token-Refresh) liest sie von TOKEN_CRED_FILE (Default
+      # /root/.glynav.env, env-override GLYNAV_CRED_FILE). 24.11.: beim
+      # Cutover nicht mitgemountet → Adopt/Refresh ohne Creds blind.
+      - ${DVR_DATA_DIR}/creds/.glynav.env:/root/.glynav.env:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:8091/api/health',timeout=3); sys.exit(0 if r.status==200 else 1)"]
       interval: 30s

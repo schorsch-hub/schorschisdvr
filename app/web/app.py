@@ -4,6 +4,7 @@ Startet Kamera-Manager, Web-UI, MJPEG-Relay und HLS-Auslieferung.
 """
 
 import asyncio
+import errno
 import ipaddress
 import json
 import logging
@@ -121,9 +122,32 @@ def load_config() -> list:
 
 def save_config(cameras: list) -> None:
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    data = json.dumps({"cameras": cameras}, indent=2, ensure_ascii=False)
     tmp = CONFIG_PATH.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"cameras": cameras}, indent=2, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(CONFIG_PATH)
+    tmp.write_text(data, encoding="utf-8")
+    try:
+        tmp.replace(CONFIG_PATH)  # atomar
+    except OSError as exc:
+        if exc.errno != errno.EBUSY:
+            raise
+        # 24.11. (Mikes .61-Delete): config.json ist im eigenständigen
+        # Container ein DATEI-Bind-Mount — os.replace() auf einen
+        # Mount-Punkt schlägt mit EBUSY fehl. In-place in die vorhandene
+        # Datei schreiben (nicht atomar, aber Config ist klein und das
+        # Einzige, was zählt, ist dass sie landet). tmp bleibt liegen
+        # (unlink auf Mount-Punkt-Name geht nicht, see below).
+        with open(CONFIG_PATH, "r+b") as f:
+            f.write(data.encode("utf-8"))
+            f.truncate()      # PIL: ohne truncate bleibt der alte, längere
+                              # Rest stehen → korruptes JSON (24.11. .61-Fall)
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            tmp.unlink()
+        except OSError:
+            pass  # .tmp neben Mount-Punkt: ungern, aber unkritisch
+        logger.warning("config.json ist Bind-Mount (EBUSY) — in-place "
+                       "geschrieben statt atomares Rename")
 
 
 def camera_config(cam) -> dict:
