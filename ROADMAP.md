@@ -1200,6 +1200,28 @@ Reihenfolge = mein Vorschlag nach Nutzen/Aufwand. _(Stand 23.11.: Abhängigkeite
     nur verwirrend im Log-Panel. Fix: `TZ=Europe/Berlin` in der Compose
     (oder die App auf explizite lokale Zeit umstellen).
 
+**AgentZero-Sparring (24.11. ~04:00, Mike: „frag A0 nach neuen Ideen")**
+— A0-Vorschläge für den Schritt „Spielerei → morgens-checken":
+
+11. **Morgens-Briefing (Telegram)** — automatische Zusammenfassung der
+    letzten 12 h: Anzahl KI-/Motion-Events, Top-3-Thumbnails als
+    Kollage, „alles ruhig" oder Handlungsbedarf. *(A0-Empfehlung Nr. 1 —
+    kombiniert mit Idee 2 = der Morgen-Check.)*
+12. **Kamera-Gesundheits-Ticker** — pro Kamera: letzte Frame-Zeit,
+    Online/Offline-Kachel, Alert bei Stillstand > 10 min. Verhindert,
+    dass man abends entdeckt, dass 'ne Kamera seit Tagen tot ist.
+    *(A0-Empfehlung Nr. 2. Verknüpft mit Idee 8 (Rückkehr-Restart).)*
+13. **Home/Away-Schaltung** — Schalter (manuell oder per WLAN-Pickup
+    des Handys): zu Hause = keine Pushes/Aufnahmen innen, unterwegs =
+    scharf. Alltags-tauglich ohne tägliches Konfigurieren.
+14. **Falschalarm-Review** — KI-Events mit Konfidenz-Score +
+    Daumen-runter; bei gehäuften Fehlauslösers Zone-Empfehlung.
+    Baut Vertrauen in die KI.
+15. **Speicher-Traffic-Licht** — Belegung, geschätzte Resttage, größte
+    Verbraucher pro Kamera. Ein Blick: „Platz reicht" oder „Aufräumen".
+    *(Bausteine existieren: /api/storage/usage — fehlt nur die "Resttage"
+    -Projektion + Visualisierung.)*
+
 ---
 
 ## ✅ Erledigt: Supervisor-Recreate-Schutz (19.11. ~12:00–12:55)
