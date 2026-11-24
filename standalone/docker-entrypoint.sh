@@ -34,7 +34,15 @@ CAP_BYTES=$((20 * 1024 * 1024))
 CAPPER=$!
 
 # sauberes SIGTERM-Handling (docker stop → SIGTERM an PID 1 = dieses sh)
-trap 'kill $CAPPER 2>/dev/null; kill $UV 2>/dev/null; exit 0' TERM INT
+TS=""
+trap 'kill $CAPPER $TS 2>/dev/null; kill $UV 2>/dev/null; exit 0' TERM INT
+
+# MediaMTX + Test-Publisher (24.11., Cutover-Nachklang): 8554 war nicht
+# gemappt und die fuzo-Kameras sahen auf ein leeres localhost:8554.
+# testsrc.sh startet MediaMTX, die 3 Publisher und einen 30-s-Watchdog.
+# Fehlende Quellen/Binary melden sich nur — der DVR-Kern darf daran
+# nicht scheitern (Testfixture, kein Live-Pfad).
+/usr/local/bin/testsrc.sh start & TS=$!
 
 # -u: uvicorn loggt hier in eine PIPE (tee) — ohne -u wäre stdout
 # block-buffered und Log-Zeilen würden stückweise verzögert auftauchen.
@@ -42,5 +50,5 @@ python -u -m uvicorn web.app:app --host 0.0.0.0 --port 8091 2>&1 | tee -a "$LOG"
 UV=$!
 wait $UV
 RC=$?
-kill $CAPPER 2>/dev/null
+kill $CAPPER $TS 2>/dev/null
 exit $RC

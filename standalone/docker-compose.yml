@@ -23,6 +23,12 @@ services:
     network_mode: bridge
     ports:
       - "${DVR_HOST_PORT:-8091}:8091"
+      # MediaMTX-Test-RTSP-Server (24.11., Cutover-Nachklang): die
+      # Fixture-Kameras (fuzo/kitest) beziehen von :8554. Außerhalb muss
+      # das RTSP-Relay erreichbar sein (z.B. aus AgentDVR oder einem
+      # anderen Client im LAN) — innerhalb des Containers reicht
+      # localhost (Publisher → mediamtx), exakt wie im A0-Container.
+      - "${DVR_RTSPPORT:-8554}:8554"
     environment:
       # Daten-Pfade im Container — Host-Quellen kommen per Bind-Mount.
       RECORDINGS_DIR: /data/recordings
@@ -51,6 +57,13 @@ services:
       # /root/.glynav.env, env-override GLYNAV_CRED_FILE). 24.11.: beim
       # Cutover nicht mitgemountet → Adopt/Refresh ohne Creds blind.
       - ${DVR_DATA_DIR}/creds/.glynav.env:/root/.glynav.env:ro
+      # MediaMTX-Test-Setup (24.11.): Binary (33 MB, NICHT ins Image —
+      # es ist vendor-built und wird unabhängig aktualisiert) und die
+      # Test-Quellen (Bilder/Video, die teststream-Publisher publishen)
+      # als Bind-Mounts — überleben Rebuilds und lassen sich vom Host
+      # austauschen, ohne das Image neu zu bauen.
+      - ${DVR_DATA_DIR}/mediamtx:/data/mediamtx:ro
+      - ${DVR_DATA_DIR}/testsrc:/data/testsrc:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:8091/api/health',timeout=3); sys.exit(0 if r.status==200 else 1)"]
       interval: 30s

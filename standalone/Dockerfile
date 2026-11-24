@@ -45,7 +45,18 @@ RUN mkdir -p /data/recordings && chmod 0777 /data
 COPY standalone/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
-EXPOSE 8091
+# MediaMTX-Test-Setup (24.11.): Cutover-Nachklang — MediaMTX und die
+# Publisher liefen noch im A0-Container, 8554 war nicht gemappt und die
+# fuzo-Kameras sahen auf ein leeres localhost:8554. Jetzt: Config +
+# Setup-Skript ins Image; Binary und Quellen per Bind-Mount (Binary ist
+# 33 MB — nicht in den Image-Layer, die Quellen werden unabhängig
+# gepflegt). testsrc.sh startet MediaMTX, die 3 FFmpeg-Publisher und
+# einen 30-s-Watchdog (ersetzt den A0-Supervisor-Eintrag).
+COPY app/mediamtx.yml /app/mediamtx.yml
+COPY standalone/testsrc.sh /usr/local/bin/testsrc.sh
+RUN chmod +x /usr/local/bin/testsrc.sh
+
+EXPOSE 8091 8554
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
     CMD python -c "import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:8091/api/health', timeout=3); sys.exit(0 if r.status==200 else 1)"
