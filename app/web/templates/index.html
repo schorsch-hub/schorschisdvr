@@ -1607,9 +1607,17 @@ function discRender(devs) {
               : url;
             uriSpan.className = "muted small disc-uri ok";
           }
-          checkBtn.title = treffer.map(t => t.rtsp_url).join("\n");
-        } else {
-          checkBtn.textContent = "prüft…";
+          // probe-paths hat diese URL SELBST mit ffprobe bestätigt
+          // (ok:true ist die Aufnahme-Bedingung in gefunden) — der alte
+          // zweite verify war der Bug (24.11.): Die Kamera (GLY/NAV .61)
+          // verträgt nicht zwei Back-2-Back-RTSP-Sessions und braucht
+          // danach ~60s Abkühlzeit → "tot ❌" statt "läuft ✅".
+          checkBtn.textContent = "läuft ✅";
+          checkBtn.className = "disc-check ok";
+          checkBtn.title = `${treffer[0].stream || "Stream ok"} (per Pfad-Suche bestätigt)`;
+          adoptBtn.disabled = false;
+          checkBtn.disabled = false;
+          return;
         }
         // URL bekannt (ONVIF oder geraten) → echt verifizieren.
         // Auth einbauen, falls der Check-Dialog welche liefert (24.11.) —

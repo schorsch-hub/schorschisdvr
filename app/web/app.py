@@ -2018,6 +2018,7 @@ async def _verify_rtsp(rtsp_url: str, timeout: float = 12.0) -> dict:
            "-show_entries", "stream=codec_type,width,height",
            "-of", "csv=p=0", "-timeout", str(int(timeout * 1_000_000)),
            rtsp_url]
+    proc = None
     try:
         proc = await asyncio.create_subprocess_exec(
             *cmd, stdout=asyncio.subprocess.PIPE,
@@ -2029,8 +2030,22 @@ async def _verify_rtsp(rtsp_url: str, timeout: float = 12.0) -> dict:
         return {"ok": False, "why": f"kein Stream (rc={proc.returncode})"}
     except asyncio.TimeoutError:
         return {"ok": False, "why": "ffprobe-Timeout"}
+    except asyncio.CancelledError:
+        raise
     except Exception as exc:
         return {"ok": False, "why": str(exc)[:60]}
+    finally:
+        # Orphan-ffprobe killen (24.11.): asyncio-Task-Cancel reißt das
+        # Kind-Process NICHT mit. Nach dem frühen Abbruch in probe-paths
+        # liefen die übrigen Probes weiter und halten RTSP-Sessions an der
+        # Kamera offen — die GLY/NAV .61 braucht nach so einem Burst
+        # ~60s Abkühlzeit, bis sie neue Verbindungen annimmt (mehrfach
+        # live gemessen). Ohne diesen Kill verlängert sich das Fenster.
+        if proc is not None and proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
 
 
 # Häufige RTSP-Pfade von Billig-Kameras (9.11.). Die .59 liefert ihren Pfad
@@ -2097,7 +2112,14 @@ async def onvif_probe_paths(payload: dict):
     # wie ein Hänger (Lektion aus dem Stream-Fix: eine Uhr, die stillsteht,
     # ist für den Nutzer ein Bug). Semaphore begrenzt die Last, as_completed
     # liefert die ersten Treffer in Sekunden, und sobald 5 da sind: Schluss.
-    sem = asyncio.Semaphore(8)
+    # SEM=4 (24.11.): Die GLY/NAV .61 verträgt keinen großen Burst — 8
+    # parallele RTSP-Sessions an EIN und dieselbe Kamera triggern ihren
+    # Rate-Limiter und sie braucht danach ~45s, bis sie wieder connectet
+    # (mehrfach live gemessen). 4 ist der Kompromiss: ~5-10s für den
+    # kompletten Pfad-Scan (meiste Pfade scheitern in <1s), aber nur halb
+    # so großer Burst → kürzere Kamera-Abkühlung bis der Live-Stream nach
+    # dem Übernehmen direkt losgeht.
+    sem = asyncio.Semaphore(4)
 
     async def _eins(url: str):
         async with sem:
