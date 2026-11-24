@@ -15,7 +15,7 @@ import logging
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
 logger = logging.getLogger("record")
 
@@ -70,6 +70,10 @@ class RecordingManager:
         # Kontext-Regeln (22.11.): optional — taggt Events mit dem gültigen
         # Zeitfenster-Label (wird in app.py gesetzt, analog motion.rule_engine).
         self.rule_engine = None
+        # Transport-Fallback-Callback (24.11.): wird von app.py gesetzt,
+        # persistiert den gelernten Transport in die Kamera-Config, damit
+        # Motion/KI/MJPEG/Probe automatisch mitziehen.
+        self.on_transport_change: Optional[Callable] = None
 
     # --- Verwaltung -----------------------------------------------------
 
@@ -95,20 +99,30 @@ class RecordingManager:
 
     # --- Ringpuffer-Segmentierer ----------------------------------------
 
-    async def start_rolling(self, cam_id: str, rtsp_url: str,
-                            config: Optional[RecordConfig] = None,
-                            rtsp_args: Optional[List[str]] = None) -> bool:
-        if self.rolling_active(cam_id):
-            return True
-        if config is not None:
-            self.configs[cam_id] = config
-        cfg = self.configs.setdefault(cam_id, RecordConfig())
+    # --- Transport-Fallback (24.11., Mikes .61-Zicken) ---------------------
+    # GLY/NAV-Kameras wechseln nach Reboot/Stromkick die Funktion des
+    # Transports (24.11.: nach dem Kick lief nur TCP, davor UDP) — hart
+    # konfiguriert = toter Buffer mit laufendem, aber datenlosem ffmpeg.
+    # Deshalb: Segmentierer mit dem konfigurierten Transport starten und
+    # kurz VERIFIZIEREN (Prozess lebt + erstes Segment an?). Fällt er,
+    # nächster Transport; der Gewinner wird über on_transport_change
+    # in die Kamera-Config persistiert (alle anderen Konsumenten —
+    # Motion/KI/MJPEG/Probe — nutzen cam.rtsp_transport via rtsp_args).
+    VERIFY_S = 12.0
+    TRANSPORTS = ("tcp", "udp")
+
+    async def _try_segmenter(self, cam_id: str, rtsp_url: str,
+                             cfg: RecordConfig, transport: str) -> tuple:
+        """Segmentierer mit EINEM Transport starten und verifizieren.
+
+        Liefert (ok, proc, error). ok=True heißt: Prozess übersteht das
+        Fenster UND schreibt Segmente. Bei ok=False ist der Prozess
+        sauber beendet (kein Zombie, kein halbes Segment im Ring).
+        """
         buf = self.cam_buffer_dir(cam_id)
-        # Aufräumen: alte Segmente entfernen
         for old in buf.glob("seg_*.ts"):
             old.unlink(missing_ok=True)
-
-        cmd = _ffmpeg_base(rtsp_url, rtsp_args) + [
+        cmd = _ffmpeg_base(rtsp_url, ["-rtsp_transport", transport]) + [
             "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
             "-g", "48", "-pix_fmt", "yuv420p",
             "-c:a", "aac",
@@ -119,20 +133,102 @@ class RecordingManager:
             "-strftime", "0",
             str(buf / "seg_%06d.ts"),
         ]
+        proc = await asyncio.create_subprocess_exec(
+            *cmd, stdout=asyncio.subprocess.DEVNULL,
+            # stderr als PIPE (nicht DEVNULL wie im Dauerbetrieb): hier
+            # müssen wir die Fehlermeldung haben — und das Fenster ist
+            # kurz genug, dass die Pipe (loglevel error) nicht voll läuft.
+            stderr=asyncio.subprocess.PIPE)
+
+        async def _drain():
+            try:
+                while True:
+                    line = await proc.stderr.readline()
+                    if not line:
+                        break
+                    t = line.decode(errors="replace").strip()
+                    if t:
+                        err_lines.append(t)
+                        if len(err_lines) > 200:   # Cap: Dauerrun ist
+                            err_lines.pop(0)       # kein Speicher-Leak
+            except Exception:
+                pass
+
+        err_lines: List[str] = []
+        drain = asyncio.create_task(_drain())
+        deadline = time.time() + self.VERIFY_S
+        ok = False
         try:
-            proc = await asyncio.create_subprocess_exec(
-                *cmd, stdout=asyncio.subprocess.DEVNULL,
-                # stderr DEVNULL: ungelesene Pipe lauft voll → FFMPEG blockiert
-                # auf write(), proc.wait() kehrt nie zurück (gleicher Fehler
-                # wie in rtsp.py am 8.11.: intermittierend haengende Streams).
-                stderr=asyncio.subprocess.DEVNULL,
-            )
-            self.segmenters[cam_id] = proc
-            logger.info("Ringpuffer-Segmentierer gestartet: %s", cam_id)
+            while time.time() < deadline:
+                if proc.returncode is not None:
+                    break                      # tot (Invalid data & Co.)
+                if list(buf.glob("seg_*.ts")):
+                    ok = True                  # erstes Segment da
+                    break
+                await asyncio.sleep(0.5)
+            if not ok and proc.returncode is None:
+                # Läuft weiter, liefert aber kein Segment im Fenster
+                await asyncio.sleep(max(0.0, deadline - time.time()))
+        finally:
+            if not ok:
+                if proc.returncode is None:
+                    try:
+                        proc.kill()
+                    except ProcessLookupError:
+                        pass
+                try:
+                    await proc.wait()
+                except ProcessLookupError:
+                    pass
+                # Fehlerzeilen kurz flushen (Pipe ist leer, sobald ffmpeg tot)
+                try:
+                    await asyncio.wait_for(drain, timeout=2.0)
+                except (asyncio.TimeoutError, Exception):
+                    pass
+            # ok=True: drain läuft im Hintergrund WEITER (nicht awaiten!
+            # sonst würde start_rolling auf den Prozess-Tod warten). Samml
+            # die stderr-Zeilen bis der Segmentierer stirbt — bei Bedarf
+            # per err_lines-/Log-Extension lesbar.
+        return ok, proc, " | ".join(err_lines[-3:])
+
+    async def start_rolling(self, cam_id: str, rtsp_url: str,
+                            config: Optional[RecordConfig] = None,
+                            rtsp_args: Optional[List[str]] = None) -> bool:
+        if self.rolling_active(cam_id):
             return True
-        except Exception as exc:
-            logger.error("Segmentierer-Start fehlgeschlagen %s: %s", cam_id, exc)
-            return False
+        if config is not None:
+            self.configs[cam_id] = config
+        cfg = self.configs.setdefault(cam_id, RecordConfig())
+
+        # Transport-Reihenfolge: konfiguriert zuerst, dann der andere.
+        preferred = "tcp"
+        if rtsp_args:
+            for i, a in enumerate(rtsp_args):
+                if a == "-rtsp_transport" and i + 1 < len(rtsp_args):
+                    preferred = rtsp_args[i + 1]
+        order = [preferred] + [t for t in self.TRANSPORTS if t != preferred]
+
+        for transport in order:
+            ok, proc, err = await self._try_segmenter(
+                cam_id, rtsp_url, cfg, transport)
+            if ok:
+                self.segmenters[cam_id] = proc
+                logger.info("Ringpuffer-Segmentierer gestartet: %s "
+                            "(transport=%s)", cam_id, transport)
+                if transport != preferred and self.on_transport_change:
+                    logger.warning("Transport-Fallback %s: %s statt %s "
+                                   "gewonnen — persistiere in Kamera-Config",
+                                   cam_id, transport, preferred)
+                    try:
+                        await self.on_transport_change(cam_id, transport)
+                    except Exception as exc:
+                        logger.warning("on_transport_change fehlgeschlagen: %s", exc)
+                return True
+            logger.warning("Segmentierer-Versuch %s (%s) fehlgeschlagen: %s",
+                           cam_id, transport, err or "keine Ausgabe")
+        logger.error("Segmentierer %s: ALLE Transport-Versuche fehlgeschlagen",
+                     cam_id)
+        return False
 
     async def stop_rolling(self, cam_id: str) -> None:
         proc = self.segmenters.pop(cam_id, None)

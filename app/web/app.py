@@ -196,6 +196,24 @@ recorder = RecordingManager(recordings_dir=RECORDINGS_DIR)
 # Instanziierung, sonst NameError.
 motion.rule_engine = rule_engine
 recorder.rule_engine = rule_engine
+
+
+# Transport-Fallback (24.11., Mikes .61-Zicken): der Recorder verifiziert
+# beim Start, dass der konfigurierte Transport auch DATEN liefert (UDP
+# der GLY/NAV ist nach Reboots mal tot). Verliert der konfigurierte
+# Transport, gewinnt der andere — dieser Callback persistiert ihn in der
+# Kamera-Config, damit Motion/KI/MJPEG/Probe (alle nutzen cam.rtsp_transport
+# via rtsp_args) automatisch mitziehen. Ohne Callback wäre der lernende
+# Fallback pro Prozess — und tot beim nächsten Container-Restart.
+async def _on_transport_change(cam_id: str, transport: str) -> None:
+    cam = manager.get_camera(cam_id)
+    if cam is None:
+        return
+    cam.rtsp_transport = transport
+    _persist_cameras()
+
+
+recorder.on_transport_change = _on_transport_change
 yolo_mgr = YoloManager(models_dir=BASE_DIR.parent / "models", detector_width=640,
                        cpu_budget=KI_CPU_BUDGET,
                        max_concurrent_ki=KI_MAX_CONCURRENT,
