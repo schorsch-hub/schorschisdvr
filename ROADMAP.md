@@ -1,26 +1,58 @@
 # ROADMAP — SchorschisDVR
 
-Stand: 23. November 2026, ~17:20 — DVR läuft EIGENSTÄNDIG (Cutover 23.11.); A0 entkoppelt, A0 auf v2.16 recreate-fest
+Stand: 24. November 2026, ~04:00 — DVR fährt für heute runter (Mike); alle 3 Kameras liefen stabil, .61-Fall gelöst, Transport-Fallback live
 
-> **Neu (23.11. — großer Meilenstein):**
-> - **DVR eigenständig:** eigener Container `schorschisdvr` auf Port 8091,
->   19 GB Daten übernommen, A0-Kopplung komplett gelöst (Details:
->   `standalone/CUTOVER-LOG.md`). A0-Update v2.14 → v2.16, A0-Image neu
->   committet (`agentzero-migrated:20261123`) — Recreate-fall behoben.
-> - **Kontext-Regeln-Panel** jetzt wie die anderen Panels standardmäßig
->   versteckt (Button „Regeln“).
-> - **Log-Panel-Fix:** uvicorn-Output jetzt zusätzlich in
->   `/tmp/schorschisdvr-app.log` (Tee-Entry-Point, 20-MB-Cap) — das Panel
->   zeigte sonst „kein Log“ (Commit 4ff0253).
-> - **Speicher-Aufräumen-Fix:** `cleanup()` sah nur `events/`, nicht
->   `buffer/` (Rolling, 14,68 GB, ohne Alters-Retention) → „Jetzt
->   aufräumen“ räumte nix auf. Neu: `buffer_max_age_days` (Default 7),
->   Buffer-Statistik + Policy-Feld in der UI; erster Lauf: 23.989
->   Segments / 7,24 GB weg (inaktive Kameras) (Commit 6c7416c).
+> **Neu (24.11. — .61-Bekämpfung + Features):**
+> - **Transport-Auto-Fallback (UDP↔TCP)** im Recorder: `start_rolling`
+>   verifiziert jetzt den konfigurierten Transport (12 s: Prozess lebt
+>   + 1. Segment), Fehlschlag → nächster Transport; Gewinner wird per
+>   `on_transport_change` in `cam.rtsp_transport` + config.json
+>   persistiert (Motion/KI/MJPEG ziehen automatisch mit). E2E: UDP-
+>   zuerst → Fallback 14,5 s (tcp gewonnen, Callback); TCP-zuerst →
+>   2,5 s direkt. Damit ist die .61 gegen ihre Post-Reboot-Transport-
+>   Zicken gefeit (Commit 146e9c6).
+> - **.61-Fall (24.11. ~02:00):** Zwei Cutover-Blindstellen gefixt:
+>   1. `save_config()`: `os.replace()` auf `config.json` schlägt EBUSY
+>      fehl (Datei-Bind-Mount = kein Rename auf Mount-Punkt) → jeder
+>      Config-Write crashte NACH der In-Memory-Änderung (Delete
+>      unsichtbar, Discovery lieferte nie). Fix: EBUSY-Fallback mit
+>      In-place-Write + `truncate()` (ohne Truncate: Alt-Rest →
+>      korruptes JSON, passierte und wurde repariert).
+>   2. Token-Datei `.glynav.env` war nach dem Cutover nicht im
+>      Container → ONVIF-Adopt/Token-Refresh blind. Fix: Bind-Mount
+>      `creds/.glynav.env:/root/.glynav.env:ro`. (Commit 997e034)
+>   Danach: .61 per `onvif/adopt` korrekt wieder übernommen (die
+>   richtige Methode — Token-Kameras finden die Standard-Stream-Pfad-
+>   Suche naturgemäß nicht).
+> - **Timeline DVR-Modus** (Mike: „clipmodus - dvrmodus umschaltbar"): der
+>   alte DVR-Toggle lud nur das 60 s-HLS-Live-Fenster. Neu: das
+>   KOMPLETTE Rolling-Buffer (7–15 min) als seekbare VOD (ENDLIST-
+>   Playlist, Scrubber, Playhead-Wall-Clock, Timeline-Stundenklick
+>   seekt). Commits a943914.
+> - **REST-API-Doku** (`API.md`, 84/84 Endpoints in 16 Gruppen) +
+>   Generator aus dem Live-OpenAPI-Schema (`standalone/gen_api_docs.py`)
+>   — driftet nie vom Code ab. Commits 2745ef2/5032001.
+> - **Log-Panel:** Auto-Aktualisierung ein-/ausschaltbar (Checkbox) +
+>   Intervall wählbar (1/2/5/10/30 s), Persistenz in localStorage
+>   (Commit 94557b8).
+>
+> **Nachtrag (23.11. abend, nach dem Roadmap-Snapshot):**
+> - **"Jetzt aufräumen" = harter Purge** (Commit 831efa7): Mike — der
+>   Button soll alle UNGESCHÜTZTEN Aufnahmen löschen, nicht nur den
+>   Policy-Überschuss. Neu: `POST /api/storage/cleanup` → `purge()`
+>   (alle ungeschützten Events + gesamter Rolling-Buffer, LOCK bleibt);
+>   der Policy-basierte Cleanup läuft nur noch im Auto-Loop (5 min).
+>   Erster echter Lauf: 210 Events + 7,44 GB Buffer = 10,59 GB frei.
+>   Nebensächlicher Bug: `Path.unlink(missing_ok=True)` gibt immer
+>   `None` zurück (nicht als Truth-Value verwenden) → Buffer-Zähler
+>   hatte nie gezählt.
+> - **Root-`docker-compose.yml`** (Commit d35dd5a): `include` auf
+>   `standalone/docker-compose.yml` — Deploy geht direkt aus dem
+>   Projekt-Root. Standalone-Compose auf Cutover-Stand aktualisiert.
 >
 > **Historische Standzeilen (vor 23.11.)** stehen weiter unten;
 > die 16.11.-Übersicht (KI-Dauerbetrieb, Kamera-Dialog, Credentials) bleibt
-> referenzierbar, ist aber überholt durch die Abschnitte ab 19.–23.11.
+> referenzierbar, ist aber überholt durch die Abschnitte ab 19.–24.11.
 
 > **Neu (16.11. abends):**
 > - **KI-Dauerbetrieb gelöst:** `ki_fps`-Parameter (ffmpeg fps-Filter vor
@@ -1145,6 +1177,28 @@ Reihenfolge = mein Vorschlag nach Nutzen/Aufwand. _(Stand 23.11.: Abhängigkeite
    erhalten, das Recreate-Risiko ist durch den A0-Entkopplung weg, und
    das Image `schorschisdvr:local` ist der Disaster-Recovery-Baustein
    (Rebuild aus `standalone/Dockerfile` in ~2 min).
+
+8. **Kamera-Rückkehr-Restart** (24.11., aus der .61-/LAN-Ausfall-
+   Erfahrung) — der Autostart läuft nur beim Container-Boot; wenn 'ne
+   Kamera nach einer Abschalt-/Offline-Phase **zurückkommt**, startet der
+   Recorder/Motion/KI **nicht** automatisch. Der Reachability-Watchdog
+   sieht den Online-Übergang (offline→online) aber schon — die
+   Verdrahtungsstelle wäre: bei `reachable`-Kante `record/rolling` +
+   `motion` + `ki` (bzw. die konfigurierten) neu triggern. Saubere,
+   kleine Erweiterung.
+
+9. **KI-Slot-Priorität** (24.11., nach dem Neustart) — bei
+   `KI_MAX_CONCURRENT=2` und 3 KI-Kameras verdrängt das System bei einem
+   Start die **letztgestartete** (FIFO-Drang), und wer nach einem
+   Container-Restart die 2 Slots bekommt, ist unbestimmt. Optionen:
+   (a) `KI_MAX_CONCURRENT=3` auf der 4-Kern-Box (messen, wie viel Last),
+   oder (b) eine **Prioritätsliste** pro Kamera (wer bekommt bei Knappheit
+   den Slot — z. B. Balkon .61 > Flur .59 > O-KAM .55).
+
+10. **Container-Zeitzone** (24.11., Kosmetik) — der DVR-Container läuft
+    in **UTC**, die Log-Timestamps sind also MEZ minus 1h. Nichts kaputt,
+    nur verwirrend im Log-Panel. Fix: `TZ=Europe/Berlin` in der Compose
+    (oder die App auf explizite lokale Zeit umstellen).
 
 ---
 
