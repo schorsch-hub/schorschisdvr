@@ -147,7 +147,7 @@ def main():
              "Hinzufügen frei wählbar (ONVIF-Discovery slugt die IP).")
     L.append("- Zeiten: **Epoche in Sekunden** (lokal, `time.time()`), außer "
              "angeschrieben. `meta.json`-Feld `started_at` = Epoche.")
-    L.append("- Long-Running-Jobs (ONVIF-Scan, Zeitorf) liefern sofort `job_id` "
+    L.append("- Long-Running-Jobs (ONVIF-Scan, Zeitorf-Export) liefern sofort `job_id` "
              "zurück, Status über `GET .../status?job_id=...`.")
     L.append("")
     L.append("---")

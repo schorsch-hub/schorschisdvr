@@ -1,6 +1,6 @@
 # SchorschisDVR — REST-API
 
-> **Version:** 0.1.0 · **Generiert:** 2026-11-24 01:35 UTC  
+> **Version:** 0.1.0 · **Generiert:** 2026-11-24 01:36 UTC  
 > **Grundlage:** Live-OpenAPI-Schema von `http://192.168.178.116:8091/openapi.json` (78 Endpoints, automatisch von FastAPI).  
 > **Neu generieren:** `python3 standalone/gen_api_docs.py --base-url http://192.168.178.116:8091 --out API.md` — die Doku driftet nie vom Code ab, weil sie aus dem Schema gebaut wird.
 
@@ -11,7 +11,7 @@
 **Konventionen:**
 - Kamera-Identifikation: `cam_id` (z. B. `fuzo`, `onvif_192_168_178_61`). Auswahl in der UI = `state.selected`; in der API immer der erste Pfad-Parameter unter `/api/cameras/{cam_id}`. Die ID ist bei Hinzufügen frei wählbar (ONVIF-Discovery slugt die IP).
 - Zeiten: **Epoche in Sekunden** (lokal, `time.time()`), außer angeschrieben. `meta.json`-Feld `started_at` = Epoche.
-- Long-Running-Jobs (ONVIF-Scan, Zeitorf) liefern sofort `job_id` zurück, Status über `GET .../status?job_id=...`.
+- Long-Running-Jobs (ONVIF-Scan, Zeitorf-Export) liefern sofort `job_id` zurück, Status über `GET .../status?job_id=...`.
 
 ---
 
