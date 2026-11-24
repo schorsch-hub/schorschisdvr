@@ -597,6 +597,35 @@ h2:not(:first-child) { margin-top: 20px; }
 .disc-check.ok { color: var(--ok); border-color: var(--ok); }
 .disc-check.err { color: var(--err); border-color: var(--err); }
 
+/* User/Pass-Dialog in der Device-Zeile, bei „RTSP prüfen" (24.11.) —
+   nimmt durch flex-wrap die ganze Breite ein. */
+.disc-credbox {
+  flex: 1 1 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  padding: 6px 8px;
+  background: var(--bg, #0a0d12);
+  border: 1px solid var(--accent, #2a6);
+  border-radius: 6px;
+}
+.disc-credbox input {
+  padding: 4px 8px;
+  font-size: 11px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+}
+.disc-credbox .cred-u { width: 160px; }
+.disc-credbox .cred-p { width: 140px; }
+.disc-credbox button {
+  padding: 4px 10px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
 .add-form input {
   background: var(--bg);
   border: 1px solid var(--border);

@@ -1515,7 +1515,66 @@ function discRender(devs) {
     const checkBtn = row.querySelector(".disc-check");
     const adoptBtn = row.querySelector(".disc-adopt");
 
-    checkBtn.onclick = async () => {
+    // --- User/Pass-Dialog beim "RTSP prüfen" (24.11., Mike) ---
+    // Der Check braucht die Kamera-Auth — vorher kamen die Creds aus den
+    // globalen Scan-Feldern oben (unübersichtlich: welche Kamera bekommt
+    // welche Creds?). Jetzt: Klick → Inline-Dialog in der Zeile, vorbefüllt
+    // aus den globalen Feldern, Ergebnis gehört ZU dieser Kamera
+    // (d._user/d._pass) und fließt auch ins "Übernehmen" ein.
+    function showCredPrompt(onDone) {
+      if (row.querySelector(".disc-credbox")) return;   // schon offen
+      const box = document.createElement("div");
+      box.className = "disc-credbox";
+      box.innerHTML = `
+        <span class="muted small">Zugang für ${discEscape(d.ip)}:</span>
+        <input type="text" class="cred-u" placeholder="User (leer = ohne Auth)" autocomplete="off">
+        <input type="password" class="cred-p" placeholder="Passwort" autocomplete="new-password">
+        <button type="button" class="cred-ok">Prüfen</button>
+        <button type="button" class="cred-cancel muted">Abbrechen</button>`;
+      const uIn = box.querySelector(".cred-u");
+      const pIn = box.querySelector(".cred-p");
+      // Vorbefüllung: zuletzt für diese Kamera eingegebene Creds;
+      // wenn's die noch nicht gibt, die globalen Scan-Felder.
+      const hasCamCreds = d._user != null || d._pass != null;
+      uIn.value = hasCamCreds
+        ? (d._user != null ? d._user : "")
+        : ($("disc-user").value || "").trim();
+      pIn.value = hasCamCreds
+        ? (d._pass != null ? d._pass : "")
+        : ($("disc-pass") ? $("disc-pass").value : "");
+      uIn.focus();
+      const close = () => box.remove();
+      box.querySelector(".cred-cancel").onclick = close;
+      box.querySelector(".cred-ok").onclick = () => {
+        const u = uIn.value.trim();
+        d._user = u;
+        d._pass = pIn.value;
+        close();
+        onDone(u, pIn.value);
+      };
+      [uIn, pIn].forEach(inp => inp.onkeydown = (ev) => {
+        if (ev.key === "Enter") box.querySelector(".cred-ok").click();
+      });
+      row.appendChild(box);
+    }
+
+    checkBtn.onclick = () => showCredPrompt((cu, cp) => doCheck(cu, cp));
+
+    // User:Pass in eine URL einbauen (24.11.) — ONVIF-Stream-URIs kommen
+    // OHNE Auth, aber RTSP verlangt sie. Idempotent: URL hat schon
+    // userinfo (z.B. vom Pfad-Check) → unverändert.
+    function injectAuth(u, cu, cp) {
+      if (!cu || !u) return u;
+      try {
+        const p = new URL(u);
+        if (p.username) return u;
+        p.username = cu;
+        if (cp) p.password = cp;
+        return p.toString();
+      } catch { return u; }
+    }
+
+    async function doCheck(cu, cp) {
       checkBtn.disabled = true;
       adoptBtn.disabled = true;
       try {
@@ -1523,11 +1582,9 @@ function discRender(devs) {
           // Keine ONVIF-URL → Kandidaten echt prüfen (parallel, ~6s)
           checkBtn.textContent = "sucht Pfad…";
           const probeBody = { ip: d.ip };
-          // Eingebene Creds auch hier mitgeben (16.11.) — sonst ratet der
-          // Pfad-Check ohne Auth und verliert gegen Kameras mit Passwort.
-          const du = ($("disc-user").value || "").trim();
-          const dp = $("disc-pass").value || "";
-          if (du) { probeBody.user = du; probeBody.password = dp; }
+          // Creds aus dem Prüf-Dialog (24.11.) — ohne Auth verliert der
+          // Pfad-Check gegen Kameras mit Passwort.
+          if (cu) { probeBody.user = cu; probeBody.password = cp || ""; }
           const r = await api("POST", "/api/onvif/probe-paths",
                              probeBody);
           const treffer = (r && r.candidates) || [];
@@ -1554,9 +1611,12 @@ function discRender(devs) {
         } else {
           checkBtn.textContent = "prüft…";
         }
-        // URL bekannt (ONVIF oder geraten) → echt verifizieren
+        // URL bekannt (ONVIF oder geraten) → echt verifizieren.
+        // Auth einbauen, falls der Check-Dialog welche liefert (24.11.) —
+        // sonst schiebt die Kamera mit Passwort den unauthifizierten
+        // ffprobe-Request runter und der Check zeigt "tot".
         const v = await api("POST", "/api/onvif/verify",
-                           { rtsp_url: url });
+                           { rtsp_url: injectAuth(url, cu, cp) });
         checkBtn.textContent = v.ok ? "läuft ✅" : "tot ❌";
         checkBtn.className = "disc-check " + (v.ok ? "ok" : "err");
         checkBtn.title = v.ok ? (v.stream || "") : (v.why || "");
@@ -1585,13 +1645,15 @@ function discRender(devs) {
         await api("POST", "/api/onvif/adopt", {
           ip: d.ip, port: d.port, name,
           rtsp_url: url,
-          // Eingegebene Creds durchreichen (16.11.): überschreiben den
-          // Datei-Fallback — wichtig, wenn sich Zugangsdaten geändert
-          // haben. Leer = Server nutzt gespeicherte .61-Creds.
-          ...(($("disc-user").value || "").trim()
-            ? { username: $("disc-user").value.trim(),
-                password: $("disc-pass").value || "" }
-            : {}),
+          // Zugangsdaten für diese Kamera (24.11.): die aus dem
+          // RTSP-Prüf-Dialog (d._user/d._pass) haben Vorrang — sie
+          // gehören zu genau dieser Kamera. Fallback: globale Scan-Felder.
+          ...((d._user != null && d._user)
+            ? { username: d._user, password: d._pass || "" }
+            : (($("disc-user").value || "").trim()
+              ? { username: $("disc-user").value.trim(),
+                  password: $("disc-pass").value || "" }
+              : {})),
         });
         await refresh();
         if (typeof closePanelModal === "function") {
