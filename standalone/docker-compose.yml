@@ -46,17 +46,15 @@ services:
       - ${DVR_DATA_DIR}/config.json:/data/config.json
       - ${DVR_DATA_DIR}/creds:/data/creds
       - ${DVR_DATA_DIR}/models:/app/models
-      # LEGACY-BRIDGE (solange): die Config enthält noch 2 HARDCODETE
-      # Pfade aus der A0-Ära (okam55, .61-glynav) unter
-      # /a0/usr/workdir/schorschisdvr/creds/. Dieselbe reale creds-Dir wird
-      # zusätzlich dort gemountet, damit die UNVERÄNDERTE Config läuft.
-      # Aufräumen, sobald config.json auf CREDS_DIR umgestellt ist.
-      - ${DVR_DATA_DIR}/creds:/a0/usr/workdir/schorschisdvr/creds
-      # Token-Datei der .61 (GLY/NAV) — der ONVIF-Adopt-Fallback (und der
-      # Token-Refresh) liest sie von TOKEN_CRED_FILE (Default
-      # /root/.glynav.env, env-override GLYNAV_CRED_FILE). 24.11.: beim
-      # Cutover nicht mitgemountet → Adopt/Refresh ohne Creds blind.
-      - ${DVR_DATA_DIR}/creds/.glynav.env:/root/.glynav.env:ro
+      # Legacy-Brücken abgerissen (24.11., Mikes GO): Die A0-Ära-Mounts
+      # (creds unter /a0/usr/workdir/... und .glynav.env unter
+      # /root/) sind tot — config.json nutzt nur noch /data/creds/
+      # (alle 4 Kameras mit cred_file, .61/.55 pro Kamera, .59 ohne
+      # Auth, fuzo P2P) und kein Code liest /a0/-Pfade mehr. Die echten
+      # Dateien (.glynav.env, .okam55.env) bleiben in der creds-Dir als
+      # Dokumentations-/Fallback-Kopie, werden aber nicht mehr gemountet.
+      # Bei Bedarf: GLYNAV_CRED_FILE-Env-Variablen setzen und Mount
+      # wieder hierher (eine Zeile).
       # MediaMTX-Test-Setup (24.11.): Binary (33 MB, NICHT ins Image —
       # es ist vendor-built und wird unabhängig aktualisiert) und die
       # Test-Quellen (Bilder/Video, die teststream-Publisher publishen)
