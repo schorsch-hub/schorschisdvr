@@ -1582,6 +1582,10 @@ function discRender(devs) {
           // Keine ONVIF-URL → Kandidaten echt prüfen (parallel, ~6s)
           checkBtn.textContent = "sucht Pfad…";
           const probeBody = { ip: d.ip };
+          // ONVIF-Port aus dem Scan (24.11.): ermöglicht den ONVIF-Erst-
+          // Pfad — liefert bei exotischen Kameras (.55: RTSP auf :10554)
+          // die echte Stream-URL, die die Pfad-Ratei nie finden würde.
+          if (d.port) probeBody.port = d.port;
           // Creds aus dem Prüf-Dialog (24.11.) — ohne Auth verliert der
           // Pfad-Check gegen Kameras mit Passwort.
           if (cu) { probeBody.user = cu; probeBody.password = cp || ""; }

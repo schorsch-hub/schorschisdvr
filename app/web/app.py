@@ -2088,6 +2088,19 @@ def _rtsp_candidates(ip: str, user: Optional[str] = None,
     return [f"rtsp://{a}{ip}:554{p}" for a in auths for p in RTSP_PATH_CANDIDATES]
 
 
+def _url_with_auth(url: str, user: str, passwd: str) -> str:
+    """Temporäre URL mit Credentials für die Verifikation (24.11.).
+
+    Die SAUBERE URL (ohne userinfo) bleibt in der Config — hier wird die
+    Auth nur für den ffprobe-Test injiziert, analog injectAuth() im
+    Frontend. URL mit vorhandenem Userinfo (z.B. vom Pfad-Check) wird
+    unverändert zurückgegeben.
+    """
+    if not user or "@" in url:
+        return url
+    return url.replace("rtsp://", f"rtsp://{user}:{passwd or ''}@", 1)
+
+
 @app.post("/api/onvif/probe-paths")
 async def onvif_probe_paths(payload: dict):
     """RTSP-Pfad einer Kamera raten — Kandidaten echt per ffprobe prüfen.
@@ -2102,6 +2115,38 @@ async def onvif_probe_paths(payload: dict):
         raise HTTPException(400, "ip fehlt")
     user = payload.get("user")
     passwd = payload.get("password")
+    onvif_port = payload.get("port")   # ONVIF-Port aus dem Scan (z.B. 10080)
+
+    # ONVIF-Erst (24.11., .55-Fall): War das Gerät im Scan per ONVIF
+    # identifiziert und liefert die UI Credentials, gibt GetStreamUri die
+    # ECHTE URL — mit exotischen RTSP-Ports und Vendor-Pfaden, die die
+    # Brute-Force-Matrix nie raten kann. Die O-KAM .55 streamt z.B. auf
+    # :10554/tcp/av0_0 (nicht :554, nicht matrix-typisch) — nur ONVIF
+    # kennt die Adresse. Nur wenn ONVIF leer bleibt, läuft die Pfad-Ratei.
+    # Budget 15s: identifiziert sich die Kamera nicht zügig, fällt die UI
+    # auf die Brute-Force zurück statt zu hängen.
+    if user and passwd and onvif_port:
+        try:
+            from camera.onvif_scan import identify, _sanitize_for_log
+            info = await asyncio.wait_for(
+                identify(ip, int(onvif_port), user, passwd), timeout=15)
+            if info.stream_uri:
+                v = await _verify_rtsp(
+                    _url_with_auth(info.stream_uri, user, passwd or ""))
+                if v.get("ok"):
+                    return {"ok": True, "versucht": 1, "kandidaten": 1,
+                            "via": "onvif",
+                            "candidates": [{"rtsp_url": info.stream_uri,
+                                            "stream": v.get("stream", "")}]}
+                logger.warning(
+                    "probe-paths %s: ONVIF-URI %s verifiziert nicht: %s",
+                    ip, _sanitize_for_log(info.stream_uri), v.get("why"))
+        except asyncio.TimeoutError:
+            logger.warning("probe-paths %s: ONVIF-Identifizierung >15s — "
+                           "Fallback auf Pfad-Suche", ip)
+        except Exception as exc:
+            logger.warning("probe-paths %s: ONVIF-Erst fehlgeschlagen: %s: %s",
+                           ip, type(exc).__name__, exc)
 
     urls = _rtsp_candidates(ip, user, passwd)
     gefunden: List[dict] = []
