@@ -1614,6 +1614,11 @@ button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err)
   border-radius: 16px;
 }
 
+/* 25.11.: Preset-Anfahr-Feedback. "✓ angefahren" = ok,
+   "⚠ (0,0)" = Kamera speicherte die Position nicht (Firmware). */
+.ptz-preset-btn.ptz-preset-ok   { color: var(--ok, #4caf50); border-color: var(--ok, #4caf50); }
+.ptz-preset-btn.ptz-preset-warn { color: var(--warn, #ff9800); border-color: var(--warn, #ff9800); }
+
 .ptz-save-preset {
   display: flex;
   gap: 8px;

@@ -2852,9 +2852,32 @@ async function ptzLoadPresets() {
       const b = document.createElement("button");
       b.className = "ptz-preset-btn";
       b.textContent = p.name || p.token;
+      // 25.11.: Die .59 speichert ALLE Presets mit PanTilt (0.0,0.0) —
+      // die Firmware beharrt die echte Position in GenericSpace nicht.
+      // GotoPreset fährt dann immer nach "Home" und nicht zu einer
+      // tatsächlich gespeicherten Position. Warnen, statt den Nutzer
+      // annehmen zu lassen, es hätte geklappt.
+      const noPos = (p.x === 0 && p.y === 0);
+      if (noPos) {
+        b.title = `Preset „${p.name || p.token}“ — ACHTUNG: Die Kamera`
+          + ` merkt sich die Position als (0.0,0.0) (Firmware-Beschränkung).`
+          + ` Anfahren führt daher nicht zu einer echten gespeicherten`
+          + ` Position, sondern zurück zum Startpunkt.`;
+      }
       b.onclick = async () => {
-        await api("POST",
-          `/api/cameras/${state.selected}/ptz/goto/${p.token}`);
+        const old = b.textContent;
+        b.textContent = "▶ fahre an…";
+        b.disabled = true;
+        try {
+          const r = await api("POST",
+            `/api/cameras/${state.selected}/ptz/goto/${p.token}`);
+          b.textContent = noPos ? "⚠ (0,0)" : "✓ angefahren";
+          b.classList.add(noPos ? "ptz-preset-warn" : "ptz-preset-ok");
+        } catch (e) {
+          b.textContent = "✗ Fehler";
+        }
+        setTimeout(() => { b.textContent = old; b.disabled = false;
+          b.classList.remove("ptz-preset-warn", "ptz-preset-ok"); }, 1800);
       };
       box.appendChild(b);
     }

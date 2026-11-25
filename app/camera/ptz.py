@@ -402,8 +402,18 @@ class PtzController:
             m = re.search(r"<[^>]*Name[^>]*>([^<]{1,40})", inner)
             if m:
                 name = m.group(1).strip()
+            # PTZPosition mitliefern (25.11.): die .59 meldet für ALLE
+            # Presets (0.0, 0.0) — die Firmware speichert die echte
+            # Position nicht in GenericSpace. Die UI kann daraus eine
+            # Warnung ableiten (GotoPreset fährt dann immer nach Home).
+            pos = {"x": None, "y": None}
+            m = re.search(
+                r"<tt:PanTilt x=\"([\d.-]+)\" y=\"([\d.-]+)\"", inner)
+            if m:
+                pos = {"x": float(m.group(1)), "y": float(m.group(2))}
             if tok:
-                presets.append({"token": tok, "name": name or tok})
+                presets.append({"token": tok, "name": name or tok,
+                                **pos})
         return presets
 
     def goto_preset(self, token: str) -> bool:
