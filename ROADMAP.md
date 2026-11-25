@@ -1769,3 +1769,64 @@ Ablauf + Verifikation: `standalone/CUTOVER-LOG.md` (durchgeführt 23.11. ~01:00�
       (Parallelphase) aufräumen — Kosmetik, kein Risiko
 - [x] A0-Image auf v2.16 neu committet (20261123) + Compose-Punkt —
       Recreate-Rückfall auf v2.14 damit behoben
+
+## 📌 Offen: SchorschisDVR auf GitHub veröffentlichen (25.11., Mikes GO)
+
+_Ziel: öffentliches GitHub-Repo — sauber, sicher, für andere installierbar._
+_Datum: 2026-11-25. Stand: Repo-Inventur gemacht, Secrets-Scan gelaufen,
+install/uninstall geschrieben. PUSH passiert erst, wenn alle Punkte grün sind._
+
+### ✅ Erledigt: Install-/Uninstall-Routinen (25.11.)
+
+- `install.sh` (Repo-Root): **native Installation ohne Docker** —
+  `/opt/schorschisdvr` (venv + App), `/var/lib/schorschisdvr` (Daten),
+  systemd-Service `schorschisdvr`, Port 8091 (default), Health-Check
+  mit Rollback-Hinweis. Flags: `--port`, `--prefix`, `--data`, `--dry-run`.
+  Vorab-Checks: root, python3 ≥3.10, ffmpeg/ffprobe, Port frei.
+  Env-Laufzeitwerte nach `/etc/schorschisdvr.env` (600) — die App liest
+  dieselben Variablen wie der Container (CONFIG_PATH/RECORDINGS_DIR/…).
+- `uninstall.sh`: Service stoppen + deaktivieren, Unit + Env + App weg.
+  **Daten bleiben per Default** (Aufnahmen/config/Creds), `--purge` mit
+  Bestätigung. Idempotent (keine Installation → "nichts zu tun").
+- Docker bleibt der empfohlene Weg (`docker compose up -d`); native
+  Install ist für Docker-freie Hosts und die öffentliche Verifizierung.
+
+### 🔴 Pflicht vor dem Push (Secrets/IPs)
+
+- [ ] `ROADMAP.md` Zeile ~358: echter `.61`-Username als Default
+      (`ohZ1AvMX`) → Platzhalter. (Einziger Creds-Bruchstück-Treffer im Scan.)
+- [ ] `standalone/.env` ist **getrackt** und NICHT in `.gitignore` —
+      aktuell harmlos (Ports/Pfade), aber: nur `.env.example` tracken,
+      `.env` ignorieren. Ein Home-Pfad drin.
+- [ ] LAN-IPs `192.168.178.x` aus API.md, ROADMAP, Doku, Dockerfile-
+      Kommentaren → Beispiel-IPs (`10.0.0.x`). Kein Risiko, aber sauber.
+- [ ] `rea-evidence/` (de-kompilierte APK-Klassen, V380-IP) aus dem
+      Public-Repo raushalten (`.gitignore` + `git rm --cached`).
+- [ ] `memory/` (Repo-Root) ist persönliche Notiz, nicht Projekt — raus.
+
+### 🟡 Repo aufwerten (GitHub-Erwartung)
+
+- [ ] `README.md` fehlt komplett: Was/Features, Screenshot aus `shots/`,
+      Quickstart (Docker + native Install), API-Verweis (`API.md`),
+      Install-/Uninstall-Doku (Flag-Referenz aus den Scripts).
+- [ ] `LICENSE` — decide (empfohlen: MIT). Ohne Lizenz = all rights reserved.
+- [ ] `shots/`: 2-3 gute Screenshots nach `docs/screenshots/` bewegen,
+      Rest ignorieren. Test-Bilder (kitest_*.jpg) bleiben ignoriert.
+- [ ] Commit-Historie: 184 Dev-Commits mit deutschen Debug-Nachrichten.
+      Empfehlung: **frisches Public-Repo** mit clean Initial-Commit,
+      Dev-Historie privat lassen. Git-Autor dann auf Mike/GitHub umstellen.
+
+### 🟢 Der Push
+
+- [ ] GitHub-Repo anlegen (public), `git remote add origin`, `git push`.
+- [ ] `gh`/GitHub-Identity-Check (falls Creds hier verknüpft → Push von hier).
+- [ ] `API.md` als Doku-Verweis im README (ist schon da, 21 KB).
+- [ ] Optional: GitHub-Actions Smoke-Test (docker compose build + health).
+
+### Abgrenzung
+
+- **Native Install ≠ Docker-Pfade:** `deploy.sh`/`ensure-supervisor.sh`
+  bleiben A0-Container-Tooling und gehöreN nicht ins Public-Repo
+  (oder: klar als "werkzeug-intern" kennzeichnen/raus).
+- **KI-Modell-Dateien:** `/models`-Mount bleibt leer im Repo (Modelle
+  werden runtergeladen/gebunden — Größe), README erklärt das.
