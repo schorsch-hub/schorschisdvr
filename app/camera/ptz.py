@@ -384,14 +384,22 @@ class PtzController:
         if st != 200:
             return []
         presets = []
-        for block in re.findall(r"<tptz:Preset[^>]*>(.*?)</tptz:Preset>",
-                                body, re.S):
+        # 25.11.-Fix: Der Token liegt im OPENING-TAG als Attribut
+        # (<tptz:Preset token="PRESET_0">), die Kamera BEANTWORTET
+        # GetPresets korrekt und speichert — aber der alte Regex hat
+        # nur den inneren Content erfasst (die Kamera-Attribute wurden
+        # vom findall-Muster consumed) und nach dem Token IM Content
+        # gesucht → nie gefunden → UI zeigte immer "(leer)" und
+        # SetPreset lieferte nie einen Token zurück. Die Kamera
+        # .59 speicherte die ganze Zeit; wir konnten's nur nicht lesen.
+        for attrs, inner in re.findall(
+                r"<tptz:Preset\b([^>]*)>(.*?)</tptz:Preset>", body, re.S):
             tok = None
             name = None
-            m = re.search(r'token="([^"]{1,40})"', block)
+            m = re.search(r'token="([^"]{1,40})"', attrs)
             if m:
                 tok = m.group(1)
-            m = re.search(r"<[^>]*Name[^>]*>([^<]{1,40})", block)
+            m = re.search(r"<[^>]*Name[^>]*>([^<]{1,40})", inner)
             if m:
                 name = m.group(1).strip()
             if tok:
@@ -419,8 +427,27 @@ class PtzController:
         st, resp = self._soap(self._ptz_service_path, body, 8.0)
         if st != 200:
             return None
-        m = re.search(r'token="([^"]{1,40})"', resp or "")
+        # 25.11.-Fix: Die .59 liefert den neuen Token als ELEMENT-CONTENT
+        # (<tptz:PresetToken>PRESET_3</tptz:PresetToken>), nicht als
+        # Attribut — der alte Regex fand ihn nie → None trotz Status 200.
+        m = re.search(r"<tptz:PresetToken>([^<]{1,40})</tptz:PresetToken>",
+                      resp or "")
         return m.group(1) if m else None
+
+    def remove_preset(self, token: str) -> bool:
+        """Preset löschen. ProfileToken ist Pflicht (25.11.): ohne ihn
+        antwortet die .59 mit 400 Bad Request."""
+        body = (
+            "<tptz:RemovePreset>"
+            f"<tptz:ProfileToken>{self.profile_token}</tptz:ProfileToken>"
+            f"<tptz:PresetToken>{token}</tptz:PresetToken>"
+            "</tptz:RemovePreset>"
+        )
+        st, resp = self._soap(self._ptz_service_path, body, 8.0)
+        ok = st == 200
+        if not ok:
+            self.last_error = f"RemovePreset {token}: HTTP {st}"
+        return ok
 
 
 def parse_rtsp_url(url: str) -> Optional[str]:
