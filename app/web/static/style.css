@@ -1324,6 +1324,12 @@ button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err)
 
 #panel-backdrop.on { display: block; }
 
+/* 26.11., Mikes Wunsch: Add-Panel 10% breiter als die übrigen Modals
+   (720px -> 792px) — die neuen Port-Felder brauchen die Zeile. */
+.panel-modal.open.add-panel {
+  width: min(792px, calc(100vw - 32px));
+}
+
 /* Button-Leiste und Backdrop-Interaktion: Leiste liegt über dem
    Backdrop, damit Buttons auch bei offenem Modal funktionieren. */
 .panel-bar {
