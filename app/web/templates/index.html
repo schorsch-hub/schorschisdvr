@@ -40,6 +40,13 @@
         <button id="btn-delete" disabled class="danger">Löschen</button>
       </div>
     </div>
+    <!-- Audio-Waveform (26.11., Mikes Wunsch): Tonspur-Visualisierung
+         zwischen Bild und Button-Leiste. Canvas statt <audio>-Element —
+         zeichnet Pegel/Verlauf live aus demselben AnalyserNode, an dem
+         auch die Wiedergabe hängt. Versteckt (display:none), bis Ton
+         läuft — ein toter Streifen unter einem stummen Bild wäre Platz-
+         verschwendung. -->
+    <canvas id="audio-viz" class="audio-viz" height="48" style="display:none"></canvas>
     <div class="stage" id="stage">
       <img id="mjpeg" alt="Kein Stream aktiv" style="display:none">
       <video id="hls" playsinline muted controls style="display:none; width:100%; height:100%; object-fit:contain"></video>
@@ -1001,6 +1008,7 @@ function stopView() {
   // Ton der alten Kamera beim Kamerawechsel/Stop weiter — und der Server
   // hält den ffmpeg für einen Client, den es nicht mehr gibt.
   if (typeof audioStop === "function") audioStop();
+  if (typeof audioVizStop === "function") audioVizStop();
   if (typeof audioEnableBtn === "function") {
     audioOn = false;
     audioEnableBtn(false);
@@ -1060,7 +1068,10 @@ function audioEnable(hasAudio) {
 // dem Format. Der Browser braucht dafür KEINE Decoder-Bibliothek
 // (Web Audio API nimmt s16le direkt).
 const audioState = {
-  ws: null, ctx: null, gain: null, want: false, fmt: null,
+  ws: null, ctx: null, gain: null, analyser: null,
+  want: false, fmt: null,
+  vizRaf: null,            // requestAnimationFrame-Handle der Waveform
+  vizData: null,           // Float32Array-Puffer für getTimeDomainData
 };
 
 function audioWsUrl() {
@@ -1082,7 +1093,14 @@ async function audioStart() {
   if (!audioState.ctx) {
     audioState.ctx = new AudioCtx({ sampleRate: 48000 });
     audioState.gain = audioState.ctx.createGain();
+    // AnalyserNode (26.11., Mikes Wunsch): hängt parallel zur Wiedergabe
+    // und liefert Zeit-/Frequenzdaten für die Waveform-Visualisierung.
+    // fftSize 2048 = 2048 Samples Fenster (~42ms bei 48k) — fein genug
+    // für eine glatte Kurve, leicht genug für 60fps.
+    audioState.analyser = audioState.ctx.createAnalyser();
+    audioState.analyser.fftSize = 2048;
     audioState.gain.connect(audioState.ctx.destination);
+    audioState.gain.connect(audioState.analyser);
   }
   // Laufende Vergangenheit abbrechen (Kamerawechsel).
   audioStop();
@@ -1132,11 +1150,77 @@ function audioStop() {
   }
 }
 
+// --- Waveform-Zeichnen (26.11., Mikes Wunsch) -------------------------
+// Zeichnet die Tonspur unter dem Live-Bild: Zeitbereich (Oszilloskop-Look)
+// aus dem AnalyserNode, der parallel zur Wiedergabe hängt. Läuft nur, wenn
+// Ton an ist (rAF-Loop wird gestoppt, Canvas versteckt) — ein toter
+// Streifen unter einem stummen Bild wäre Platzverschwendung.
+function audioVizStart() {
+  const cv = $("audio-viz");
+  if (!cv || !audioState.analyser) return;
+  cv.style.display = "block";
+  audioState.vizData = new Float32Array(audioState.analyser.fftSize);
+  const g2d = cv.getContext("2d");
+
+  const draw = () => {
+    audioState.vizRaf = requestAnimationFrame(draw);
+    // Canvas-Breite an Layout anpassen (devicePixelRatio-scharf)
+    const dpr = window.devicePixelRatio || 1;
+    const w = cv.clientWidth, h = cv.clientHeight;
+    if (cv.width !== w * dpr || cv.height !== h * dpr) {
+      cv.width = w * dpr; cv.height = h * dpr;
+    }
+    g2d.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g2d.clearRect(0, 0, w, h);
+
+    // Pegel holen (Zeitbereich)
+    audioState.analyser.getFloatTimeDomainData(audioState.vizData);
+    const data = audioState.vizData;
+    const n = data.length;
+
+    // Mittellinie
+    g2d.strokeStyle = "rgba(255,255,255,.15)";
+    g2d.beginPath(); g2d.moveTo(0, h/2); g2d.lineTo(w, h/2); g2d.stroke();
+
+    // Waveform: 1 Pixel-Spalte pro Sample-Fenster (n → w downsamplen)
+    g2d.strokeStyle = getComputedStyle(document.documentElement)
+      .getPropertyValue("--accent") || "#00b4d8";
+    g2d.lineWidth = 1.5;
+    g2d.beginPath();
+    const schritt = n / w;
+    for (let x = 0; x < w; x++) {
+      const i = Math.floor(x * schritt);
+      const y = h/2 - data[i] * (h/2 - 2);
+      x === 0 ? g2d.moveTo(x, y) : g2d.lineTo(x, y);
+    }
+    g2d.stroke();
+
+    // Pegel-Balken (RMS) als dezenter Hintergrund
+    let sum = 0;
+    for (let i = 0; i < n; i++) sum += data[i]*data[i];
+    const rms = Math.sqrt(sum / n);
+    g2d.fillStyle = "rgba(0,180,216,.10)";
+    g2d.fillRect(0, h/2 - rms*(h/2-2), w, rms*(h-4));
+  };
+  audioState.vizRaf = requestAnimationFrame(draw);
+}
+
+function audioVizStop() {
+  if (audioState.vizRaf) {
+    cancelAnimationFrame(audioState.vizRaf);
+    audioState.vizRaf = null;
+  }
+  const cv = $("audio-viz");
+  if (cv) cv.style.display = "none";
+}
+
 function audioEnableBtn(on) {
   audioOn = on;
   const btn = $("btn-audio-on");
   if (!btn) return;
   btn.textContent = on ? "🔊" : "🔇";
+  // Waveform koppeln (26.11.): an = zeichnen, aus = stoppen + verstecken
+  on ? audioVizStart() : audioVizStop();
   if (audioState.gain && audioState.ctx) {
     const vol = Number($("audio-vol").value || 100) / 100;
     // gain 0 statt ctx.suspend(): suspend würde laufende Blöcke killen und
