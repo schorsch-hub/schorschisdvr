@@ -103,6 +103,10 @@ class Camera:
     # damit stabil. Pro Kamera umschaltbar via 'rtsp_transport' in der
     # Config (".61" läuft seit dem Fund per UDP).
     rtsp_transport: str = "tcp"
+    # ONVIF/PTZ-Port (26.11., Tapo .66): die Tapo hat ONVIF NICHT auf
+    # 8899, sondern auf 2020 — ohne dieses Feld liefe PTZ gegen 8899
+    # und scheiterte still. Optional; Default 8899 (Altbewährt).
+    onvif_port: Optional[int] = None
     # Reachability (20.11.): Online-Badge im Kamera-Menü. Wird vom
     # ReachabilityProber gesetzt (TCP-Ping auf den RTSP-Port alle 60s).
     # None = noch nie geprüft (z. B. kurz nach dem Start).
@@ -395,11 +399,13 @@ class CameraManager:
                    streams: Optional[List[dict]] = None,
                    cred_file: Optional[str] = None,
                    view_width: Optional[int] = None,
-                   view_fps: Optional[float] = None) -> Camera:
+                   view_fps: Optional[float] = None,
+                   onvif_port: Optional[int] = None) -> Camera:
         cam = Camera(id=cam_id, name=name, rtsp_url=rtsp_url,
                      token_ip=token_ip, token_port=token_port,
                      token_cred_file=token_cred_file,
                      rtsp_transport=(rtsp_transport or "tcp").lower(),
+                     onvif_port=onvif_port,
                      enabled=enabled,
                      streams=list(streams or []),
                      cred_file=cred_file,

@@ -145,6 +145,31 @@ class PtzController:
             return 0, ""
 
     def _soap(self, path: str, body: str, timeout: float = 8.0) -> tuple:
+        """Textbook-SOAP-Request; bei 400 ein ODM-Versuch (26.11.).
+
+        Die Tapo (.66, ONVIF auf :2020) antwortet NUR auf den ODM-Envelope
+        (wsa:Action-Header + Default-Namespaces) — der Textbook-Envelope
+        liefert 400. Statt jede PTZ-Methode doppelt zu bauen, probiert
+        _soap selbst den ODM-Weg, wenn der erste Versuch abgelehnt wird.
+        Das heilt nodes()/list_presets()/goto_preset()/set_preset() auf
+        einen Schlag — und bleibt für die .59/.61 unverändert (die
+        antworten auf Textbook bzw. haben ihren eigenen ODM-Pfad).
+        """
+        st, resp = self._soap_textbook(path, body, timeout)
+        if st == 200:
+            return st, resp
+        # ODM-Fallback nur bei klarer Ablehnung (400) — nicht bei Netz-
+        # Fehlern (0) oder echten Server-Fehlern (500), die zweimal zu
+        # probieren wäre Zeitverschwendung.
+        if st == 400 and path != self.ODM_SERVICE_PATH:
+            st2, resp2 = self._soap_odm(
+                re.sub(r'^<\?xml[^>]*\?>', '', body.strip()), "")
+            if st2 == 200:
+                return st2, resp2
+        return st, resp
+
+    def _soap_textbook(self, path: str, body: str,
+                       timeout: float = 8.0) -> tuple:
         env = (
             '<?xml version="1.0" encoding="UTF-8"?>'
             '<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" '
@@ -210,16 +235,29 @@ class PtzController:
             # Token holen und mit einem HARMLOSEN Stop pruefen, ob der
             # PTZ-Dienst existiert. Stop bewegt nichts und gibt 200 zurück,
             # wenn Bewegung möglich ist.
+            # 26.11. (Tapo): GetProfiles via _soap → 400; die Tapo antwortet
+            # nur auf ODM-Envelope. Zweitversuch dort. Auch der Token-Filter
+            # ist case-insensitive jetzt (tapos 'profile_1' kleingeschrieben).
             st, body = self._soap(
                 "/onvif/media_service",
                 '<trt:GetProfiles xmlns:trt="http://www.onvif.org/ver10/media/wsdl"/>',
                 5.0)
+            if st != 200:
+                st, body = self._soap_odm(
+                    '<GetProfiles xmlns="http://www.onvif.org/ver10/media/wsdl"/>',
+                    "GetProfiles", 5.0)
             if st == 200:
-                toks = [t for t in re.findall(r'token="([^"]{1,40})"', body)
-                        if t.upper().startswith("PROFILE")]
+                alle = list(dict.fromkeys(
+                    re.findall(r'token="([^"]{1,40})"', body)))
+                prof = [t for t in alle if t.upper().startswith("PROFILE")]
+                rest = [t for t in alle
+                        if not t.upper().startswith("PROFILE")
+                        and not t.upper().startswith(("V_", "PTZ", "VS", "AS"))
+                        and "_" in t]
+                toks = prof + rest
                 if toks:
-                    self.profile_tokens_available = list(dict.fromkeys(toks))
-                    self.profile_token = self.profile_tokens_available[-1]
+                    self.profile_tokens_available = toks
+                    self.profile_token = toks[-1]
             if not self.profile_token:
                 self._detect_done = False
                 return False
@@ -254,12 +292,28 @@ class PtzController:
             "/onvif/media_service",
             '<trt:GetProfiles xmlns:trt="http://www.onvif.org/ver10/media/wsdl"/>',
             5.0)
+        if st != 200:
+            # Tapo (26.11.): antwortet NUR auf den ODM-Envelope (mit
+            # wsa:Action + Default-Namespaces), nicht auf den Textbook-
+            # Envelope — GetProfiles via _soap → 400, via _soap_odm → 200.
+            st, body = self._soap_odm(
+                '<GetProfiles xmlns="http://www.onvif.org/ver10/media/wsdl"/>',
+                "GetProfiles", 5.0)
         if st == 200:
-            toks = [t for t in re.findall(r'token="([^"]{1,40})"', body)
-                    if t.upper().startswith("PROFILE")]
+            # 26.11.-Fix (Tapo): Der Filter 'PROFILE'-GROSSBUCHSTABEN warf
+            # tapos kleingeschriebenes 'profile_1' weg → detect=False trotz
+            # voll funktionsfähigem PTZ. Case-insensitive, aber PRIORITÄT
+            # für echte PROFILE_*-Tokens (die .59-Konvention bleibt).
+            alle = list(dict.fromkeys(
+                re.findall(r'token="([^"]{1,40})"', body)))
+            prof = [t for t in alle if t.upper().startswith("PROFILE")]
+            rest = [t for t in alle if not t.upper().startswith("PROFILE")
+                    and not t.upper().startswith(("V_", "PTZ", "VS", "AS"))
+                    and "_" in t]
+            toks = prof + rest
             if toks:
-                self.profile_tokens_available = list(dict.fromkeys(toks))
-                self.profile_token = self.profile_tokens_available[-1]
+                self.profile_tokens_available = toks
+                self.profile_token = toks[-1]
         self._detect_done = bool(self.profile_token)
         return self._detect_done
 

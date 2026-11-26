@@ -303,7 +303,8 @@ async def lifespan(app: FastAPI):
                            streams=entry.get("streams") or [],
                            cred_file=entry.get("cred_file"),
                            view_width=entry.get("view_width"),
-                           view_fps=entry.get("view_fps"))
+                           view_fps=entry.get("view_fps"),
+                           onvif_port=entry.get("onvif_port"))
         logger.info("Kamera geladen: %s (enabled=%s)",
                     entry.get("name", entry["id"]),
                     bool(entry.get("enabled", True)))
@@ -2379,10 +2380,16 @@ async def onvif_adopt(payload: dict):
     if not t_trans:
         t_trans = "udp" if needs_refresh else "tcp"
     t_trans = (t_trans or "tcp").lower()
+    # ONVIF-Port (26.11., Tapo): Der Scan-Port (z.B. Tapo 2020) wird als
+    # cam.onvif_port gespeichert — _ptz_for_camera nutzt ihn für den
+    # PtzController. Ohne das Feld liefe PTZ gegen 8899 und scheiterte
+    # still bei Kameras mit exotischem ONVIF-Port.
+    o_port = payload.get("port")
+    o_port = int(o_port) if o_port else None
     manager.add_camera(cam_id, name, rtsp_url,
                        token_ip=t_ip, token_port=t_port,
                        token_cred_file=t_cred, rtsp_transport=t_trans,
-                       cred_file=cam_cred_file)
+                       cred_file=cam_cred_file, onvif_port=o_port)
     save_config([camera_config(c) for c in manager.list_cameras()])
     _onvif_cache[cam_id] = {"ip": ip, "name": name, "rtsp_url": rtsp_url,
                              "token_refresh": needs_refresh,
@@ -2676,7 +2683,12 @@ def _ptz_for_camera(cam_id: str) -> Optional[PtzController]:
         creds = PtzCredentials(_u, _w)
     else:
         creds = None
-    ctrl = PtzController(ip=ip, port=8899, creds=creds)
+    # ONVIF/PTZ-Port (26.11., Tapo .66): Default 8899, aber die Config
+    # kann pro Kamera 'onvif_port' setzen (Tapo: 2020). Erkannt wird es
+    # beim Adopt (Scan-Port wird mitgespeichert) oder manuell in
+    # config.json. Ohne Feld: 8899 (Altbewährt, .59/.61).
+    ptz_port = int(cam.onvif_port) if getattr(cam, "onvif_port", None) else 8899
+    ctrl = PtzController(ip=ip, port=ptz_port, creds=creds)
     _ptz_controllers[cam_id] = (ctrl, _sig)
     return ctrl
 
