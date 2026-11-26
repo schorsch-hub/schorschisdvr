@@ -164,6 +164,13 @@ def camera_config(cam) -> dict:
         entry["token_cred_file"] = cam.token_cred_file
     # Transport immer mitschreiben (kurz, und macht Migrationen explizit)
     entry["rtsp_transport"] = cam.rtsp_transport or "tcp"
+    # ONVIF/PTZ-Port (26.11., Tapo): nur wenn gesetzt — sonst bleibt der
+    # Eintrag klein und alte Configs kompatibel. FEHLTE beim ersten
+    # Versuch (26.11. 03:1x): das Feld wurde geladen, aber nie wieder
+    # gespeichert — der nächste save_config warf es weg, PTZ ging auf
+    # 8899-Default und die .66 zeigte "kein PTZ".
+    if getattr(cam, "onvif_port", None):
+        entry["onvif_port"] = int(cam.onvif_port)
     # Power + Streams (15.11.): Persistenz für den Kamera-Dialog.
     entry["enabled"] = bool(cam.enabled)
     if cam.streams:
