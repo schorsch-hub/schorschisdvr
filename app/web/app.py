@@ -2072,7 +2072,8 @@ RTSP_PATH_CANDIDATES = [
 
 
 def _rtsp_candidates(ip: str, user: Optional[str] = None,
-                     passwd: Optional[str] = None) -> List[str]:
+                     passwd: Optional[str] = None,
+                     rtsp_port: Optional[int] = None) -> List[str]:
     """Kandidaten-URLs für eine Kamera — mit und ohne Auth.
 
     Ohne übergebene Credentials beides erzeugen: manche Kameras akzeptieren
@@ -2086,7 +2087,11 @@ def _rtsp_candidates(ip: str, user: Optional[str] = None,
         auths.append(user + "@")   # manche wollen nur den User
     else:
         auths.extend(["", "admin@", "admin:@"])
-    return [f"rtsp://{a}{ip}:554{p}" for a in auths for p in RTSP_PATH_CANDIDATES]
+    # RTSP-Port (26.11., Mikes Umbau): UI kann abweichend liefern —
+    # Default 554 (Altbewährt; Tapo/O-KAM-Nischen laufen über die
+    # ONVIF-Erst-Route mit ihrer eigenen URL).
+    port = int(rtsp_port) if rtsp_port else 554
+    return [f"rtsp://{a}{ip}:{port}{p}" for a in auths for p in RTSP_PATH_CANDIDATES]
 
 
 def _url_with_auth(url: str, user: str, passwd: str) -> str:
@@ -2117,6 +2122,7 @@ async def onvif_probe_paths(payload: dict):
     user = payload.get("user")
     passwd = payload.get("password")
     onvif_port = payload.get("port")   # ONVIF-Port aus dem Scan (z.B. 10080)
+    rtsp_port = payload.get("rtsp_port")  # RTSP-Port (26.11., Mikes Umbau)
 
     # ONVIF-Erst (24.11., .55-Fall): War das Gerät im Scan per ONVIF
     # identifiziert und liefert die UI Credentials, gibt GetStreamUri die
@@ -2149,7 +2155,7 @@ async def onvif_probe_paths(payload: dict):
             logger.warning("probe-paths %s: ONVIF-Erst fehlgeschlagen: %s: %s",
                            ip, type(exc).__name__, exc)
 
-    urls = _rtsp_candidates(ip, user, passwd)
+    urls = _rtsp_candidates(ip, user, passwd, rtsp_port=rtsp_port)
     gefunden: List[dict] = []
     geprueft = 0
 
@@ -2241,6 +2247,17 @@ async def onvif_scan(payload: Optional[dict] = None):
                 continue
     if ports:
         ports = sorted(set(ports))[:64]   # Cap: 64 Ports reichen, protects timeouts
+    # ONVIF-Ziel-Port (26.11., Mikes Umbau): EIN Port statt Port-Liste —
+    # die UI schickt ihn als 'onvif_port'. Wird vorangestellt, damit die
+    # Identifizierung gezielt dort anläuft (Tapo 2020 etc.). Alte
+    # 'ports'-API bleibt für Kompatibilität (Skripte).
+    onvif_port = payload.get("onvif_port")
+    try:
+        onvif_port = int(onvif_port) if onvif_port else None
+    except (TypeError, ValueError):
+        onvif_port = None
+    if onvif_port and 1 <= onvif_port <= 65535:
+        ports = [onvif_port] + [p for p in (ports or []) if p != onvif_port]
 
     from camera.onvif_scan import scan_sync
     _onvif_scan_state.update({

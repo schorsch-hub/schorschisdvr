@@ -66,18 +66,12 @@
       <div class="disc-controls">
         <button id="disc-scan" type="button">🔍 Kameras suchen</button>
         <input id="disc-subnet" placeholder="Subnetz (leer = aus Config)" size="18" title="z. B. 192.168.178.0/24 — leer = aus den Kameras ableiten">
-        <!-- Port-Feld (18.11., Mikes Wunsch): gezielt nach Ports suchen.
-             Einzelports + Bereiche ("2000, 8080-8085, 8899"). Leer = die
-             Standard-ONVIF-Ports. -->
-        <input id="disc-ports" placeholder="Ports (z.B. 2000,8080-8085)" size="18" title="Eigene Portliste für die Kamera-Suche. Einzelports oder Bereiche, getrennt per Komma. Leer = Standard-ONVIF-Ports (8899, 80, 8080, 8000, 2020).">
-        <!-- Credentials (16.11., Mikes Wunsch): falls sich an den
-             Zugangsdaten was ändert. Optional — leer = Kamera fragt ohne
-             Auth / nutzt die gespeicherten .61-Creds als Fallback. -->
-        <input id="disc-user" placeholder="User (optional)" size="12" autocomplete="off" title="ONVIF/RTSP-Benutzer — leer = ohne Auth versuchen">
-        <span class="disc-pass-wrap">
-          <input id="disc-pass" type="password" placeholder="Passwort (optional)" size="12" autocomplete="new-password" title="ONVIF/RTSP-Passwort — wird nur für Scan/Prüfung/Übernehmen benutzt und nicht gespeichert">
-          <button id="disc-pass-toggle" type="button" class="disc-pass-eye" title="Passwort anzeigen/verbergen" aria-label="Passwort anzeigen">👁</button>
-        </span>
+        <!-- RTSP/ONVIF-Port (26.11., Mikes Um Bau): statt der alten
+             Port-Liste (die suchte) jetzt ZWEI ZIEL-Ports. Leer = Default
+             (RTSP 554, ONVIF 8899). Die Kameras mit Exoten-Ports (Tapo
+             2020) brauchen das ONVIF-Feld. -->
+        <input id="disc-rtsp-port" placeholder="RTSP-Port (554)" size="10" inputmode="numeric" title="RTSP-Port der Kameras. Leer = 554.">
+        <input id="disc-onvif-port" placeholder="ONVIF-Port (8899)" size="10" inputmode="numeric" title="ONVIF-Port der Kameras. Leer = 8899. Die Tapo z. B. nutzt 2020.">
         <span id="disc-status" class="muted small">Läuft bei Klick…</span>
       </div>
       <div id="disc-list" class="disc-list"><p class="muted small">Noch nicht gesucht.</p></div>
@@ -1407,14 +1401,14 @@ async function discStart() {
   if (list) list.innerHTML = "<p class='muted small'>Suche Kameras…</p>";
   try {
     const scanBody = subnet ? {subnet} : {};
-    // Ports (18.11.): mitliefern, wenn eingegeben — gezielter Port-Scan.
-    const dports = ($("disc-ports").value || "").trim();
-    if (dports) scanBody.ports = dports;
-    // Credentials (16.11.): mitliefern, wenn eingegeben — der Scan kann
-    // damit auch Stream-URIs von Token-Kameras holen (.61-Lektion).
-    const du = ($("disc-user").value || "").trim();
-    const dp = $("disc-pass").value || "";
-    if (du) { scanBody.user = du; scanBody.password = dp; }
+    // RTSP/ONVIF-Ziel-Ports (26.11., Mikes Umbau): mitliefern, wenn
+    // eingegeben — leer lassen = Server-Defaults (554 / 8899). Der Scan
+    // nutzt den ONVIF-Port für die Identifizierung, der RTSP-Port geht
+    // in die Pfad-Kandidaten ein.
+    const drtsp = ($("disc-rtsp-port").value || "").trim();
+    const donvif = ($("disc-onvif-port").value || "").trim();
+    if (drtsp) scanBody.rtsp_port = parseInt(drtsp, 10) || undefined;
+    if (donvif) scanBody.onvif_port = parseInt(donvif, 10) || undefined;
     const r = await api("POST", "/api/onvif/scan", scanBody);
     if (list && r.status === "already-running") {
       list.innerHTML = "<p class='muted small'>Scan läuft bereits…</p>";
@@ -1535,13 +1529,13 @@ function discRender(devs) {
       const pIn = box.querySelector(".cred-p");
       // Vorbefüllung: zuletzt für diese Kamera eingegebene Creds;
       // wenn's die noch nicht gibt, die globalen Scan-Felder.
+      // Vorbefüllung (26.11.): Kamera-spezifische Creds (aus einem
+      // vorherigen Prüf-Dialog an DIESER Kamera); sonst leer — die
+      // globalen User/Pass-Felder im Scan-Panel sind weg (Mikes Umbau),
+      // die Creds kommen jetzt pro Kamera hier im Dialog.
       const hasCamCreds = d._user != null || d._pass != null;
-      uIn.value = hasCamCreds
-        ? (d._user != null ? d._user : "")
-        : ($("disc-user").value || "").trim();
-      pIn.value = hasCamCreds
-        ? (d._pass != null ? d._pass : "")
-        : ($("disc-pass") ? $("disc-pass").value : "");
+      uIn.value = hasCamCreds ? (d._user != null ? d._user : "") : "";
+      pIn.value = hasCamCreds ? (d._pass != null ? d._pass : "") : "";
       uIn.focus();
       const close = () => box.remove();
       box.querySelector(".cred-cancel").onclick = close;
@@ -1657,15 +1651,13 @@ function discRender(devs) {
         await api("POST", "/api/onvif/adopt", {
           ip: d.ip, port: d.port, name,
           rtsp_url: url,
-          // Zugangsdaten für diese Kamera (24.11.): die aus dem
-          // RTSP-Prüf-Dialog (d._user/d._pass) haben Vorrang — sie
-          // gehören zu genau dieser Kamera. Fallback: globale Scan-Felder.
+          // Zugangsdaten für diese Kamera (24.11./26.11.): die aus dem
+          // RTSP-Prüf-Dialog (d._user/d._pass) — sie gehören zu genau
+          // dieser Kamera. Globale Scan-Felder gibt es nicht mehr
+          // (26.11., Mikes Umbau): Creds kommen pro Kamera im Dialog.
           ...((d._user != null && d._user)
             ? { username: d._user, password: d._pass || "" }
-            : (($("disc-user").value || "").trim()
-              ? { username: $("disc-user").value.trim(),
-                  password: $("disc-pass").value || "" }
-              : {})),
+            : {}),
         });
         await refresh();
         if (typeof closePanelModal === "function") {
@@ -1680,17 +1672,6 @@ function discRender(devs) {
 }
 
 if ($("disc-scan")) $("disc-scan").onclick = discStart;
-
-// Passwort-Anzeige-Toggle (16.11., Mikes Wunsch): 👁 schaltet das
-// Passwort-Feld zwischen maskiert und Klartext um. Kleiner A11y-Titel
-// wechselt mit, damit Screenreader den Zustand kennen.
-if ($("disc-pass-toggle")) $("disc-pass-toggle").onclick = () => {
-  const pw = $("disc-pass");
-  const zeig = pw.type === "password";
-  pw.type = zeig ? "text" : "password";
-  $("disc-pass-toggle").textContent = zeig ? "🙈" : "👁";
-  $("disc-pass-toggle").title = zeig ? "Passwort verbergen" : "Passwort anzeigen";
-};
 
 $("add-form").onsubmit = async (e) => {
   e.preventDefault();
