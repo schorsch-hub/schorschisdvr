@@ -388,16 +388,7 @@ async def index():
     # Version (21.11., Mikes Wunsch): Git-Short-Hash der laufenden App —
     # beim Deploy in /tmp geschrieben (deploy.sh Stufe 2 kennt den Commit),
     # hier gelesen. Fallback: Build-Datum der Datei.
-    version = "?"
-    try:
-        vfile = Path("/tmp/schorschisdvr-version")
-        if vfile.exists():
-            version = vfile.read_text(encoding="utf-8").strip()[:12]
-        else:
-            version = time.strftime("%d.%m.%y", time.localtime(
-                (BASE_DIR / "templates" / "index.html").stat().st_mtime))
-    except Exception:
-        pass
+    version = _app_version()
     html = (BASE_DIR / "templates" / "index.html").read_text(encoding="utf-8")
     html = html.replace("{{ version }}", version)
     return Response(
@@ -411,6 +402,28 @@ async def index():
 @app.get("/api/health")
 async def health():
     return {"status": "ok", "cameras": len(manager.cameras), "time": time.time()}
+
+def _app_version() -> str:
+    """Git-Short-Hash der laufenden App (Deploy schreibt /tmp-Datei)."""
+    try:
+        vfile = Path("/tmp/schorschisdvr-version")
+        if vfile.exists():
+            return vfile.read_text(encoding="utf-8").strip()[:12]
+    except Exception:
+        pass
+    try:
+        import time as _t
+        return _t.strftime("%d.%m.%y", _t.localtime(
+            (BASE_DIR / "templates" / "index.html").stat().st_mtime))
+    except Exception:
+        return "?"
+
+
+@app.get("/api/version")
+async def version():
+    # 26.11.: Self-Update-Helfer — die SPA pollt hier und reloadet, wenn
+    # die laufende Version von der eigenen abweicht (alter Tab/Cache).
+    return {"version": _app_version()}
 
 
 @app.get("/api/log")

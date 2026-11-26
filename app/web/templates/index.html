@@ -3162,6 +3162,26 @@ select = async function(camId) {
 kiInit();
 setInterval(kiRefresh, 5000);
 
+// --- Self-Update (26.11.): alter Tab / heuristischer Browser-Cache -----
+// Der Server liefert no-store, aber TABs, die bei einem Deploy offen
+// waren, halten ihren alten JS-Code weiter (Browser speichert die
+// ursprüngliche HTML-Antwort im Tab ab). Folge: nach einem UI-Deploy
+// sehen offene Tabs die ALTE App — Buttons, die der Server längst
+// anders bedient. Abhilfe: alle 60 s Versionsfrage; abweichend → Reload.
+(function versionWatch() {
+  const badge = document.querySelector(".version-badge");
+  const mine = badge ? badge.textContent.trim() : "?";
+  if (mine === "?") return;  // Fallback-Datum: Vergleich unzuverlässig? Nein —
+                             // beides serverseitig gleich → läuft trotzdem.
+  setInterval(async () => {
+    try {
+      const r = await fetch("/api/version");
+      const live = (await r.json()).version;
+      if (live && live !== mine) location.reload();
+    } catch { /* Server kurz weg: nächster Tick */ }
+  }, 60000);
+})();
+
 // --- Event-Historie (19.11.) --------------------------------------------
 // Aggregierte Chronik über /api/events/history — Motion-Snapshots (Platte),
 // Alarm-Events (Platte, mit Videoclip-Link) und KI-Events (Speicher).
