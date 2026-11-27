@@ -1105,6 +1105,14 @@ async def record_rolling_start(cam_id: str, payload: Optional[dict] = None):
     return {"ok": ok, "rolling": recorder.rolling_active(cam_id)}
 
 
+@app.get("/api/cameras/{cam_id}/record/rolling")
+async def record_rolling_status(cam_id: str):
+    # 27.11.: UI-Sync — Rolling kann auch per Motion/KI-Event im
+    # Hintergrund gestartet sein; die UI fragt den Status ab, damit
+    # Start/Stop-Buttons nach Reload/Kamerawechsel den echten Stand
+    # zeigen (statt beider Buttons auf "frei").
+    return {"rolling": recorder.rolling_active(cam_id)}
+
 @app.post("/api/cameras/{cam_id}/record/rolling/stop")
 async def record_rolling_stop(cam_id: str):
     await recorder.stop_rolling(cam_id)

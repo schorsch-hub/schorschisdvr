@@ -322,7 +322,7 @@
       <h3>Aufnahmen <span id="rec-state" class="badge">inaktiv</span></h3>
       <div class="record-controls">
         <button id="btn-record" disabled>Aufnahme starten</button>
-        <button id="btn-record-manual" disabled>Manuell 10s</button>
+        <button id="btn-record-stop" disabled>Aufnahme stoppen</button>
         <span class="muted small">Pre-Buffer: 12 Segmente · Post: 10 s</span>
       </div>
       <div id="record-events" class="record-events">
@@ -1916,20 +1916,24 @@ async function recordStart() {
     $("rec-state").textContent = "läuft (Pre-Buffer)";
     $("rec-state").className = "badge live";
     $("btn-record").disabled = true;
-    $("btn-record-manual").disabled = false;
+    $("btn-record-stop").disabled = false;
   } catch (err) { alert("Aufnahme-Start fehlgeschlagen: " + err.message); }
 }
 
-async function recordManual() {
+async function recordStop() {
   if (!state.selected) return;
   try {
-    await api("POST", `/api/cameras/${state.selected}/record/trigger`, { reason: "manual", post_buffer_s: 10 });
+    await api("POST", `/api/cameras/${state.selected}/record/rolling/stop`);
+    $("rec-state").textContent = "gestoppt";
+    $("rec-state").className = "badge";
+    $("btn-record").disabled = false;
+    $("btn-record-stop").disabled = true;
     recordRefresh();
-  } catch (err) { alert("Auslöser fehlgeschlagen: " + err.message); }
+  } catch (err) { alert("Aufnahme-Stop fehlgeschlagen: " + err.message); }
 }
 
 $("btn-record").onclick = recordStart;
-$("btn-record-manual").onclick = recordManual;
+$("btn-record-stop").onclick = recordStop;
 
 // --- Baustein 4: Timeline-Wiedergabe ---------------------------------
 const tlState = { page: 1, perPage: 5, total: 0, pages: 0, timer: null };
@@ -2536,12 +2540,23 @@ const _selectB3 = select;
 select = async function(camId) {
   await _selectB3(camId);
   $("btn-record").disabled = false;
-  $("btn-record-manual").disabled = false;
+  $("btn-record-stop").disabled = true;
   try {
     const data = await api("GET", `/api/record/events?limit=10`);
     const hasCam = data.events.some(e => e.cam_id === camId);
     $("rec-state").textContent = hasCam ? "Aufnahmen vorhanden" : "inaktiv";
   } catch { $("rec-state").textContent = "inaktiv"; }
+  // Rolling-Status spiegeln (27.11.): kann per Motion/KI-Event im
+  // Hintergrund laufen — dann Stop frei, Start gesperrt.
+  try {
+    const st = await api("GET", `/api/cameras/${camId}/record/rolling`);
+    if (st.rolling) {
+      $("rec-state").textContent = "läuft (Pre-Buffer)";
+      $("rec-state").className = "badge live";
+      $("btn-record").disabled = true;
+      $("btn-record-stop").disabled = false;
+    }
+  } catch { /* Status bleibt wie oben */ }
   recordRefresh();
   if (recordState.timer) clearInterval(recordState.timer);
   recordState.timer = setInterval(recordRefresh, 10000);
