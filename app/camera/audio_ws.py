@@ -41,7 +41,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
-from camera.rtsp import _ffmpeg_path, rtsp_args, rtsp_url_with_creds
+from camera.rtsp import _ffmpeg_path, rtsp_args, rtsp_url_with_creds, resolve_background_url
 
 logger = logging.getLogger("audio")
 
@@ -153,7 +153,10 @@ class AudioManager:
             _ffmpeg_path(),
             "-hide_banner", "-loglevel", "error",
         ] + rtsp_args(cam) + [
-            "-i", rtsp_url_with_creds(cam),
+            # 27.11. (Tapo .66): Ton kommt aus dem Substream — die Kamera
+            # hat pcm_alaw auf BEIDEN Streams (ffprobe bestätigt), aber der
+            # Substream spart eine stream1-Session für die Vorschau.
+            "-i", resolve_background_url(cam),
             "-vn",                       # nur Ton
             "-f", "s16le",               # Rohformat, kein Container
             "-acodec", "pcm_s16le",

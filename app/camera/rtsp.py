@@ -117,6 +117,15 @@ class Camera:
     # merkt sich gefundene Alternativ-URLs für die Auswahlbox.
     enabled: bool = True
     streams: List[dict] = field(default_factory=list)
+    # Hintergrund-Stream (27.11., Tapo .66): URL für ALLE Hintergrund-Consumer
+    # (KI, Rolling-Aufnahme, Alarm-Post-Buffer, Echtzeit-Ton), losgelöst von
+    # der Vorschau-URL. Hintergrund: Kameras wie die Tapo C500 erlauben nur
+    # WENIGE parallele RTSP-Sessions pro Stream — 2× stream1 = die Kamera
+    # kickt die ältere (Test: KI starb per EOF, Vorschau lief weiter).
+    # stream2 (Substream) hat genug Platz für mehrere Sessions (Test: 1×s1 +
+    # 2×s2 parallel stabil). None = AUTO: sub_stream_url() räumt aus den
+    # bekannten Stream-Varianten ein passendes Substream aus, sonst Hauptstream.
+    background_stream_url: Optional[str] = None
     # Pro-Kamera-Credential-Datei (16.11.): creds/<cam_id>.env im Bind-Mount
     # (USER=/PW=, chmod 600). Lesepriorität vor der Legacy-.glynav.env —
     # siehe camera/creds_store.py.
@@ -222,7 +231,7 @@ def camera_credentials(cam: "Camera") -> Tuple[Optional[str], Optional[str]]:
     return None, None
 
 
-def rtsp_url_with_creds(cam: "Camera") -> str:
+def rtsp_url_with_creds(cam: "Camera", url: Optional[str] = None) -> str:
     """Stream-URI einer Kamera, bei Bedarf mit Credentials als Userinfo.
 
     Hintergrund (GLY/NAV .61, 11.11.): Die Kamera liefert über GetStreamUri
@@ -237,13 +246,53 @@ def rtsp_url_with_creds(cam: "Camera") -> str:
     Kameras ohne token_cred_file (also ohne ONVIF-Credentials) bekommen ihre
     URL unverändert zurück.
     """
-    url = cam.rtsp_url or ""
+    url = url if url is not None else (cam.rtsp_url or "")
     if (not cam.cred_file and not cam.token_cred_file) or "@" in url:
         return url
     user, passwd = camera_credentials(cam)
     if not user or not passwd:
         return url
     return url.replace("rtsp://", "rtsp://" + user + ":" + passwd + "@", 1)
+
+
+def sub_stream_url(cam: "Camera") -> Optional[str]:
+    """URL des Substreams (720p/etc.) aus den bekannten Stream-Varianten.
+
+    27.11., Tapo .66: Kameras wie die Tapo C500 erlauben nur wenige
+    parallele RTSP-Sessions pro Stream — 2× stream1 kickt die ältere
+    (Test: KI starb per EOF, Vorschau lief weiter). stream2 (Substream)
+    hat genug Platz für mehrere Sessions (Test: 1×s1 + 2×s2 parallel
+    stabil). Die Vorschau bleibt auf stream1; alle Hintergrund-Consumer
+    ziehen den Substream — vorausgesetzt, die Kamera hat einen.
+
+    Erkennung: streams[]-Eintrag mit /stream2-Pfad oder „stream2“ in der
+    URL (Tapo/NV-Notation). Sonst None → Consumer fällt auf die
+    Hauptstream-URL zurück (Verhalten wie vorher).
+    """
+    for s in (getattr(cam, "streams", None) or []):
+        url = str(s.get("url") or "")
+        path = str(s.get("path") or "")
+        if not url.lower().startswith("rtsp"):
+            continue
+        if path == "/stream2" or "stream2" in url:
+            return url
+    return None
+
+
+def resolve_background_url(cam: "Camera") -> str:
+    """URL für ALLE Hintergrund-Consumer (KI, Rolling, Alarm, Ton).
+
+    Priorität: explizites background_stream_url → AUTO (Substream, falls
+    vorhanden) → Hauptstream. Credentials werden wie bei der Vorschau
+    ergänzt (rtsp_url_with_creds übernimmt das).
+    """
+    explicit = getattr(cam, "background_stream_url", None)
+    if explicit:
+        return rtsp_url_with_creds(cam, url=explicit)
+    auto = sub_stream_url(cam)
+    if auto:
+        return rtsp_url_with_creds(cam, url=auto)
+    return rtsp_url_with_creds(cam)
 
 
 def rtsp_args(cam: "Camera") -> list:
@@ -400,7 +449,8 @@ class CameraManager:
                    cred_file: Optional[str] = None,
                    view_width: Optional[int] = None,
                    view_fps: Optional[float] = None,
-                   onvif_port: Optional[int] = None) -> Camera:
+                   onvif_port: Optional[int] = None,
+                   background_stream_url: Optional[str] = None) -> Camera:
         cam = Camera(id=cam_id, name=name, rtsp_url=rtsp_url,
                      token_ip=token_ip, token_port=token_port,
                      token_cred_file=token_cred_file,
@@ -410,7 +460,8 @@ class CameraManager:
                      streams=list(streams or []),
                      cred_file=cred_file,
                      view_width=view_width,
-                     view_fps=view_fps)
+                     view_fps=view_fps,
+                     background_stream_url=background_stream_url)
         self.cameras[cam_id] = cam
         return cam
 

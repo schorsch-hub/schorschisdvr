@@ -30,6 +30,7 @@ from fastapi.staticfiles import StaticFiles
 
 from camera.rtsp import (CameraManager, probe_stream, StreamState,
                        rtsp_args, rtsp_url_with_creds,
+                       resolve_background_url,
                        camera_credentials)
 from camera import creds_store
 from camera.motion import MotionManager, MotionConfig
@@ -171,6 +172,11 @@ def camera_config(cam) -> dict:
     # 8899-Default und die .66 zeigte "kein PTZ".
     if getattr(cam, "onvif_port", None):
         entry["onvif_port"] = int(cam.onvif_port)
+    # KI-Stream (27.11., Tapo .66): nur wenn gesetzt — siehe Kamera-Feld.
+    # Gleiche Lektion wie onvif_port: das Feld muss WIEDER gespeichert
+    # werden, sonst verliert es sich beim nächsten save_config.
+    if getattr(cam, "background_stream_url", None):
+        entry["background_stream_url"] = cam.background_stream_url
     # Power + Streams (15.11.): Persistenz für den Kamera-Dialog.
     entry["enabled"] = bool(cam.enabled)
     if cam.streams:
@@ -248,9 +254,9 @@ async def on_motion_event(cam_id: str, coverage: float) -> None:
         return
     # Ringpuffer sicherstellen (Pre-Buffer sonst leer)
     if not recorder.rolling_active(cam_id):
-        await recorder.start_rolling(cam_id, rtsp_url_with_creds(cam),
+        await recorder.start_rolling(cam_id, resolve_background_url(cam),
                                     rtsp_args=rtsp_args(cam))
-    result = await recorder.trigger(cam_id, rtsp_url_with_creds(cam),
+    result = await recorder.trigger(cam_id, resolve_background_url(cam),
                                    reason="motion", rtsp_args=rtsp_args(cam))
     if result.get("ok"):
         logger.info("Auto-Aufnahme ausgelöst: %s (coverage=%.2f%%)",
@@ -281,7 +287,7 @@ async def on_ki_event(cam_id: str, objects: list) -> None:
         return
     # Ringpuffer sicherstellen (Pre-Buffer sonst leer)
     if not recorder.rolling_active(cam_id):
-        await recorder.start_rolling(cam_id, rtsp_url_with_creds(cam),
+        await recorder.start_rolling(cam_id, resolve_background_url(cam),
                                     rtsp_args=rtsp_args(cam))
     # 27.11.: Aufnahmelänge (Post-Buffer) aus der KI-Config — Mikes
     # "Aufnahmelänge"-Feld. Fehlt sie (alte Sessions), bleibt der
@@ -292,7 +298,7 @@ async def on_ki_event(cam_id: str, objects: list) -> None:
         post_s = float(post_s) if post_s else None
     except (TypeError, ValueError):
         post_s = None
-    result = await recorder.trigger(cam_id, rtsp_url_with_creds(cam),
+    result = await recorder.trigger(cam_id, resolve_background_url(cam),
                                    reason="ki", rtsp_args=rtsp_args(cam),
                                    post_buffer_s=post_s)
     if result.get("ok"):
@@ -321,7 +327,8 @@ async def lifespan(app: FastAPI):
                            cred_file=entry.get("cred_file"),
                            view_width=entry.get("view_width"),
                            view_fps=entry.get("view_fps"),
-                           onvif_port=entry.get("onvif_port"))
+                           onvif_port=entry.get("onvif_port"),
+                           background_stream_url=entry.get("background_stream_url"))
         logger.info("Kamera geladen: %s (enabled=%s)",
                     entry.get("name", entry["id"]),
                     bool(entry.get("enabled", True)))
@@ -1032,7 +1039,7 @@ async def motion_start(cam_id: str, payload: Optional[dict] = None):
         raise HTTPException(400, f"Ungültige Parameter: {exc}")
     if not 1 <= cfg.sensitivity <= 100:
         raise HTTPException(400, "sensitivity muss 1-100 sein")
-    ok = await motion.start(cam_id, rtsp_url_with_creds(cam), cfg,
+    ok = await motion.start(cam_id, resolve_background_url(cam), cfg,
                             rtsp_args=rtsp_args(cam))
     return {"ok": ok, "status": "running" if ok else "failed"}
 
@@ -1110,7 +1117,7 @@ async def record_rolling_start(cam_id: str, payload: Optional[dict] = None):
     if not cam:
         raise HTTPException(404, "Kamera nicht gefunden")
     recorder.configure(cam_id, RecordConfig())
-    ok = await recorder.start_rolling(cam_id, rtsp_url_with_creds(cam),
+    ok = await recorder.start_rolling(cam_id, resolve_background_url(cam),
                                      rtsp_args=rtsp_args(cam))
     return {"ok": ok, "rolling": recorder.rolling_active(cam_id)}
 
@@ -1136,7 +1143,7 @@ async def record_trigger(cam_id: str, payload: Optional[dict] = None):
         raise HTTPException(404, "Kamera nicht gefunden")
     payload = payload or {}
     return await recorder.trigger(
-        cam_id, rtsp_url_with_creds(cam),
+        cam_id, resolve_background_url(cam),
         reason=str(payload.get("reason", "manual")),
         post_buffer_s=payload.get("post_buffer_s"),
         rtsp_args=rtsp_args(cam),
@@ -1993,7 +2000,9 @@ async def camera_snapshot(cam_id: str):
         proc = await asyncio.create_subprocess_exec(
             "ffmpeg", "-hide_banner", "-loglevel", "error",
             *rtsp_args(cam),
-            "-i", rtsp_url_with_creds(cam),
+            # 27.11. (Tapo .66): Schnappschüsse aus dem Substream —
+            # stream1 bleibt der Vorschau (Session-Limit der Kamera).
+            "-i", resolve_background_url(cam),
             "-frames:v", "1",
             "-q:v", "3",
             str(tmp),
@@ -2586,7 +2595,9 @@ async def ki_start(cam_id: str, payload: Optional[dict] = None):
         post_buffer_s = None
     if post_buffer_s is not None and not (1 <= post_buffer_s <= 300):
         raise HTTPException(400, "post_buffer_s muss zwischen 1 und 300 liegen")
-    ok = await yolo_mgr.start(cam_id, rtsp_url_with_creds(cam), {
+    # 27.11. (KI-Selbststopp-Fix): Die KI zieht den Substream — 2
+    # stream1-Sessions kickt die Tapo. Die Vorschau bleibt auf stream1.
+    ok = await yolo_mgr.start(cam_id, resolve_background_url(cam), {
         "conf": float(payload.get("conf", 0.4)),
         "classes": classes if isinstance(classes, list) else None,
         "cooldown_s": float(payload.get("cooldown_s", 5.0)),
@@ -2662,7 +2673,8 @@ async def ki_detect(cam_id: str, payload: Optional[dict] = None):
         proc = await _a.create_subprocess_exec(
             "ffmpeg", "-hide_banner", "-loglevel", "error",
             *rtsp_args(cam),
-            "-i", rtsp_url_with_creds(cam),
+            # 27.11. (Tapo .66): wie camera_snapshot — Substream.
+            "-i", resolve_background_url(cam),
             "-frames:v", "1", "-q:v", "3", str(tmp),
             stdout=_a.subprocess.DEVNULL, stderr=_a.subprocess.PIPE)
         await _a.wait_for(proc.wait(), timeout=20)
