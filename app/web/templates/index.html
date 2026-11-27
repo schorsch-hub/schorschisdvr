@@ -312,6 +312,23 @@
       </div>
     </div>
 
+    <!-- Bildparameter (27.11., A0-Mehrwert): ONVIF-Imaging — die Kamera
+         rendert die Werte direkt (keine Client-Post-Processing). -->
+    <div class="imaging-panel">
+      <h3>Bildparameter <span id="img-state" class="badge">inaktiv</span></h3>
+      <div id="img-sliders">
+        <p class="muted small">ONVIF-Imaging wird von dieser Kamera nicht unterstützt —
+          die Regler bleiben ausgegraut (nur Kameras mit Imaging-Service,
+          z. B. Tapo C500).</p>
+      </div>
+      <p class="muted small">Werte gehen direkt an die Kamera (ONVIF SetImagingSettings) —
+        wirken auf ALLE Streams (Live, Aufnahme, KI). Zurücksetzen stellt die Kamera-
+       Standardwerte wieder her.</p>
+      <div class="img-actions">
+        <button id="img-reset" disabled>Zurücksetzen</button>
+      </div>
+    </div>
+
     <div class="motion-panel">
       <h3>Bewegungserkennung <span id="motion-state" class="badge">inaktiv</span></h3>
       <div class="motion-controls">
@@ -530,6 +547,7 @@ setInterval(kiRefresh, 5000);
 // Modal ist per Definition geschlossen bis der Nutzer es öffnet.
 const MODAL_PANELS = [
   { cls: "ptz-panel",      label: "PTZ",        icon: "🎛️" },
+  { cls: "imaging-panel",  label: "Bild",       icon: "🌗" },
   { cls: "ki-panel",       label: "KI",          icon: "🧠" },
   { cls: "motion-panel",   label: "Motion",      icon: "🏃" },
   { cls: "record-panel",   label: "Aufnahme",    icon: "🔴" },
@@ -593,6 +611,7 @@ function openPanelModal(cls) {
     // Fokus ins ID-Feld — das Formular ist direkt tippbereit
     "add-panel":      () => { const f = $("new-id"); if (f) f.focus(); },
     "ptz-panel":     () => typeof ptzInit === "function" && ptzInit(),
+    "imaging-panel": () => typeof imgInit === "function" && imgInit(),
     "ki-panel":      () => typeof kiRefresh === "function" && kiRefresh(),
     "motion-panel":  () => typeof pollMotion === "function" && pollMotion(),
     "record-panel":  () => typeof recordRefresh === "function" && recordRefresh(),
@@ -3084,6 +3103,93 @@ select = async function(camId) {
 function ptzInit() {
   ptzCheck();
 }
+
+// --- Bildparameter (27.11., A0-Mehrwert): ONVIF-Imaging ----------------
+// Die Kamera rendert die Werte DIREKT (kein Client-Processing) — wirkt
+// auf Live, Aufnahme und KI gleichzeitig. Regler bauen sich aus dem
+// get-Meldung (nur Felder, die die Kamera wirklich liefert).
+const imgState = { supported: false, fields: {} };
+const IMG_FIELD_LABELS = {
+  Brightness: "🔆 Helligkeit",
+  ColorSaturation: "🎨 Sättigung",
+  Contrast: "◐ Kontrast",
+  Sharpness: "✦ Schärfe",
+  Gain: "📈 Gain"
+};
+
+function imgInit() {
+  if (!state.selected) return;
+  imgState.supported = false;
+  imgState.fields = {};
+  const box = $("img-sliders");
+  const badge = $("img-state");
+  box.innerHTML = '<p class="muted small">Prüfe ONVIF-Imaging…</p>';
+  badge.textContent = "prüfe…";
+  badge.className = "badge";
+  api("GET", `/api/cameras/${state.selected}/imaging`).then((d) => {
+    if (!d.supported) {
+      box.innerHTML = '<p class="muted small">Diese Kamera unterstützt kein ONVIF-Imaging — ' +
+        'Regler ausgegraut. (Unterstützt u. a. von Tapo C500.)</p>';
+      badge.textContent = "nicht unterstützt";
+      $("img-reset").disabled = true;
+      return;
+    }
+    badge.textContent = "aktiv";
+    badge.className = "badge live";
+    $("img-reset").disabled = false;
+    imgState.supported = true;
+    // Regler je geliefertem Feld
+    box.innerHTML = "";
+    for (const [field, label] of Object.entries(IMG_FIELD_LABELS)) {
+      const raw = d[field];
+      if (raw === undefined || raw === null || raw === "") continue;
+      imgState.fields[field] = Number(raw);
+      const row = document.createElement("label");
+      row.innerHTML = `${label}
+        <input type="range" min="0" max="100" step="1" value="${imgState.fields[field]}"
+               data-img="${field}">
+        <span class="img-val">${imgState.fields[field]}</span>`;
+      box.appendChild(row);
+    }
+    if (!box.children.length) {
+      box.innerHTML = '<p class="muted small">Kamera meldet Imaging, liefert aber keine Werte.</p>';
+    }
+  }).catch(() => {
+    box.innerHTML = '<p class="muted small">Imaging-Abfrage fehlgeschlagen (Kamera offline?).</p>';
+    badge.textContent = "Fehler";
+  });
+}
+
+// Regler bewegen: Debounce (300ms) — SOFORT ein Set pro Feed tickt
+// die Kamera bei jedem Pixel.
+let imgDebounce = null;
+document.addEventListener("input", (e) => {
+  const f = e.target.dataset && e.target.dataset.img;
+  if (!f) return;
+  e.target.parentElement.querySelector(".img-val").textContent = e.target.value;
+  if (imgDebounce) clearTimeout(imgDebounce);
+  imgDebounce = setTimeout(async () => {
+    try {
+      await api("POST", `/api/cameras/${state.selected}/imaging`,
+                { field: f, value: Number(e.target.value) });
+      imgState.fields[f] = Number(e.target.value);
+    } catch (err) {
+      alert("Wert nicht übernommen: " + err.message);
+    }
+  }, 300);
+});
+
+$("img-reset").onclick = async () => {
+  // Zurücksetzen = alle bekannten Felder auf 50 (Kamera-Default,
+  // beobachtet bei Tapo). Nur Felder, die wir haben.
+  for (const [f, v] of Object.entries(imgState.fields)) {
+    if (v === 50) continue;
+    try { await api("POST", `/api/cameras/${state.selected}/imaging`,
+                    { field: f, value: 50 }); } catch {}
+    imgState.fields[f] = 50;
+  }
+  imgInit();  // Regler neu befüllen (echte Werte von der Kamera)
+};
 
 // --- Auto-Probe + Auto-Play bei Kamerawechsel ---------------------------
 // Mikes Wunsch: Klick auf eine Kamera ⇒ Live-View startet sofort.

@@ -1330,6 +1330,26 @@ button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err)
   width: min(792px, calc(100vw - 32px));
 }
 
+/* 27.11.: Bildparameter-Panel (ONVIF-Imaging, A0-Mehrwert) */
+.imaging-panel {
+  width: min(420px, calc(100vw - 32px));
+}
+.imaging-panel label {
+  display: grid;
+  grid-template-columns: 120px 1fr 34px;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0;
+}
+.imaging-panel input[type=range] { width: 100%; }
+.imaging-panel .img-val {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  font-size: .85em;
+  opacity: .8;
+}
+.img-actions { margin-top: 10px; }
+
 /* 26.11.: Audio-Waveform unter dem Live-Bild — schmaler Streifen zwischen
    Stage und Button-Leiste. display:none default; audioVizStart() zeigt ihn. */
 .audio-viz {

@@ -42,6 +42,7 @@ from camera.storage import StorageManager, StoragePolicy
 from camera.context_rules import ContextRuleEngine, DAYS as RULE_DAYS
 from camera.yolo_detect import YoloManager, YoloDetector, COCO_CLASSES
 from camera.ptz import PtzController, parse_rtsp_url
+from camera.imaging import ImagingController, ImagingCredentials
 from camera.audio_ws import AudioManager, SAMPLE_RATE, CHANNELS
 
 # Binär-Frames über WebSocket: Starlette nimmt bytes direkt an.
@@ -513,6 +514,7 @@ async def remove_camera(cam_id: str):
     if cam.cred_file:
         creds_store.delete(CREDS_DIR, cam_id)
     _ptz_controllers.pop(cam_id, None)
+    _imaging_controllers.pop(cam_id, None)
     save_config([camera_config(c) for c in manager.list_cameras()])
     return {"ok": True}
 
@@ -2851,3 +2853,66 @@ async def ptz_set_preset(cam_id: str, payload: dict):
     if not token:
         raise HTTPException(502, "Kamera hat Preset nicht akzeptiert")
     return {"ok": True, "token": token, "name": name}
+
+
+# ---------------------------------------------------------------------------
+# ONVIF Imaging (27.11., A0-Mehrwert): Helligkeit/Kontrast/Sättigung/Schärfe.
+# Eigener Controller + Cache (wie PTZ), eigener ONVIF-Port (Tapo 2020).
+# ---------------------------------------------------------------------------
+_imaging_controllers: dict = {}
+
+
+def _imaging_for_camera(cam_id: str) -> Optional[ImagingController]:
+    """ImagingController cachen (gleiche IP/Creds/Port-Logik wie PTZ)."""
+    cam = manager.get_camera(cam_id)
+    if not cam:
+        return None
+    _u, _w = camera_credentials(cam)
+    _sig = (_u or "", _w or "")
+    cached = _imaging_controllers.get(cam_id)
+    if cached and cached[1] == _sig:
+        return cached[0]
+    ip = parse_rtsp_url(cam.rtsp_url)
+    if not ip:
+        return None
+    import re as _re
+    m = _re.match(r"rtsp://([^:@/]+):([^@/]+)@", cam.rtsp_url)
+    if m:
+        creds = ImagingCredentials(m.group(1), m.group(2))
+    elif _u and _w:
+        creds = ImagingCredentials(_u, _w)
+    else:
+        creds = None
+    img_port = int(cam.onvif_port) if getattr(cam, "onvif_port", None) else 8899
+    ctrl = ImagingController(ip=ip, port=img_port, creds=creds)
+    _imaging_controllers[cam_id] = (ctrl, _sig)
+    return ctrl
+
+
+@app.get("/api/cameras/{cam_id}/imaging")
+async def imaging_get(cam_id: str):
+    """Aktuelle Bildparameter (Brightness/Contrast/...), falls die
+    Kamera ONVIF-Imaging unterstützt."""
+    if not manager.get_camera(cam_id):
+        raise HTTPException(404, "Kamera nicht gefunden")
+    ctrl = _imaging_for_camera(cam_id)
+    if not ctrl or not await asyncio.to_thread(ctrl.detect):
+        return {"cam_id": cam_id, "supported": False}
+    return {"cam_id": cam_id, "supported": True,
+            **(await asyncio.to_thread(ctrl.get_settings))}
+
+
+@app.post("/api/cameras/{cam_id}/imaging")
+async def imaging_set(cam_id: str, payload: dict):
+    """Einen Bildparameter setzen: {field: 'Brightness', value: 0..100}."""
+    if not manager.get_camera(cam_id):
+        raise HTTPException(404, "Kamera nicht gefunden")
+    ctrl = _imaging_for_camera(cam_id)
+    if not ctrl or not await asyncio.to_thread(ctrl.detect):
+        raise HTTPException(404, "Imaging nicht verfügbar")
+    field = str(payload.get("field", ""))
+    result = await asyncio.to_thread(ctrl.set_setting, field,
+                                     payload.get("value"))
+    if not result.get("ok"):
+        raise HTTPException(400, result.get("reason", "Set fehlgeschlagen"))
+    return result
