@@ -141,6 +141,9 @@
         <label class="ki-alarm-label">
           <input type="checkbox" id="ki-auto-record"> Alarm-Aufnahme bei Erkennung
         </label>
+        <label class="ki-alarm-label" title="Wie lange nach der Erkennung noch weitergefilmt wird (Post-Buffer). Standard 10 s.">
+          Aufnahmelänge <input type="number" id="ki-post-buffer" value="10" min="1" max="120" step="1"> s
+        </label>
         <label class="ki-alarm-label">
           Auslöser <select id="ki-trigger-select" title="Klasse hinzufügen"></select>
         </label>
@@ -2788,6 +2791,11 @@ async function kiRefresh() {
         && typeof st.config.auto_record === "boolean") {
       ar.checked = st.config.auto_record;
     }
+    const pb = $("ki-post-buffer");
+    if (pb && st.running && st.config
+        && Number.isFinite(st.config.post_buffer_s)) {
+      pb.value = st.config.post_buffer_s;
+    }
     const tc = $("ki-trigger-classes");
     // Nur im laufenden Betrieb vom Server überschreiben. Im Stop-Zustand
     // ist das Feld eine Einstellung für den nächsten Start — das 5-Sekunden-
@@ -2846,6 +2854,7 @@ if ($("ki-start")) $("ki-start").onclick = async () => {
       conf: parseFloat($("ki-conf").value) || 0.4,
       cooldown_s: parseFloat($("ki-cool").value) || 5.0,
       auto_record: $("ki-auto-record").checked,
+      post_buffer_s: parseFloat($("ki-post-buffer").value) || 10,
       trigger_classes: triggerClasses,
       // KI-FPS (16.11.): 0/leer = null = altes Verhalten (volle Rate,
       // jeder 5. Frame). Sonst Ziel-Framerate für den fps-Filter.

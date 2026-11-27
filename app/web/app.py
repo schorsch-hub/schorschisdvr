@@ -283,8 +283,18 @@ async def on_ki_event(cam_id: str, objects: list) -> None:
     if not recorder.rolling_active(cam_id):
         await recorder.start_rolling(cam_id, rtsp_url_with_creds(cam),
                                     rtsp_args=rtsp_args(cam))
+    # 27.11.: Aufnahmelänge (Post-Buffer) aus der KI-Config — Mikes
+    # "Aufnahmelänge"-Feld. Fehlt sie (alte Sessions), bleibt der
+    # Standard (10 s) über den None-Pfad in trigger() bestehen.
+    ki_cfg = yolo_mgr.configs.get(cam_id, {})
+    post_s = ki_cfg.get("post_buffer_s")
+    try:
+        post_s = float(post_s) if post_s else None
+    except (TypeError, ValueError):
+        post_s = None
     result = await recorder.trigger(cam_id, rtsp_url_with_creds(cam),
-                                   reason="ki", rtsp_args=rtsp_args(cam))
+                                   reason="ki", rtsp_args=rtsp_args(cam),
+                                   post_buffer_s=post_s)
     if result.get("ok"):
         klassen = ", ".join(o["class"] for o in objects)
         logger.info("KI-Alarm ausgelöst: %s (%s)", result["event_id"], klassen)
@@ -2568,6 +2578,14 @@ async def ki_start(cam_id: str, payload: Optional[dict] = None):
         ki_fps = None
     if ki_fps is not None and not (0.1 <= ki_fps <= 30):
         raise HTTPException(400, "ki_fps muss zwischen 0.1 und 30 liegen")
+    # 27.11.: Aufnahmelänge für Alarm-Aufnahmen (Post-Buffer, s).
+    raw_pb = payload.get("post_buffer_s")
+    try:
+        post_buffer_s = float(raw_pb) if raw_pb else None
+    except (TypeError, ValueError):
+        post_buffer_s = None
+    if post_buffer_s is not None and not (1 <= post_buffer_s <= 300):
+        raise HTTPException(400, "post_buffer_s muss zwischen 1 und 300 liegen")
     ok = await yolo_mgr.start(cam_id, rtsp_url_with_creds(cam), {
         "conf": float(payload.get("conf", 0.4)),
         "classes": classes if isinstance(classes, list) else None,
@@ -2575,6 +2593,7 @@ async def ki_start(cam_id: str, payload: Optional[dict] = None):
         "auto_record": bool(payload.get("auto_record", False)),
         "trigger_classes": tc if isinstance(tc, list) else None,
         "ki_fps": ki_fps,
+        "post_buffer_s": post_buffer_s,
         "rtsp_args": rtsp_args(cam),
     })
     return {"ok": ok, "status": "running" if ok else "failed"}
@@ -2600,6 +2619,7 @@ async def ki_cam_status(cam_id: str):
             "classes": cfg.get("classes"),
             "cooldown_s": cfg.get("cooldown_s"),
             "auto_record": cfg.get("auto_record", False),
+            "post_buffer_s": cfg.get("post_buffer_s"),
             "trigger_classes": cfg.get("trigger_classes"),
         },
     }
