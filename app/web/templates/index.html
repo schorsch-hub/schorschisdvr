@@ -46,7 +46,6 @@
          auch die Wiedergabe hängt. Versteckt (display:none), bis Ton
          läuft — ein toter Streifen unter einem stummen Bild wäre Platz-
          verschwendung. -->
-    <canvas id="audio-viz" class="audio-viz" height="48" style="display:none"></canvas>
     <div class="stage" id="stage">
       <img id="mjpeg" alt="Kein Stream aktiv" style="display:none">
       <video id="hls" playsinline muted controls style="display:none; width:100%; height:100%; object-fit:contain"></video>
@@ -60,6 +59,13 @@
         <button id="btn-jump-live" type="button" class="danger">⏮ Zurück zum Live</button>
       </div>
     </div>
+    <!-- Audio-Waveform (26.11., Mikes Wunsch): ZWISCHEN Bild und Meta-Zeile.
+         Canvas statt <audio>-Element — zeichnet Pegel/Verlauf live aus
+         demselben AnalyserNode, an dem auch die Wiedergabe hängt.
+         Versteckt (display:none), bis Ton läuft. Position: WURDE am 27.11.
+         nach der Stage verschoben — vorher lag der Canvas VOR dem Stage-
+         Div im DOM und erschien über dem Bild statt darunter. -->
+    <canvas id="audio-viz" class="audio-viz" height="48" style="display:none"></canvas>
     <div class="meta" id="meta">—</div>
 
     <!-- Kamera hinzufügen: als Modal wie die anderen Panels (9.11.).
@@ -1181,29 +1187,53 @@ function audioVizStart() {
     const data = audioState.vizData;
     const n = data.length;
 
+    // Auto-Gain (27.11.): die Tapo nachts liefert ~1% RMS — bei 1:1-Skala
+    // ein Viertel-Pixel, visuell eine flache Linie. Der Loop misst den
+    // Peak und passt die Skala langsam an (schnell fallen, langsam steigen
+    // wie ein echtes Oszilloskop). Kurve zeigt IMMER die Form; die Zahl
+    // rechts (dB) zeigt den echten Pegel, damit "laut" nicht "voll"
+    // verwechselt wird.
+    let peak = 0, sum = 0;
+    for (let i = 0; i < n; i += 4) {
+      const a = Math.abs(data[i]);
+      if (a > peak) peak = a;
+      sum += data[i] * data[i];
+    }
+    const rms = Math.sqrt(sum / n);
+    const target = Math.max(0.02, peak);
+    audioState.vizScale = (audioState.vizScale || target)
+      + (target - (audioState.vizScale || target)) * (peak > (audioState.vizScale || 0) ? 0.02 : 0.15);
+    const g = 1 / audioState.vizScale;
+
     // Mittellinie
     g2d.strokeStyle = "rgba(255,255,255,.15)";
     g2d.beginPath(); g2d.moveTo(0, h/2); g2d.lineTo(w, h/2); g2d.stroke();
 
-    // Waveform: 1 Pixel-Spalte pro Sample-Fenster (n → w downsamplen)
+    // Waveform (AGC-skaliert, an den Canvas-Rand geklemmt)
     g2d.strokeStyle = getComputedStyle(document.documentElement)
       .getPropertyValue("--accent") || "#00b4d8";
     g2d.lineWidth = 1.5;
     g2d.beginPath();
     const schritt = n / w;
+    const maxAmp = h/2 - 2;
     for (let x = 0; x < w; x++) {
       const i = Math.floor(x * schritt);
-      const y = h/2 - data[i] * (h/2 - 2);
+      let y = h/2 - data[i] * g * maxAmp;
+      y = Math.max(2, Math.min(h - 2, y));
       x === 0 ? g2d.moveTo(x, y) : g2d.lineTo(x, y);
     }
     g2d.stroke();
 
-    // Pegel-Balken (RMS) als dezenter Hintergrund
-    let sum = 0;
-    for (let i = 0; i < n; i++) sum += data[i]*data[i];
-    const rms = Math.sqrt(sum / n);
+    // Pegel-Balken (RMS, ungeskalierter ECHTER Wert) als Hintergrund
     g2d.fillStyle = "rgba(0,180,216,.10)";
-    g2d.fillRect(0, h/2 - rms*(h/2-2), w, rms*(h-4));
+    const rmsH = Math.min(1, rms * 12) * (h - 4);  // 12x-Vorverstärker, geklemmt
+    g2d.fillRect(0, h/2 - rmsH/2, w, rmsH);
+
+    // Echter Pegel in dB (rechtshändig, klein): 0% = -60 dB
+    const db = rms > 0.0001 ? 20 * Math.log10(rms) : -60;
+    g2d.fillStyle = "rgba(255,255,255,.55)";
+    g2d.font = "10px monospace";
+    g2d.fillText(db.toFixed(0) + " dB", w - 42, 12);
   };
   audioState.vizRaf = requestAnimationFrame(draw);
 }
