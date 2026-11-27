@@ -36,7 +36,11 @@ FIELDS = ("Brightness", "ColorSaturation", "Contrast", "Sharpness",
 # Service-Pfade: Tapo hängt ALLES unter /onvif/service, klassische
 # Kameras nutzen getrennte Pfade. Reihenfolge = Tapo zuerst (bekannt),
 # dann die ONVIF-Standardpfade.
-IMAGING_PATHS = ("/onvif/service", "/onvif/imaging_service", "/onvif/Imaging")
+# "/onvif/image_service" (Macro-Video-Nomenklatur, z. B. .55/.59) kommt
+# VOR "/onvif/imaging_service" — viele Kameras melden in GetServices den
+# exakten Pfad; die Reihenfolge hier ist Fallback, nicht Richtig/Unrecht.
+IMAGING_PATHS = ("/onvif/service", "/onvif/image_service",
+                 "/onvif/imaging_service", "/onvif/Imaging")
 
 _NS_TIMG = "http://www.onvif.org/ver20/imaging/wsdl"
 _NS_TT = "http://www.onvif.org/ver10/schema"

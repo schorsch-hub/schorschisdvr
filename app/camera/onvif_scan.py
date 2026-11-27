@@ -90,12 +90,15 @@ class Nvt:
         }
 
 
-def _wsse_header(user: str, passwd: str) -> str:
+def _wsse_header(user: str, passwd: Optional[str]) -> str:
     nonce_raw = os.urandom(16)
     nonce_b64 = base64.b64encode(nonce_raw).decode()
     created = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    # None-sicher (27.11.): Kameras mit leerem Passwort (z. B. .59
+    # "admin:@") liefern passwd=None — ohne Fallback crasht der SHA1-Call.
+    pw_b = (passwd or "").encode()
     digest = base64.b64encode(
-        hashlib.sha1(nonce_raw + created.encode() + passwd.encode()).digest()
+        hashlib.sha1(nonce_raw + created.encode() + pw_b).digest()
     ).decode()
     return (
         "<wsse:Security "
