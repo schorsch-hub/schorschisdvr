@@ -1242,11 +1242,15 @@ $("btn-audio-on").onclick = async () => {
       alert("Diese Kamera liefert kein Audio (video-only).");
       return;
     }
-    audioEnableBtn(true);
+    // Reihenfolge 27.11.: ERST audioStart() — es legt die AudioContext
+    // + AnalyserNode an. audioEnableBtn(true) startet die Waveform-Viz,
+    // die den Analyser braucht; vorher war sie null (erster Klick) und
+    // die Viz startete still nicht → tote Tonspur unter dem Live-Bild.
     if (audioState.ctx && audioState.ctx.state === "suspended") {
       await audioState.ctx.resume();
     }
     audioStart();
+    audioEnableBtn(true);
   } else {
     audioEnableBtn(false);
     audioStop();
