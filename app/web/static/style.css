@@ -1290,7 +1290,8 @@ button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err)
 .cam-panel,
 .history-panel,
 .tl-panel,
-.rules-panel {
+.rules-panel,
+.imaging-panel {
   display: none;
 }
 
@@ -1331,9 +1332,6 @@ button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err)
 }
 
 /* 27.11.: Bildparameter-Panel (ONVIF-Imaging, A0-Mehrwert) */
-.imaging-panel {
-  width: min(420px, calc(100vw - 32px));
-}
 .imaging-panel label {
   display: grid;
   grid-template-columns: 120px 1fr 34px;
@@ -1408,6 +1406,11 @@ button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err)
 .panel-modal.open.storage-panel,
 .panel-modal.open.record-panel {
   padding-top: 16px !important;
+}
+
+/* 27.11.: Bild-Panel als Modal schmaler (4 Regler brauchen keinen 720px-Kasten) */
+.panel-modal.open.imaging-panel {
+  width: min(440px, calc(100vw - 32px));
 }
 
 /* --- Speicherverwaltung --- */
