@@ -1413,6 +1413,11 @@ button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err)
   width: min(440px, calc(100vw - 32px));
 }
 
+/* 28.11., Mikes Wunsch: KI-Panel ~20% breiter (720px -> 864px) */
+.panel-modal.open.ki-panel {
+  width: min(864px, calc(100vw - 32px));
+}
+
 /* --- Speicherverwaltung --- */
 .storage-panel {
   margin-top: 0;
