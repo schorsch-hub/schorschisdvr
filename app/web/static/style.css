@@ -1119,6 +1119,11 @@ button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err)
   margin-bottom: 10px;
 }
 
+/* 28.11., Mikes Wunsch: Confidence/Cooldown/KI-FPS immer in einer Reihe */
+.ki-controls.ki-params {
+  flex-wrap: nowrap;
+}
+
 .ki-controls label {
   display: flex;
   flex-direction: column;
