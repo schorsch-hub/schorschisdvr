@@ -86,12 +86,24 @@ Oder manuell: Kamera direkt mit RTSP-URL anlegen (ONVIF-optional).
 
 | Variable | Default | Bedeutung |
 |---|---|---|
-| `DVR_HOST_PORT` | `8091` | Host-Port der Web-UI/API |
+| `DVR_HOST_PORT` | `8091` | *(legacy — ohne Wirkung, Container läuft im Host-Netz, siehe unten)* |
 | `DVR_DATA_DIR` | — | Datenverzeichnis auf dem Host (Bind-Mounts: `config.json`, `creds/`, `recordings/`, `models/`) |
 | `DVR_KI_CPU_BUDGET` | `2` | KI-CPU-Budget (Kerne) |
 | `DVR_KI_MAX_CONCURRENT` | `2` | Parallele KI-Instanzen |
 | `DVR_CPU_LIMIT` | `3.5` | CPU-Obergrenze des Containers |
-| `DVR_RTSPPORT` | `8554` | Externer RTSP-Relay-Port (MediaMTX-Test/Relay) |
+| `DVR_RTSPPORT` | `8554` | *(legacy — ohne Wirkung, Container läuft im Host-Netz)* |
+
+**Netzwerk: Host-Modus** (29.11., WebRTC). Der Container teilt die Host-Netzwerk-Schnittstelle — dadurch sind die WebRTC-ICE-Candidates mit der echten LAN-IP erreichbar (im Docker-Bridge-Modus hätte MediaMTX nur `127.0.0.1` + Bridge-IP offeriert; MediaMTX v1.12.3 hat keinen Config-Key, um die Advertised-IP zu überschreiben). **Offene Host-Ports:**
+
+| Port | Protokoll | Dienst |
+|---|---|---|
+| `8091` | TCP | Web-UI + REST-API |
+| `8554` | TCP | MediaMTX RTSP (Fixture-Relay fuzo/kitest) |
+| `1935` | TCP | MediaMTX RTMP |
+| `8898` | TCP | MediaMTX HLS (8888 ist bei uns searxng) |
+| `8889` | TCP | **WebRTC-WHEP-Signalisierung** (`POST /<pfad>/whep` mit SDP-Offer) |
+| `8189` | UDP | **WebRTC-ICE-Media** |
+| `8890` | UDP | MediaMTX SRT |
 
 Alle Kamera-Settings (URLs, Streams, Zonen, Motion, KI, PTZ) werden zur Laufzeit über UI/API gepflegt und in `config.json` persistiert.
 

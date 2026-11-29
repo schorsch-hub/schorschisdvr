@@ -1864,4 +1864,12 @@ Die gemessenen **0,19 s (First-Frame-nach-Answer)** sind die *inhärente WebRTC-
 ### Empfehlung
 **Roadmap, nicht Sofort-Fix.** Der aktuelle MJPEG+HLS-Zustand ist stabil (Mikes Live-Tests grün). WebRTC als nächstes größeres Feature nach dem GitHub-Release, los über **Option A** (MediaMTX host-Netz oder LAN-IP-Bind) + **Zwei-Port-Mapping (8889/tcp, 8189/udp)**, dann E2E-Latenz mit Zeitstempel verifizieren und die View-Logik um eine `webrtc`-Stream-Art erweitern (Fallback auf MJPEG/HLS wenn ICE fehlschlägt). Profilvermutung GLY NAV (H.264 High @ 2304×1296) real testen, sobald eine echte Kamera via WebRTC läuft.
 
+### ✅ Update (29.11., ~02:30): Option A UMGESETZT + bewiesen (Mikes GO „mach option a“)
+- Compose: `network_mode: bridge` → **`host`** (Begründung im Kopfkommentar). `DVR_HOST_PORT`/`DVR_RTSPPORT` sind damit wirkungslos — Dienste lauschen direkt auf den Host-Ports: 8091/tcp, 8554/tcp, 1935/tcp, 8898/tcp (HLS), 8889/tcp (WHEP), 8189/udp (ICE), 8890/udp (SRT).
+- Kollisions-Fix: **searxng** (anderes Projekt) hält Host-`8888` → MediaMTX-HLS auf `hlsAddress: :8898` (verifiziert 200; die App-HLS nutzt die eigenen cam_hls-Dateien, nicht diesen Port).
+- WHEP via Host-LAN-IP (`http://192.168.178.116:8889/fuzo/whep`) → **201**, Antwort-SDP offeriert **`192.168.178.116:8189`** (LAN-reichbar!).
+- E2E aiortc-Client via `192.168.178.116` → **media_ok, 15,3 fps H.264, ICE closed** (2× verifiziert, u. a. nach kurzem WLAN-Wackeln, bei dem alle 4 Kameras ~2 min offline waren — von selbst zurück, kein DVR-Fehler).
+- **Nicht verifiziert (nächste Schritte):** source-to-glass-Latenz mit eingebrannter Zeitstempel-Quelle; echte Kamera (z. B. .61 H.264 High @ 2304×1296) via WebRTC; UI-Integration (View-Logik kennt noch keine `webrtc`-Stream-Art, kein Fallback-Verhalten). Erst nach diesen drei: Produktiv-Einsatz.
+- Housekeeping: Rolling `.59` nach Recreate neu angeführt (frische Segmente), Versions-Badge gesetzt, README um Port-Tabelle + Host-Mode-Erläuterung ergänzt.
+
 **Beweis-Artefakte:** `/tmp/whep_client.py` (aiortc-WHEP-Client), `/tmp/whep_offer.py` (roher SDP-Test). MediaMTX v1.12.3 im Container.

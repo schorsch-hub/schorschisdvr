@@ -4,8 +4,16 @@
 # haben keine Auswirkung mehr. Deploy: docker compose up -d --build
 # (dasselbe Kommando im Repo-Root — die Root-docker-compose.yml verweist hierher).
 #
-# Netzwerk: Bridge (NAT an Host) — reicht, um die LAN-Kameras
-# (192.168.178.0/24) zu erreichen.
+# Netzwerk: HOST-Modus (29.11., WebRTC-Option A). Grund: WebRTC-ICE-Candidates
+# müssen die LAN-IP (192.168.178.x) sein — im Bridge-Modus offerierte MediaMTX
+# nur 127.0.0.1 + die Docker-Bridge-IP (172.17.0.x), und v1.12.3 hat KEINEN
+# Config-Key, um die Advertised-IP zu überschreiben ("ip" = unknown field).
+# Host-Modus ist die dokumentierte MediaMTX-Methode. Konsequenz:
+#   * DVR_HOST_PORT/DVR_RTSPPORT aus .env sind im Host-Modus wirkungslos —
+#     die Dienste lauschen direkt auf 8091/tcp, 8554/tcp (RTSP-Relay),
+#     1935/tcp (RTMP), 8888/tcp (HLS), 8889/tcp (WebRTC-HTTP/WHEP),
+#     8890/udp (SRT) und 8189/udp (WebRTC-ICE).
+#   * Kameras im /24 erreichen der Container weiterhin (direkt statt NAT).
 
 name: schorschisdvr
 
@@ -20,15 +28,8 @@ services:
     image: schorschisdvr:local
     container_name: schorschisdvr
     restart: unless-stopped
-    network_mode: bridge
-    ports:
-      - "${DVR_HOST_PORT:-8091}:8091"
-      # MediaMTX-Test-RTSP-Server (24.11., Cutover-Nachklang): die
-      # Fixture-Kameras (fuzo/kitest) beziehen von :8554. Außerhalb muss
-      # das RTSP-Relay erreichbar sein (z.B. aus AgentDVR oder einem
-      # anderen Client im LAN) — innerhalb des Containers reicht
-      # localhost (Publisher → mediamtx), exakt wie im A0-Container.
-      - "${DVR_RTSPPORT:-8554}:8554"
+    # 29.11.: Bridge → host (WebRTC-Option A, siehe Kopfkommentar).
+    network_mode: host
     environment:
       # Daten-Pfade im Container — Host-Quellen kommen per Bind-Mount.
       RECORDINGS_DIR: /data/recordings

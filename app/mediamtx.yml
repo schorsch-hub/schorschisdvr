@@ -3,6 +3,11 @@ logLevel: info
 logDestinations: [stdout]
 rtspAddress: :8554
 rtspTransports: [tcp]
+# 29.11., WebRTC-Option A (host-Netz): die Box hat searxng auf Host-:8888 —
+# im Bridge-Modus stört das nichts, im host-Modus kühlt MediaMTX ab.
+# HLS-Adresse daher auf den freien Host-Port 8898 (Produktion nutzt ihn
+# nicht — die App-HLS kommt aus den eigenen cam_hls-Dateien).
+hlsAddress: :8898
 protocols: [tcp]
 paths:
   test:
