@@ -1873,3 +1873,23 @@ Die gemessenen **0,19 s (First-Frame-nach-Answer)** sind die *inhärente WebRTC-
 - Housekeeping: Rolling `.59` nach Recreate neu angeführt (frische Segmente), Versions-Badge gesetzt, README um Port-Tabelle + Host-Mode-Erläuterung ergänzt.
 
 **Beweis-Artefakte:** `/tmp/whep_client.py` (aiortc-WHEP-Client), `/tmp/whep_offer.py` (roher SDP-Test). MediaMTX v1.12.3 im Container.
+
+
+### 🌳 Einsatz-Szenario: Garten-LAN (29.11., Mike) — Remote-Zugriff via 4G
+**Kontext:** Die WebRTC-Frage entstand aus einem realen Deployment: Garten-Kameras in einem **eigenen LAN** (Linux-Server), Anbindung via **Mobilfunk (4G/Uplink)**, Reverse-Proxy **Pangolin mit SSO-Auth**. Mike bestätigt: **Pangolin kann auch UDP** weiterleiten.
+
+**Befunde aus der Homelab-Verifikation (am 29.11.):**
+| Frage | Befund |
+|---|---|
+| WHEP via HTTP (TCP) | ✅ läuft, LAN-reichbar nach host-Mode-Option-A (ICE-Candidate = Host-IP) |
+| WHEP **over WebSocket** (1× TCP-Port, kein UDP) | ❌ **405** auf `/fuzo/whep`-WS-Upgrade in v1.12.3 — also: **TCP-only reicht NICHT**, UDP muss mit (Pangolin kann's → okay) |
+| **Öffentliche IP ≠ lokale IP** (4G-dynamisch!) | 🔑 **offener Punkt.** Keys im Binary: `webrtcAdditionalHosts` (zusätzliche Advertised-IP eintragen), `webrtcIPsFromInterfacesList` (Interfaces wählen), `webrtcICEServers` (STUN). Empirischer Test mit Probe-Instanz war noch offen (Port-Kollision bei Probe-2, abgebrochen) |
+| SSO/CORS | `webrtcAllowOrigin` vorhanden (Origin-Whitelist für den Browser) |
+
+**Aufbau-Plan Garten (wenn's angegangen wird):**
+1. MediaMTX im Garten-Server: host-Mode (oder Container + LAN-IP-Bind), `webrtcAdditionalHosts` = DDNS/Pangolin-Adresse (oder dynamic-DNS-Push)
+2. Pangolin: TCP-Pfad für `/fuzo/whep` (+8889) **und UDP** für ICE-Port (8189) durchleiten
+3. TLS-Kette: Pangolin terminiert (SSO-Cookies leben dort) → MediaMTX `webrtcEncryption: no` hinterm Proxy **oder** End-to-End-TLS mit `webrtcServerCert/Key` — dann aber WHEPS, SSO-Cookies über Pangolin
+4. Advertised-ICE-IP muss die **öffentliche** sein (sonst bricht der 4G-Client ICE ab) → exakt der `webrtcAdditionalHosts`-Test, der noch steht
+5. UI: View-Logik um `webrtc`-Stream-Art + Fallback (siehe oben)
+**Status:** Parked — Mike ging offline (Cams auch), Fortsetzung bei Gelegenheit. Alles bewiesene Basis steht oben (Option A + WHEP-Flow).
