@@ -1830,3 +1830,38 @@ install/uninstall geschrieben. PUSH passiert erst, wenn alle Punkte grün sind._
   (oder: klar als "werkzeug-intern" kennzeichnen/raus).
 - **KI-Modell-Dateien:** `/models`-Mount bleibt leer im Repo (Modelle
   werden runtergeladen/gebunden — Größe), README erklärt das.
+
+
+## 🧪 Spike: WebRTC als dritte Stream-Art (29.11., Mikes GO)
+
+**Frage:** Wäre WebRTC für die Live-View ein Vorteil? **Spike-Befund: Ja — und es funktioniert schon, aber mit einem echten Netz-Aufwand.**
+
+### Bewiesen (aiortc-Client gegen die laufende MediaMTX, fuzo-Fixture)
+Ein echter `RTCPeerConnection`-Client (recvonly-Video) hat den kompletten WHEP-Handshake gegen `http://<container>:8889/fuzo/whep` durchgespielt und **echtes Video dekodiert**:
+
+| Kennzahl | Gemessen |
+|---|---|
+| Signaling (SDP-Offer→Answer) | **10,7 ms** |
+| First Frame nach Answer | **0,19 s** |
+| Dauer-Framerate | **15,3 fps** (Quell-FPS) |
+| Codec / Auflösung | **H.264** / 960×540 |
+| ICE-Endzustand | `closed` (nach sauberem Abbruch) |
+
+Das ist ein **echter Media-Flow** (RTP empfangen + dekodiert), kein nur-Signaling-Test. → **Go/No-Go: GO.**
+
+### Die zwei Integrations-Fakten, die den Aufwand bestimmen
+1. **WebRTC braucht zwei Ports, nicht einen.** MediaMTX-Log: `[WebRTC] listener opened on :8889 (HTTP), :8189 (ICE/UDP)`. Signaling = TCP 8889, **Media = UDP 8189**. Ein reines 8889-Forward reicht *nicht* — der Browser braucht den UDP-ICE-Pfad.
+2. **ICE-Candidaten sind mit der aktuellen `bridge`-Netzwerk-Modus nicht LAN-reichbar.** Die Antwort-SDP bietet nur `127.0.0.1:8189` und `172.17.0.3:8189` (Docker-Bridge-IP) an. Ein LAN-Browser auf `192.168.178.x` erreicht **keine** davon → ICE bricht ab, bevor ein Frame kommt. **Das ist der eigentliche Haken.**
+
+### Optionen, um (2) zu lösen (für den echten Build, noch nicht gemacht)
+- **A (sauber, empfohlen):** MediaMTX mit `network_mode: host` (oder eigene `webrtcAddress`/`ip`-Config auf die Host-LAN-IP), dann ICE-Candidate = `192.168.178.116:8189` → LAN-reichbar. Dann 8889/tcp + 8189/udp in der Compose mapen.
+- **B:** TURN-Server (coturn) dazwischen — mehr Betrieb, dafür Netzwerk-Modus `bridge` bleibt.
+- **C:** Host-Port-Forward `8189/udp→172.17.0.3:8189` (socat) + die Kandidaten-IP problematisch — bröckelt am leichtesten.
+
+### Ehrliche Einordnung zur Latenz
+Die gemessenen **0,19 s (First-Frame-nach-Answer)** sind die *inhärente WebRTC-Abgabelatenz* bei einer bereits laufenden Quelle in MediaMTX. Zum Vergleich gemessen: MJPEG lieferte das erste JPEG nach **2,16 s** (inkl. ffmpeg-Relay-Spawn) bei ~19 fps. Die echte **source-to-glass-Latenz** (Kamera→Screen) habe ich *nicht* mit eingebrannter Zeitstempel gemessen — das wäre der letzte, definitive Test (drawtext-Wallclock auf der Quelle, dann Bild im Player abfotzen und die Differenz lesen). Für die Go/No-Go-Entscheidung reicht der bewiesene Media-Flow aber: WebRTC ist der klar niedrigste-Latenz-Pfad und bringt **Audio im selben Stream** (MJPEG kann kein Audio → der heute aktive PCM-WebSocket-Workaround wäre damit überflüssig).
+
+### Empfehlung
+**Roadmap, nicht Sofort-Fix.** Der aktuelle MJPEG+HLS-Zustand ist stabil (Mikes Live-Tests grün). WebRTC als nächstes größeres Feature nach dem GitHub-Release, los über **Option A** (MediaMTX host-Netz oder LAN-IP-Bind) + **Zwei-Port-Mapping (8889/tcp, 8189/udp)**, dann E2E-Latenz mit Zeitstempel verifizieren und die View-Logik um eine `webrtc`-Stream-Art erweitern (Fallback auf MJPEG/HLS wenn ICE fehlschlägt). Profilvermutung GLY NAV (H.264 High @ 2304×1296) real testen, sobald eine echte Kamera via WebRTC läuft.
+
+**Beweis-Artefakte:** `/tmp/whep_client.py` (aiortc-WHEP-Client), `/tmp/whep_offer.py` (roher SDP-Test). MediaMTX v1.12.3 im Container.
