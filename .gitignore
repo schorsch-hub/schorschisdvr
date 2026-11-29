@@ -34,3 +34,6 @@ app/motion-snapshot-erkennung.jpg
 
 # --- Container/OS ---------------------------------------------------
 .docker/
+
+# --- Secrets (maschine-spezifisch, nie publizieren) -------------
+.env
