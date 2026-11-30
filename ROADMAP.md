@@ -1892,4 +1892,4 @@ Die gemessenen **0,19 s (First-Frame-nach-Answer)** sind die *inhärente WebRTC-
 3. TLS-Kette: Pangolin terminiert (SSO-Cookies leben dort) → MediaMTX `webrtcEncryption: no` hinterm Proxy **oder** End-to-End-TLS mit `webrtcServerCert/Key` — dann aber WHEPS, SSO-Cookies über Pangolin
 4. Advertised-ICE-IP muss die **öffentliche** sein (sonst bricht der 4G-Client ICE ab) → exakt der `webrtcAdditionalHosts`-Test, der noch steht
 5. UI: View-Logik um `webrtc`-Stream-Art + Fallback (siehe oben)
-**Status:** Parked — Mike ging offline (Cams auch), Fortsetzung bei Gelegenheit. Alles bewiesene Basis steht oben (Option A + WHEP-Flow).
+**Status (Update 30.11.):** ✅ **Garten-Deployment LÄUFT.** Mike hat SchorschisDVR per Docker auf dem Garten-PC installiert, erreichbar unter `https://schorschisdvr.vpngarten.de/` (Pangolin + SSO). **Auto-Discovery fand die Garten-Cam `192.168.100.252` auf Anhieb, es streamt.** Außenhülle von Homelab aus: 443 erreichbar, HTTP 401 (SSO-Wand) — Stream selbst nur mit VPN/SSO verifizierbar. Nächster möglicher Hebel: WebRTC in der Garten-Instanz anmachen (dann steht der `webrtcAdditionalHosts`-4G-IP-Test + Pangolin UDP-Durchleitung).
