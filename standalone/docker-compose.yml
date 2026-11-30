@@ -44,6 +44,10 @@ services:
       # Alle Daten sind Bind-Mounts — überleben jeden Rebuild/Recreate
       # (dieselbe Lektion wie 15.11.: nie Daten in den Writable-Layer).
       - ${DVR_DATA_DIR}/recordings:/data/recordings
+      # ACHTUNG (30.11., Garten-Lektion): config.json muss VOR dem ersten
+      # compose-up als DATEI existieren — Docker legt einen fehlenden
+      # Bind-Mount-Source sonst als VERZEICHNIS an, und die App kann nie
+      # speichern (IsADirectoryError). Vor dem Erststart: touch $DVR_DATA_DIR/config.json
       - ${DVR_DATA_DIR}/config.json:/data/config.json
       - ${DVR_DATA_DIR}/creds:/data/creds
       - ${DVR_DATA_DIR}/models:/app/models
