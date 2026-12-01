@@ -1902,7 +1902,7 @@ Die gemessenen **0,19 s (First-Frame-nach-Answer)** sind die *inhärente WebRTC-
 1. ✅ Signaling: WHEP-POST → 201, ICE offeriert LAN- + VPN-IP
 2. ✅ **Medien durch die VPN**: aiortc-Client (Homelab) → `152.89.104.101:8889` WHEP + `:8189` ICE/UDP → Pangolin → 35–45 Frames, ICE `checking→completed`
 3. ✅ **HEVC-Problem gelöst**: Cam ist H265 (Browser kann's nicht) → App-Relay transkodiert immer nach H264 (ffmpeg-Subprozess → MediaMTX-Pfad)
-4. ✅ **App-Integration deployed** (Commit `a1b2c3d`, Garten-Rebuild): `camera/webrtc.py` (RelayManager: dynamische Pfade per MediaMTX-API, idle-gated 45 s, Watchdog), App-Routen `/webrtc/start|stop|status|whep` (WHEP = Signalisierungs-Proxy für die HTTPS-Origin; Medien laufen direkt über die ICE-Candidates), UI-Button **WebRTC** mit HLS-Fallback
+4. ✅ **App-Integration deployed** (Commit `88cf6e8`, Garten-Rebuild): `camera/webrtc.py` (RelayManager: dynamische Pfade per MediaMTX-API, idle-gated 45 s, Watchdog), App-Routen `/webrtc/start|stop|status|whep` (WHEP = Signalisierungs-Proxy für die HTTPS-Origin; Medien laufen direkt über die ICE-Candidates), UI-Button **WebRTC** mit HLS-Fallback
 5. ✅ **Finale E2E über die App-Kette**: Relay via App-Route gestartet → WHEP per VPN-IP → 20 Frames in 12 s, ICE completed
 
 **Noch offen (klein):** (1) **Echter Browser-Test hinter SSO** — die Kette ist per aiortc bewiesen, aber der Klick im Browser (RTCPeerConnection + SSO-Session) ist nicht selbst gemacht; Mikes Go = UI-Button drücken. (2) H264-Quellen werden aktuell auch transkodiert (v1-Entscheidung, generisch) — `-c:v copy`-Pass-Through wäre eine spätere CPU-Optimierung. (3) Audio ist im WebRTC-Pfad aus (Relay video-only) — MJPEG/HLS-Pfade behalten den Audio-WS.
