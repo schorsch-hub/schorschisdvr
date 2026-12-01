@@ -834,12 +834,14 @@ async def webrtc_whep(cam_id: str, request: Request):
     status, answer, location = await loop.run_in_executor(
         None, webrtc._whep_proxy, cam_id, offer.decode(errors="replace"))
     if status == 201:
-        return JSONResponse(
+        # 1.12. BUGFIX: JSONResponse WUERDE das SDP als JSON-String
+        # codieren (Anfuehrungszeichen + escapierte \r\n) — der Browser
+        # koennte es nicht parsen, ICE startete nie, MediaMTX meldete
+        # "deadline exceeded". Rohes SDP mit media_type (keine JSON-Huelle).
+        return Response(
             content=answer, status_code=201,
-            headers={
-                "Content-Type": "application/sdp",
-                "Location": f"/api/cameras/{cam_id}/webrtc/whep{location}",
-            })
+            media_type="application/sdp",
+            headers={"Location": location or ""})
     # Fehler: MediaMTX meldet z.B. 400 "codecs not supported" oder 404
     # (Pfad fehlt / Relay nicht gestartet).
     raise HTTPException(status_code=status, detail=answer[:300] or "WHEP-Fehler")
