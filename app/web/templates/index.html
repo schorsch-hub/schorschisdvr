@@ -496,9 +496,9 @@ let viewStream = null;
 // „wird gestoppt“, „gestoppt“, Fehler. Zwei Anlaufstellen: der Badge im
 // Viewer-Kopf (immer sichtbar) und der Placeholder-Text in der Stage
 // (sichtbar, wenn kein Bild da ist).
-function streamStateSet(text, cls = "muted") {
+function streamStateSet(text, cls = "muted", title) {
   const b = $("stream-state");
-  if (b) { b.textContent = text; b.className = "badge " + cls; }
+  if (b) { b.textContent = text; b.className = "badge " + cls; if (title) b.title = title; else b.removeAttribute("title"); }
 }
 
 function streamStateFromCam(cam, kind) {
@@ -1423,16 +1423,39 @@ async function playWebrtc() {
     const vid = $("webrtc");
     $("placeholder").style.display = "none";
     vid.style.display = "block";
-    const pc = new RTCPeerConnection();
+    // iceServers (1.12., Garten-Browser-Fall): STUN, damit der Browser
+    // (handy, 4G-NAT) seinen oeffentlichen Reflexiv-Kandidaten findet.
+    // Ohne STUN hat ein NAT-Client nur private Host-Kandidaten — die
+    // Server-Seite (Garten) kann nicht zurueckrouten.
+    const pc = new RTCPeerConnection({ iceServers: [
+      { urls: ["stun:stun.l.google.com:19302"] },
+    ] });
     window._webrtcPc = pc;
     pc.addTransceiver("video", { direction: "recvonly" });
     pc.ontrack = (ev) => { vid.srcObject = ev.streams[0]; };
-    pc.onconnectionstatechange = () => {
+    pc.onicecandidate = (ev) => {
+      // Diagnostics (1.12.): welche Kandidaten hat der Browser?
+      if (ev.candidate) console.log("[WebRTC] candidate:", ev.candidate.candidate);
+    };
+    pc.onconnectionstatechange = async () => {
       if (pc.connectionState === "connected") {
         viewStream = { cam: state.selected, kind: "webrtc", at: Date.now() };
         // Relay-laues nicht an der MJPEG-Pipeline an (cam.state bleibt
         // "stopped") — daher Badge direkt, nicht ueber streamStateFromCam.
-        streamStateSet("▶ laeuft (WEBRTC)", "ok");
+        // Diagnostics: welches Kandidatenpaar hat gewonnen? (Title des
+        // Status-Badges — wichtig fuer die VPN-Fehlersuche).
+        let pair = "unbekannt";
+        try {
+          const stats = await pc.getStats();
+          stats.forEach(r => {
+            if (r.type === "candidate-pair" && r.state === "succeeded") {
+              const rc = r.remoteCandidate && r.remoteCandidate.ip;
+              pair = (r.localCandidate && r.localCandidate.ip) + " <-> " + rc + ":" + r.remoteCandidate.port;
+            }
+          });
+        } catch {}
+        streamStateSet("▶ laeuft (WEBRTC)", "ok", "ICE-Paar: " + pair);
+        console.log("[WebRTC] verbunden, ICE-Paar:", pair);
         vid.play().catch(() => {});
       } else if (pc.connectionState === "failed") {
         streamStateSet("⚠ WebRTC: ICE fehlgeschlagen", "err");
