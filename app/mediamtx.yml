@@ -1,6 +1,10 @@
 # MediaMTX — minimaler Test-RTSP-Server für den Nachbau
 logLevel: info
 logDestinations: [stdout]
+# 1.12.: API (nur loopback) — WebRTC-Relay legt Kamera-Pfade DYNAMISCH an
+# (POST /v3/config/paths/add), statt Config editieren + mediamtx-Restart.
+api: true
+apiAddress: 127.0.0.1:9997
 rtspAddress: :8554
 rtspTransports: [tcp]
 # 29.11., WebRTC-Option A (host-Netz): die Box hat searxng auf Host-:8888 —

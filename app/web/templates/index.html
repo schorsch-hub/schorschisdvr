@@ -32,6 +32,7 @@
         <button id="btn-probe" disabled>Probe</button>
         <button id="btn-play" disabled>Play</button>
         <button id="btn-hls" disabled>HLS</button>
+        <button id="btn-webrtc" disabled title="WebRTC (<1s Latenz, H264 via MediaMTX; Fallback HLS)">WebRTC</button>
         <button id="btn-stop" disabled>Stop</button>
         <button id="btn-audio-on" disabled title="Echtzeit-Ton an/aus (WebSocket-Roh-PCM)">🔇</button>
         <input id="audio-vol" type="range" min="0" max="100" value="100" disabled title="Lautstärke (Echtzeit-Ton)" style="width:76px; align-self:center">
@@ -49,6 +50,7 @@
     <div class="stage" id="stage">
       <img id="mjpeg" alt="Kein Stream aktiv" style="display:none">
       <video id="hls" playsinline muted controls style="display:none; width:100%; height:100%; object-fit:contain"></video>
+    <video id="webrtc" playsinline muted controls style="display:none; width:100%; height:100%; object-fit:contain"></video>
       <div class="placeholder" id="placeholder">Keine Kamera ausgewählt</div>
       <!-- Jump-to-event (22.11., REA-Idee 3): Banner, wenn der Player ein
            Event-Fenster (VOD) abspielt statt Live. "Zurück zum Live" kehrt
@@ -1016,6 +1018,7 @@ async function select(camId) {
   renderList(state.cameras);
   updateMeta(camId);
   for (const id of ["btn-probe","btn-play","btn-hls","btn-stop","btn-delete"]) $(id).disabled = false;
+  $("btn-webrtc").disabled = false;
 }
 
 function stopView() {
@@ -1025,9 +1028,14 @@ function stopView() {
     try { window._hls.destroy(); } catch {}
     window._hls = null;
   }
-  const img = $("mjpeg"), vid = $("hls"), ph = $("placeholder");
+  // WebRTC-PC (1.12.): MIT schliessen — sonst streamt die alte Camera
+  // durch den Relay weiter, der Server sieht nreaders>0 und gibt nicht frei.
+  if (window._webrtcPc) { try { window._webrtcPc.close(); } catch {} window._webrtcPc = null; }
+  const img = $("mjpeg"), vid = $("hls"), vw = $("webrtc"), ph = $("placeholder");
   img.style.display = "none";
   vid.style.display = "none";
+  if (vw) vw.style.display = "none";
+  if (vw) { try { vw.srcObject = null; } catch {} }
   img.src = "";
   if (!vid.paused) try { vid.pause(); } catch {}
   vid.removeAttribute("src");   // src="" allein cleared in manchen Browsern nicht
@@ -1396,6 +1404,62 @@ async function playHls() {
   audioEnable(await audioAvailable());
 }
 
+// --- WebRTC (1.12.): <1s-Latenz via MediaMTX/WHEP --------------------
+// 1) Relay starten (Kamera→MediaMTX, Server-Seite)
+// 2) WHEP-Proxy: Client-Offer (RTCPeerConnection) an /webrtc/whep senden
+// 3) Antwort-SDP setzen — danach laufen die Medien DIREKT zu den
+//    ICE-Candidates (LAN- + VPN-IP), nicht durch den App-Server.
+// Fallback: schlägt das fehl (kein MediaMTX, Codec, VPN-UDP zu),
+// auf HLS ausweichen statt totzusehen.
+async function playWebrtc() {
+  if (!state.selected) return;
+  stopView();
+  streamStateSet("⏳ WebRTC wird gestartet…", "muted");
+  try {
+    const st = await api("POST", `/api/cameras/${state.selected}/webrtc/start`);
+    if (!st.ok || !st.available) {
+      throw new Error(st.error || "MediaMTX nicht verfügbar");
+    }
+    const vid = $("webrtc");
+    $("placeholder").style.display = "none";
+    vid.style.display = "block";
+    const pc = new RTCPeerConnection();
+    window._webrtcPc = pc;
+    pc.addTransceiver("video", { direction: "recvonly" });
+    pc.ontrack = (ev) => { vid.srcObject = ev.streams[0]; };
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === "connected") {
+        viewStream = { cam: state.selected, kind: "webrtc", at: Date.now() };
+        // Relay-laues nicht an der MJPEG-Pipeline an (cam.state bleibt
+        // "stopped") — daher Badge direkt, nicht ueber streamStateFromCam.
+        streamStateSet("▶ laeuft (WEBRTC)", "ok");
+        vid.play().catch(() => {});
+      } else if (pc.connectionState === "failed") {
+        streamStateSet("⚠ WebRTC: ICE fehlgeschlagen", "err");
+      }
+    };
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    // Signalisierung über den App-Proxy (HTTPS-Origin, kein Mixed Content).
+    const res = await fetch(`/api/cameras/${state.selected}/webrtc/whep`, {
+      method: "POST",
+      headers: { "Content-Type": "application/sdp" },
+      body: offer.sdp,
+    });
+    if (!res.ok) throw new Error((await res.text()).slice(0, 120) || res.statusText);
+    const answerSdp = await res.text();
+    await pc.setRemoteDescription({ type: "answer", sdp: answerSdp });
+    audioEnable(false);  // WebRTC-Pfad: kein Audio (Relay ist video-only)
+  } catch (err) {
+    if (window._webrtcPc) { try { window._webrtcPc.close(); } catch {} window._webrtcPc = null; }
+    $("webrtc").style.display = "none";
+    streamStateSet("⚠️ WebRTC nicht verfügbar: " + err.message, "err");
+    // Fallback auf HLS — Bild statt nichts (Latenz-Kompromiss).
+    console.warn("WebRTC-Fehler, Fallback HLS:", err);
+    playHls();
+  }
+}
+
 // --- Jump-to-event (22.11., REA-Idee 3) ----------------------------
 // Statt Live-Stream: das Segment-Fenster RUND UM ein Event aus dem
 // HLS-Ringpuffer als VOD abspielen. Der Server baut eine ENDLIST-Playlist
@@ -1514,6 +1578,7 @@ async function removeCamera() {
   state.selected = null;
   stopView();
   for (const id of ["btn-probe","btn-play","btn-hls","btn-stop","btn-delete"]) $(id).disabled = true;
+  $("btn-webrtc").disabled = true;
   await refresh();
 }
 
@@ -1841,6 +1906,7 @@ $("add-form").onsubmit = async (e) => {
 $("btn-probe").onclick = probe;
 $("btn-play").onclick = playMjpeg;
 $("btn-hls").onclick = playHls;
+$("btn-webrtc").onclick = playWebrtc;
 $("btn-stop").onclick = stopStream;
 $("btn-delete").onclick = removeCamera;
 

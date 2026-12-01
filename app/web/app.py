@@ -32,6 +32,7 @@ from camera.rtsp import (CameraManager, probe_stream, StreamState,
                        rtsp_args, rtsp_url_with_creds,
                        resolve_background_url,
                        camera_credentials)
+from camera.webrtc import WebRTCRelayManager
 from camera import creds_store
 from camera.motion import MotionManager, MotionConfig
 from camera.record import RecordingManager, RecordConfig
@@ -206,6 +207,7 @@ rule_engine = ContextRuleEngine(RECORDINGS_DIR / "rules")
 motion = MotionManager(recordings_dir=RECORDINGS_DIR, detector_width=640,
                       zone_store=zone_store)
 recorder = RecordingManager(recordings_dir=RECORDINGS_DIR)
+webrtc = WebRTCRelayManager(manager)  # 1.12.: Kamera→MediaMTX-Relay
 # Kontext-Regeln (22.11.): Engine in die Manager verdrahten — NACH der
 # Instanziierung, sonst NameError.
 motion.rule_engine = rule_engine
@@ -786,6 +788,61 @@ async def stop_mjpeg(cam_id: str):
         raise HTTPException(404, "Kamera nicht gefunden")
     await manager.stop_mjpeg(cam_id)
     return {"ok": True, "state": manager.get_camera(cam_id).state.value}
+
+
+# ---------- WebRTC (1.12.): Kamera→MediaMTX-Relay + WHEP-Proxy ----------
+# Medien laufen NICHT durch diese Routen — nur das Relay-Orchestrieren
+# (start/stop/status) und die WHEP-Signalisierung (SDP-hin/zurück). ICE/RTP/
+# DTLS geht direkt zu den MediaMTX-Candidates (LAN- + VPN-IP). Siehe
+# camera/webrtc.py Modul-Doku.
+
+@app.post("/api/cameras/{cam_id}/webrtc/start")
+async def start_webrtc(cam_id: str):
+    if not manager.get_camera(cam_id):
+        raise HTTPException(404, "Kamera nicht gefunden")
+    ok = await webrtc.start(cam_id)
+    return {"ok": ok, **(await webrtc.status(cam_id))}
+
+
+@app.post("/api/cameras/{cam_id}/webrtc/stop")
+async def stop_webrtc(cam_id: str):
+    if not manager.get_camera(cam_id):
+        raise HTTPException(404, "Kamera nicht gefunden")
+    await webrtc.stop(cam_id)
+    return {"ok": True, **(await webrtc.status(cam_id))}
+
+
+@app.get("/api/cameras/{cam_id}/webrtc/status")
+async def webrtc_status(cam_id: str):
+    if not manager.get_camera(cam_id):
+        raise HTTPException(404, "Kamera nicht gefunden")
+    return await webrtc.status(cam_id)
+
+
+@app.post("/api/cameras/{cam_id}/webrtc/whep")
+async def webrtc_whep(cam_id: str, request: Request):
+    """WHEP-Signaling-Proxy: Client-Offer (SDP) an MediaMTX weiterleiten.
+
+    Die UI ist auf HTTPS (Pangolin/SSO) — direktes http://host:8889/whep
+    wäre Mixed Content und blockiert. Hier kommt nur das SDP (klein), die
+    eigentlichen Medien laufen direkt über die ICE-Candidates.
+    """
+    if not manager.get_camera(cam_id):
+        raise HTTPException(404, "Kamera nicht gefunden")
+    offer = await request.body()
+    loop = asyncio.get_running_loop()
+    status, answer, location = await loop.run_in_executor(
+        None, webrtc._whep_proxy, cam_id, offer.decode(errors="replace"))
+    if status == 201:
+        return JSONResponse(
+            content=answer, status_code=201,
+            headers={
+                "Content-Type": "application/sdp",
+                "Location": f"/api/cameras/{cam_id}/webrtc/whep{location}",
+            })
+    # Fehler: MediaMTX meldet z.B. 400 "codecs not supported" oder 404
+    # (Pfad fehlt / Relay nicht gestartet).
+    raise HTTPException(status_code=status, detail=answer[:300] or "WHEP-Fehler")
 
 
 @app.get("/api/cameras/{cam_id}/watchdog")
