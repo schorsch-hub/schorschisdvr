@@ -1427,8 +1427,19 @@ async function playWebrtc() {
     // (handy, 4G-NAT) seinen oeffentlichen Reflexiv-Kandidaten findet.
     // Ohne STUN hat ein NAT-Client nur private Host-Kandidaten — die
     // Server-Seite (Garten) kann nicht zurueckrouten.
+    // iceServers (1.12., 2.12.): STUN + TURN (coturn auf Garten-Box)
+    // TURN brauchen wir, weil der vpngarten-Forward die Source-IP
+    // umschreibt und direkte ICE-UDP-Rückläufe scheitern.
+    const TURN_HOST = "turn:152.89.104.101:3478";
+    const TURN_USERNAME = "1796170878:schorsch";
+    // TURN-Credential 3.12. aus dem Code ENTFERNT: das Repo ist
+    // oeffentlich, ein static-auth-secret gehoert nicht in den Quelltext.
+    // Server liefert die ICE-Server-Config pro Kamera (Platzhalter —
+    // Fallback auf rein STUN bis der Endpoint steht).
+    const TURN_CREDENTIAL = "";
     const pc = new RTCPeerConnection({ iceServers: [
       { urls: ["stun:stun.l.google.com:19302"] },
+      { urls: [TURN_HOST], username: TURN_USERNAME, credential: TURN_CREDENTIAL },
     ] });
     window._webrtcPc = pc;
     pc.addTransceiver("video", { direction: "recvonly" });
