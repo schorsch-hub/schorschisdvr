@@ -66,6 +66,7 @@ RELAY_FPS = 15
 RELAY_BITRATE = "1200k"  # 4G-Upstream-freundlich (Garten)
 RELAY_IDLE_S = 45        # ohne Reader: so lange laufen, dann freigeben
 RELAY_MAX_RESTARTS = 4
+RELAY_AUDIO_DEFAULT = ""  # "" | "on": Video-only vs. Opus-Audio mit
 
 
 def _sanitize(cam_id: str) -> str:
@@ -180,11 +181,40 @@ class WebRTCRelayManager:
             "-r", str(RELAY_FPS),
             "-vf", f"scale={RELAY_WIDTH}:-2",
             "-b:v", RELAY_BITRATE,
-            "-an",
+        ] + self._audio_args(cam) + [
             "-f", "rtsp",
             f"rtsp://127.0.0.1:8554/{path_for(cam_id)}",
         ]
         return cmd
+
+    def _audio_args(self, cam) -> list:
+        """Audio-Argumente fuer den Relay-Command (2.12., Mikes Wunsch).
+
+        Quelle liefert Ton (info.has_audio) → Opus mit. Opus ist der
+        WebRTC-Standard und läuft im Browser ohne Transcoding — WAEN
+        die Kamera aac/alaw/pcm_alaw liefert, muss ffmpeg re-encoden,
+        das deckelt die CPU nicht (separater Kern fuer den Audio-Encoder).
+
+        Ton in DERSELBEN ffmpeg-Pipeline wie das Video = A/V-Sync ist
+        automatisch (kein nachtraegliches Matching von Video-Frames und
+        separatem Audio-Socket wie im WS-Pfad).
+
+        Quelle ist stumm (oder Audio ausgeschaltet) → -an wie zuvor.
+        """
+        if not getattr(cam.info, "has_audio", False):
+            return ["-an"]
+        on = True
+        ov = getattr(self, "_audio_override", {}).get(cam.id)
+        if ov is not None:
+            on = ov
+        else:
+            cfg = getattr(self, "_audio_cfg", None)
+            if cfg is not None:
+                try: on = bool(cfg.get("on", True))
+                except Exception: on = True
+        if not on:
+            return ["-an"]
+        return ["-c:a", "libopus", "-b:a", "64k", "-ac", "1", "-ar", "48000"]
 
     async def _spawn(self, cam_id: str) -> bool:
         cam = self._cameras.get_camera(cam_id)
@@ -248,11 +278,25 @@ class WebRTCRelayManager:
         relay.active = False
         relay.ready = False
 
-    async def start(self, cam_id: str) -> bool:
-        """Relay starten (idempotent). True = läuft oder lief an."""
+    async def start(self, cam_id: str, audio: bool | None = None) -> bool:
+        """Relay starten (idempotent). True = läuft oder lief an.
+
+        audio=None → Server-Policy; True/False = expliziter UI-Wunsch.
+        Bei laufendem Relay erfordert ein Audio-Wechsel einen Neustart
+        (ffmpeg-Cmd ist fest) — bei audio=None ist nichts zu tun.
+        """
+        if audio is not None:
+            if not hasattr(self, "_audio_override"):
+                self._audio_override = {}
+            self._audio_override[cam_id] = bool(audio)
         relay = self.relays.get(cam_id)
         if relay and relay.active and relay.process and relay.process.returncode is None:
-            return relay.ready
+            if audio is None:
+                return relay.ready
+            # Audio-Wechsel an laufendem Relay: alter ffmpeg hat das falsche
+            # Profil — kill + neu spawnen (stopView macht der Client mit).
+            await self._kill(cam_id)
+            await self._delete_path(cam_id)
         if not await self.mmtx_available():
             logger.warning("MediaMTX-API nicht erreichbar — WebRTC-Relay nicht möglich")
             return False
@@ -331,6 +375,20 @@ class WebRTCRelayManager:
 
     # ---------- Status (für UI/Health) ----------
 
+    def _audio_on(self, cam_id: str) -> bool:
+        """Laeuft dieser Relay MIT Ton? (UI zeigt daran Button-State)"""
+        cam = self._cameras.get_camera(cam_id)
+        if not cam or not getattr(cam.info, "has_audio", False):
+            return False
+        ov = getattr(self, "_audio_override", {}).get(cam_id)
+        if ov is not None:
+            return ov
+        cfg = getattr(self, "_audio_cfg", None)
+        if cfg is not None:
+            try: return bool(cfg.get("on", True))
+            except Exception: pass
+        return True
+
     async def status(self, cam_id: str) -> dict:
         relay = self.relays.get(cam_id)
         cam = self._cameras.get_camera(cam_id)
@@ -339,6 +397,8 @@ class WebRTCRelayManager:
             "active": bool(relay and relay.active),
             "ready": bool(relay and relay.ready),
             "codec": cam.info.codec if cam else "",
+            "has_audio": bool(cam.info.has_audio) if cam else False,
+            "audio_on": self._audio_on(cam_id) if cam else False,
             "path": path_for(cam_id) if cam else None,
             "error": relay.error if relay else None,
             "whep": f"{MMTX_WHEP}/{path_for(cam_id)}/whep" if cam else None,

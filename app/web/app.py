@@ -813,10 +813,15 @@ async def stop_mjpeg(cam_id: str):
 # camera/webrtc.py Modul-Doku.
 
 @app.post("/api/cameras/{cam_id}/webrtc/start")
-async def start_webrtc(cam_id: str):
+async def start_webrtc(cam_id: str, payload: dict | None = None):
     if not manager.get_camera(cam_id):
         raise HTTPException(404, "Kamera nicht gefunden")
-    ok = await webrtc.start(cam_id)
+    # audio aus dem Body (2.12.): der UI-Sound-Button schickt explizit
+    # an/aus; fehlt das Feld, entscheidet die Server-Policy.
+    audio = None
+    if isinstance(payload, dict) and "audio" in payload:
+        audio = bool(payload.get("audio"))
+    ok = await webrtc.start(cam_id, audio=audio)
     return {"ok": ok, **(await webrtc.status(cam_id))}
 
 

@@ -1054,6 +1054,7 @@ function stopView() {
   // WebRTC-PC (1.12.): MIT schliessen — sonst streamt die alte Camera
   // durch den Relay weiter, der Server sieht nreaders>0 und gibt nicht frei.
   if (window._webrtcPc) { try { window._webrtcPc.close(); } catch {} window._webrtcPc = null; }
+  window._webrtcAudioOn = false;   // 2.12.: Relay-Ton-Zustand verwerfen
   const img = $("mjpeg"), vid = $("hls"), vw = $("webrtc"), ph = $("placeholder");
   img.style.display = "none";
   vid.style.display = "none";
@@ -1124,14 +1125,17 @@ function audioEnable(hasAudio) {
   // was der Button einschalten koennte. Nicht bloss deaktivieren, sondern
   // auch den Lautstaerke-Regler mitnehmen, sonst klickt der User ins
   // Blaue und wundert sich ueber Stille.
-  if (viewStream && viewStream.kind === "webrtc") {
+    if (viewStream && viewStream.kind === "webrtc") {
+    // 2.12.: Audio IST im WebRTC-Pfad verfuegbar (Opus in derselben
+    // ffmpeg-Pipeline — A/V-Sync automatisch). Der Button schaltet den
+    // Relay-Ton; Kamera ohne Ton bleibt aus.
     const cam = state.cameras.find(c => c.id === state.selected);
     const has = !!(cam && cam.info && cam.info.has_audio);
-    $("btn-audio-on").disabled = true;
-    $("audio-vol").disabled = true;
+    $("btn-audio-on").disabled = !has;
+    $("audio-vol").disabled = !has;
     $("btn-audio-on").title = has
-      ? "Kamera hat Ton — WebRTC-Pfad (Video-only) uebertraegt ihn nicht; fuer Ton HLS/MJPEG nutzen"
-      : "Kein Ton (WebRTC-Pfad ist Video-only)";
+      ? "WebRTC-Ton an/aus (Opus im Stream — Sync automatisch)"
+      : "Kamera liefert keinen Ton";
     return;
   }
   $("btn-audio-on").title = "Echtzeit-Ton an/aus (WebSocket-Roh-PCM)";
@@ -1330,6 +1334,24 @@ function audioEnableBtn(on) {
   }
 }
 
+// WebRTC-Audio-Toggle (2.12.): der Lautsprecher-Button schaltet im
+// WebRTC-Pfad den Ton im Relay um. Aenderung an laufendem ffmpeg =
+// Relay-Neustart (2-3 s Bildunterbrechung, ICE baut neu auf).
+async function webrtcToggleAudio() {
+  if (!state.selected) return;
+  const next = !window._webrtcAudioOn;
+  try {
+    streamStateSet((next ? "Ton an" : "Ton aus") + " — Relay-Neustart", "muted");
+    await api("POST", "/api/cameras/" + state.selected + "/webrtc/start",
+              { audio: next });
+    if (window._webrtcPc) { try { window._webrtcPc.close(); } catch {} window._webrtcPc = null; }
+    await playWebrtc(next);
+    window._webrtcAudioOn = next;
+  } catch (e) {
+    streamStateSet("WebRTC-Ton-Fehler: " + e.message, "err");
+  }
+}
+
 $("btn-audio-on").onclick = async () => {
   const an = !audioOn;
   if (an) {
@@ -1449,15 +1471,20 @@ async function playHls() {
 //    ICE-Candidates (LAN- + VPN-IP), nicht durch den App-Server.
 // Fallback: schlägt das fehl (kein MediaMTX, Codec, VPN-UDP zu),
 // auf HLS ausweichen statt totzusehen.
-async function playWebrtc() {
+async function playWebrtc(withAudio) {
+  // withAudio: true = Relay MIT Ton starten (UI-Sound-Button), undefined =
+  // Server-Policy. Beim Umschalten ruft webrtcToggleAudio() uns mit true/false.
   if (!state.selected) return;
   stopView();
   streamStateSet("⏳ WebRTC wird gestartet…", "muted");
   try {
-    const st = await api("POST", `/api/cameras/${state.selected}/webrtc/start`);
+    const st = await api("POST", `/api/cameras/${state.selected}/webrtc/start`,
+                         withAudio === undefined ? {} : { audio: !!withAudio });
     if (!st.ok || !st.available) {
       throw new Error(st.error || "MediaMTX nicht verfügbar");
     }
+    // Merken, was der Relay wirklich fuehrt (API sagt's uns).
+    window._webrtcAudioOn = !!st.audio_on;
     const vid = $("webrtc");
     $("placeholder").style.display = "none";
     vid.style.display = "block";
@@ -1481,7 +1508,23 @@ async function playWebrtc() {
     ] });
     window._webrtcPc = pc;
     pc.addTransceiver("video", { direction: "recvonly" });
-    pc.ontrack = (ev) => { vid.srcObject = ev.streams[0]; };
+    // Audio-Transceiver (2.12.): nur wenn der Relay Ton fuehrt — ein
+    // recvonly-Audio ohne Server-Spur wuerde den ICE-Handshake nicht
+    // stoeren, aber die SDP-Verhandlung mit einer nonexistenten m-line
+    // verwirren. Frueher: Relay video-only, darum kein Audio-Transceiver.
+    if (st.audio_on) {
+      try { pc.addTransceiver("audio", { direction: "recvonly" }); } catch {}
+    }
+    pc.ontrack = (ev) => {
+      // Video+Audio kommen als EINE MediaStream (dieselbe Quelle) —
+      // Sync ist automatisch, siehe _audio_args-Doku in webrtc.py.
+      vid.srcObject = ev.streams[0];
+      if (ev.track && ev.track.kind === "audio") {
+        // Ton startet stummgeschaltet (Browser-Autoplay-Policy); der
+        // User dreht selbst auf.
+        vid.muted = true;
+      }
+    };
     pc.onicecandidate = (ev) => {
       // Diagnostics (1.12.): welche Kandidaten hat der Browser?
       if (ev.candidate) console.log("[WebRTC] candidate:", ev.candidate.candidate);
@@ -1521,7 +1564,11 @@ async function playWebrtc() {
     if (!res.ok) throw new Error((await res.text()).slice(0, 120) || res.statusText);
     const answerSdp = await res.text();
     await pc.setRemoteDescription({ type: "answer", sdp: answerSdp });
-    audioEnable(false);  // WebRTC-Pfad: kein Audio (Relay ist video-only)
+    // WebRTC-Audio (2.12.): der Button-Zustand kommt aus audioEnable(),
+    // das den webrtc-Zweig kennt (an/aus je nach has_audio). Ton-Ausgabe
+    // läuft hier über das <video>-Element selbst; vid.muted startet true
+    // (Autoplay-Policy), der User dreht per Lautstärkeregler/Button auf.
+    audioEnable(await audioAvailable());
   } catch (err) {
     if (window._webrtcPc) { try { window._webrtcPc.close(); } catch {} window._webrtcPc = null; }
     $("webrtc").style.display = "none";
