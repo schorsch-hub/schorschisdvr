@@ -50,6 +50,7 @@ import urllib.request
 
 from camera.rtsp import (
     _ffmpeg_path,
+    probe_stream,   # Auto-Probe vor Relay-Start (2.12.)
     rtsp_args,
     rtsp_url_with_creds,
 )
@@ -278,6 +279,34 @@ class WebRTCRelayManager:
         relay.active = False
         relay.ready = False
 
+    async def _ensure_probed(self, cam, max_age_s: float = 300.0) -> bool:
+        """Kamera-Info auffrischen, wenn sie fehlt oder aelter als max_age_s.
+
+        Warum (2.12., Mikes Wunsch Auto-Probe): Nach jedem Container-Neustart
+        ist cam.info leer — _audio_args() sieht has_audio=False und baut
+        defensiv -an. Der Relay startet also stumm, obwohl die Kamera Ton
+        hat (Falle: erster WebRTC-Klick nach Deploy). Die Probe ist ein
+        einziger ffprobe-Call (~1-2 s), der hier genau dann passiert, wenn
+        er gebraucht wird — nicht periodisch im Hintergrund.
+
+        Rückgabe True = Info ist frisch/erfolgreich. Fehler ist nicht
+        fatal: der Relay startet auch ohne frische Info (dann ohne Ton),
+        genau wie vorher.
+        """
+        try:
+            info_at = getattr(cam, "last_probe_at", None) or 0.0
+            if (cam.info and cam.info.codec and info_at > 0
+                    and (time.time() - info_at) < max_age_s):
+                return True
+            cam.info = await probe_stream(rtsp_url_with_creds(cam))
+            cam.last_probe_at = time.time()
+            logger.info("Auto-Probe (Relay-Start): %s (%s, audio=%s)",
+                        cam.name, cam.info.codec, cam.info.has_audio)
+            return True
+        except Exception as exc:
+            logger.warning("Auto-Probe fehlgeschlagen %s: %s", cam.name, exc)
+            return False
+
     async def start(self, cam_id: str, audio: bool | None = None) -> bool:
         """Relay starten (idempotent). True = läuft oder lief an.
 
@@ -300,6 +329,9 @@ class WebRTCRelayManager:
         if not await self.mmtx_available():
             logger.warning("MediaMTX-API nicht erreichbar — WebRTC-Relay nicht möglich")
             return False
+        # Auto-Probe (2.12.): frische Codec/Audio-Info VOR dem Spawn, sonst
+        # baut _audio_args() -an (Ton weg).
+        await self._ensure_probed(self._cameras.get_camera(cam_id))
         ok = await self._spawn(cam_id)
         if ok:
             relay = self.relays[cam_id]
