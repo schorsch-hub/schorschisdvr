@@ -478,7 +478,23 @@ async def api_log(lines: int = 200, level: str = ""):
 
 @app.get("/api/cameras")
 async def list_cameras():
-    return manager.health_snapshot()
+    snap = manager.health_snapshot()
+    # WebRTC-Relay-Zustand (2.12.): das Menue und der Audio-Button
+    # sollen wissen, dass der WebRTC-Kanal laeuft — der Relay liegt
+    # AUSSERHALB der mjpeg/hls-Pipeline, cam.state bleibt davon
+    # unberuehrt. Ohne dieses Feld kennt das UI nur "stopped".
+    try:
+        wr = await webrtc.status_all([c["id"] for c in snap])
+    except Exception:
+        wr = {}
+    for c in snap:
+        st = wr.get(c["id"]) or {}
+        c["webrtc"] = {
+            "active": bool(st.get("active")),
+            "ready": bool(st.get("ready")),
+            "available": bool(st.get("available")),
+        }
+    return snap
 
 
 @app.post("/api/cameras")

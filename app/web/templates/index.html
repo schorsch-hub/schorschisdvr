@@ -979,11 +979,18 @@ function renderList(cams) {
     const hrc = cam.hls_restart_count > 0
       ? `<span class="wd-restarts" title="HLS ${cam.hls_restart_count}× neu gestartet">↻${cam.hls_restart_count}</span>`
       : "";
+    // WebRTC-Relay-Badge (2.12.): der Relay laeuft unabhaengig vom
+    // MJPEG/HLS-Zustand — cam.state sagt nichts darueber. Zeigt an, wenn
+    // MediaMTX fuer diese Kamera einen Pfad bedient (auch ohne Viewer).
+    const wr = cam.webrtc || {};
+    const wrc = wr.active
+      ? `<span class="wd-badge" title="WebRTC-Relay aktiv (MediaMTX-Pfad bereit${wr.ready ? ", streamt" : ""})">📡</span>`
+      : "";
     row.innerHTML = `
       <div>
         <strong>${escapeHtml(cam.name)}</strong>
         <span class="muted small">${escapeHtml(cam.id)}</span>
-        <span class="cam-online ${camBadgeKlasse(cam)}" title="${camBadgeTitel(cam)}"></span>
+        <span class="cam-online ${camBadgeKlasse(cam)}" title="${camBadgeTitel(cam)}"></span>${wrc}
       </div>
       <div class="state">
         <span class="dot ${cam.state}"></span>${cam.state} ${wd}${rc}${hwd}${hrc}
@@ -1113,6 +1120,21 @@ async function audioAvailable() {
 }
 
 function audioEnable(hasAudio) {
+  // WebRTC-Kanal (2.12.): der Relay ist video-only — es gibt nichts,
+  // was der Button einschalten koennte. Nicht bloss deaktivieren, sondern
+  // auch den Lautstaerke-Regler mitnehmen, sonst klickt der User ins
+  // Blaue und wundert sich ueber Stille.
+  if (viewStream && viewStream.kind === "webrtc") {
+    const cam = state.cameras.find(c => c.id === state.selected);
+    const has = !!(cam && cam.info && cam.info.has_audio);
+    $("btn-audio-on").disabled = true;
+    $("audio-vol").disabled = true;
+    $("btn-audio-on").title = has
+      ? "Kamera hat Ton — WebRTC-Pfad (Video-only) uebertraegt ihn nicht; fuer Ton HLS/MJPEG nutzen"
+      : "Kein Ton (WebRTC-Pfad ist Video-only)";
+    return;
+  }
+  $("btn-audio-on").title = "Echtzeit-Ton an/aus (WebSocket-Roh-PCM)";
   $("btn-audio-on").disabled = !hasAudio;
   $("audio-vol").disabled = !hasAudio;
 }
