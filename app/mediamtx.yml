@@ -12,6 +12,10 @@ rtspTransports: [tcp]
 # HLS-Adresse daher auf den freien Host-Port 8898 (Produktion nutzt ihn
 # nicht — die App-HLS kommt aus den eigenen cam_hls-Dateien).
 hlsAddress: :8898
+# 2.12.: Host-Netz — MediaMTX advertised sonst 127.0.0.1 als local
+# candidate. Mit der WAN-IP (92.211.1.250) kommt ICE im Garten-LAN
+# und ueber Pangolin direkt zustande, statt ueber prflx/relayed.
+webrtcAdditionalHosts: [92.211.1.250]
 protocols: [tcp]
 paths:
   test:
