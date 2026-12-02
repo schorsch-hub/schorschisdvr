@@ -502,10 +502,26 @@ function streamStateSet(text, cls = "muted", title) {
 }
 
 function streamStateFromCam(cam, kind) {
-  // Mappt den health-State + lokalen View auf die Anzeige. kind: der
-  // aktuell im Viewer gezeigte Kanal (mjpeg/hls) — running heißt pro
+  // Mappet den health-State + lokalen View auf die Anzeige. kind: der
+  // aktuell im Viewer gezeigte Kanal (mjpeg/hls/webrtc) — running heißt pro
   // Kanal, aber der Badge zeigt den Kamera-Zustand (connect = ffmpeg
   // startet gerade, egal welcher Kanal).
+  // WebRTC-Ausnahme (2.12.): der Relay läuft AUSSERHALB der mjpeg/hls-
+  // Pipeline — cam.state bleibt "stopped", während der WebRTC-Kanal
+  // aktiv streamt. refresh() (alle 5 s) würde den Badge sonst jedes Mal
+  // auf "gestoppt" zurückklatschen, obwohl Bild+PTZ leben. Wenn also
+  // WebRTC der gezeigte Kanal ist, entscheidet der PC-Zustand, nicht
+  // cam.state.
+  if (kind === "webrtc") {
+    const pc = window._webrtcPc;
+    const cs = pc ? pc.connectionState : "closed";
+    if (cs === "connected") streamStateSet("▶ laeuft (WEBRTC)", "ok",
+      "ICE verbunden · Medien direkt");
+    else if (cs === "connecting" || cs === "new") streamStateSet("⏳ WebRTC verbindet…", "muted");
+    else if (cs === "failed") streamStateSet("⚠ WebRTC: ICE fehlgeschlagen", "err");
+    else streamStateSet("■ WebRTC gestoppt", "muted");
+    return;
+  }
   if (!cam) { streamStateSet("—", "muted"); return; }
   switch (cam.state) {
     case "connecting":  streamStateSet("⏳ Stream wird gestartet…", "muted"); break;
