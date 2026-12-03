@@ -2993,9 +2993,23 @@ async function kiInitTriggerSelect() {
   } catch (e) { /* Panel evtl. nicht vorhanden */ }
 }
 
+// --- Aktives View-Element fuer den KI-Overlay (3.12.) ---
+// MJPEG rendert in <img>, HLS und WebRTC in <video> — beides kann im
+// Stage liegen. Der Overlay-Layer muss sich an das SICHTBARE koppeln,
+// nicht fest an das img (sonst: WebRTC/HLS zeigen keine KI-Boxen).
+function kiViewEl() {
+  const img = $("mjpeg");
+  if (img && img.style.display !== "none" && img.naturalWidth) return img;
+  for (const id of ["hls", "webrtc"]) {
+    const v = $(id);
+    if (v && v.style.display !== "none" && v.videoWidth) return v;
+  }
+  return null;
+}
+
 async function kiDrawOverlay() {
   if (!state.selected) return;
-  const img = $("mjpeg");
+  const img = kiViewEl();
   const stage = $("stage");
   let canvas = $("ki-overlay");
   if (!canvas) {
@@ -3005,12 +3019,19 @@ async function kiDrawOverlay() {
     canvas.style.pointerEvents = "none";
     stage.appendChild(canvas);
   }
-  if (!img || img.style.display === "none" || !img.naturalWidth) {
+  if (!img) {
     canvas.style.display = "none";
     return;
   }
-  canvas.width = img.naturalWidth;
-  canvas.height = img.naturalHeight;
+  // Video-Elemente: videoWidth/videoHeight statt naturalWidth/naturalHeight
+  const natW = img.naturalWidth || img.videoWidth || 0;
+  const natH = img.naturalHeight || img.videoHeight || 0;
+  if (!natW || !natH) {
+    canvas.style.display = "none";
+    return;
+  }
+  canvas.width = natW;
+  canvas.height = natH;
   canvas.style.width = img.clientWidth + "px";
   canvas.style.height = img.clientHeight + "px";
   canvas.style.left = img.offsetLeft + "px";
