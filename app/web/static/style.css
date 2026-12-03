@@ -599,6 +599,24 @@ h2:not(:first-child) { margin-top: 20px; }
 
 /* User/Pass-Dialog in der Device-Zeile, bei „RTSP prüfen" (24.11.) —
    nimmt durch flex-wrap die ganze Breite ein. */
+.disc-cred {
+  /* Schluessel-Button (3.12.): Dialog ohne Check — nur Zugang aendern. */
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 2px 8px;
+  cursor: pointer;
+  line-height: 1.4;
+}
+.disc-cred:hover { border-color: var(--accent); }
+
+/* Erklaerung WARUM der Cred-Dialog auftaucht (3.12.): nach gescheitertem
+   Auto-Check ohne Auth — der Grund steht über den Eingabefeldern. */
+.disc-credbox .cred-why {
+  flex: 1 1 100%;
+  font-size: 11px;
+}
+
 .disc-credbox {
   flex: 1 1 100%;
   display: flex;

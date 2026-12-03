@@ -1822,6 +1822,7 @@ function discRender(devs) {
       </div>
       <div class="disc-actions">
         <button type="button" class="disc-check">RTSP prüfen</button>
+        <button type="button" class="disc-cred" title="Zugangsdaten für diese Kamera ansehen/ändern">🔑</button>
         <button type="button" class="disc-adopt">Übernehmen</button>
       </div>`;
     // --- RTSP prüfen: erst ONVIF-URL, sonst Pfad suchen (9.11.) ---
@@ -1841,11 +1842,15 @@ function discRender(devs) {
     // welche Creds?). Jetzt: Klick → Inline-Dialog in der Zeile, vorbefüllt
     // aus den globalen Feldern, Ergebnis gehört ZU dieser Kamera
     // (d._user/d._pass) und fließt auch ins "Übernehmen" ein.
-    function showCredPrompt(onDone) {
+    function showCredPrompt(onDone, why) {
       if (row.querySelector(".disc-credbox")) return;   // schon offen
       const box = document.createElement("div");
       box.className = "disc-credbox";
+      const grund = why
+        ? `<span class="cred-why" style="color:var(--err)">${discEscape(why)}</span>`
+        : "";
       box.innerHTML = `
+        ${grund}
         <span class="muted small">Zugang für ${discEscape(d.ip)}:</span>
         <input type="text" class="cred-u" placeholder="User (leer = ohne Auth)" autocomplete="off">
         <input type="password" class="cred-p" placeholder="Passwort" autocomplete="new-password">
@@ -1855,6 +1860,10 @@ function discRender(devs) {
       const pIn = box.querySelector(".cred-p");
       // Vorbefüllung: zuletzt für diese Kamera eingegebene Creds;
       // wenn's die noch nicht gibt, die globalen Scan-Felder.
+      // Vorbefüllung (26.11.): Kamera-spezifische Creds (aus einem
+      // vorherigen Prüf-Dialog an DIESER Kamera); sonst leer — die
+      // globalen User/Pass-Felder im Scan-Panel sind weg (Mikes Umbau),
+      // die Creds kommen jetzt pro Kamera hier im Dialog.
       // Vorbefüllung (26.11.): Kamera-spezifische Creds (aus einem
       // vorherigen Prüf-Dialog an DIESER Kamera); sonst leer — die
       // globalen User/Pass-Felder im Scan-Panel sind weg (Mikes Umbau),
@@ -1869,6 +1878,10 @@ function discRender(devs) {
         const u = uIn.value.trim();
         d._user = u;
         d._pass = pIn.value;
+        // "Leer = ohne Auth" (3.12.): Wer den Dialog MIT leeren Feldern
+        // bestaetigt, hat geprueft (oder weiss: die Kamera braucht keine
+        // Auth). Merken, sonst fragt der Auto-Pfad bei jedem Klick neu.
+        d._noAuth = (u === "");
         close();
         onDone(u, pIn.value);
       };
@@ -1878,7 +1891,37 @@ function discRender(devs) {
       row.appendChild(box);
     }
 
-    checkBtn.onclick = () => showCredPrompt((cu, cp) => doCheck(cu, cp));
+    // --- Klick auf 'RTSP prüfen' (3.12.): Cred-Dialog nur wenn noetig ---
+    // Bekannte Kamera-Creds -> direkt pruefen (kein Dialog). Unbekannt ->
+    // EIN Versuch ohne Auth: braucht die Kamera wirklich welche, faellt
+    // der Check auf die Nase und der Dialog erscheint MIT Begruendung.
+    // Vorher poppte der Dialog bei jedem Klick — auch bei offenen Kameras.
+    // --- 'Zugang ändern' (3.12.): Dialog ohne Check ---
+    // 'RTSP prüfen' macht bei bekannten Creds keinen Dialog mehr auf
+    // (Sofort-Check). Wer die Zugangsdaten sehen/aendern will, ohne
+    // sofort zu pruefen, nimmt den Schluessel-Button.
+    const credBtn = row.querySelector(".disc-cred");
+    if (credBtn) {
+      credBtn.onclick = () => showCredPrompt((cu, cp) => {
+        // Werte sind in d._user/d._pass gespeichert — der naechste
+        // 'RTSP prüfen'-Klick benutzt sie. KEIN auto-Check hier.
+      });
+    }
+
+    checkBtn.onclick = async () => {
+      const known = (d._user != null && d._user !== "") || d._noAuth === true;
+      if (known) {
+        doCheck(d._user || "", d._pass || "");
+        return;
+      }
+      // Auto-Check ohne Auth (~6 s Pfad-Suche). Laeuft er durch, KEIN
+      // Dialog — die Kamera braucht offenbar keine Auth. Schlug er fehl,
+      // poppt der Cred-Dialog auf MIT dem Fehlergrund als Erklaerung.
+      const why = await doCheck("", "");
+      if (!why) return;   // lief durch — Button zeigt schon "läuft ✅"
+      showCredPrompt((cu, cp) => doCheck(cu, cp),
+                     why + " — Zugangsdaten erforderlich?");
+    };
 
     // User:Pass in eine URL einbauen (24.11.) — ONVIF-Stream-URIs kommen
     // OHNE Auth, aber RTSP verlangt sie. Idempotent: URL hat schon
@@ -1897,6 +1940,9 @@ function discRender(devs) {
     async function doCheck(cu, cp) {
       checkBtn.disabled = true;
       adoptBtn.disabled = true;
+      // Fehlergrund fuer den Cred-Prompt (3.12.): wenn der Auto-Check
+      // ohne Auth scheitert, soll der Dialog sagen koennen WARUM.
+      let failWhy = "";
       try {
         if (!url) {
           // Keine ONVIF-URL → Kandidaten echt prüfen (parallel, ~6s)
@@ -1913,16 +1959,17 @@ function discRender(devs) {
                              probeBody);
           const treffer = (r && r.candidates) || [];
           if (!treffer.length) {
+            failWhy = `${r.versucht || 0} Kandidaten geprüft — keiner ` +
+                      `liefert einen Stream`;
             checkBtn.textContent = "kein RTSP ❌";
             checkBtn.className = "disc-check err";
-            checkBtn.title = `${r.versucht || 0} Kandidaten geprüft — ` +
-              `keiner liefert einen Stream`;
+            checkBtn.title = failWhy;
             if (uriSpan) {
               uriSpan.textContent = "kein RTSP-Pfad gefunden";
               uriSpan.className = "muted small disc-uri err";
             }
             checkBtn.disabled = false;
-            return;
+            return failWhy;
           }
           url = treffer[0].rtsp_url;      // erster Treffer gewinnt
           if (uriSpan) {
@@ -1952,15 +1999,19 @@ function discRender(devs) {
         checkBtn.textContent = v.ok ? "läuft ✅" : "tot ❌";
         checkBtn.className = "disc-check " + (v.ok ? "ok" : "err");
         checkBtn.title = v.ok ? (v.stream || "") : (v.why || "");
+        if (!v.ok) failWhy = v.why || "Stream antwortet nicht";
         // Nur eine LAUFENDE URL ist übernehmbar — sonst bleibt die Kamera
         // nach dem Hinzufügen schwarz (genau das war Mikes Leidensweg).
         adoptBtn.disabled = !v.ok;
         if (!v.ok) url = null;
       } catch (err) {
+        failWhy = err.message || String(err);
         checkBtn.textContent = "Fehler";
-        checkBtn.title = err.message;
+        checkBtn.title = failWhy;
       }
       checkBtn.disabled = false;
+      checkBtn._failWhy = failWhy;   // fuer Auto-Check-Prompt-Grund
+      return failWhy;
     };
 
     // --- Übernehmen (nur mit bestätigter URL) ---
