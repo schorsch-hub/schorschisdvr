@@ -6,6 +6,8 @@
 #           systemd-Service "schorchisdvr" auf Port 8091.
 #   DOCKER  docker compose up -d --build im standalone/-Verzeichnis
 #           (empfohlener Weg — identische App, anderes Gehäuse).
+#   KI      YOLO11n-ONNX-Modell in die models-Dir (Download + Konvertierung
+#           auf Opset 21) — ohne das bleibt die Objekterkennung im UI tot.
 #
 # Aufruf:
 #   ./install.sh                          interaktiv (fragt Modus, Port, …)
@@ -80,6 +82,15 @@ if interactive_ok "$FLAGS_GEGEBEN"; then
   ask_port PORT_GEWAEHLT "Port der Web-UI" "$PORT"
 fi
 
+# KI-Modell (YOLO11n): ohne yolo11n_opset21.onnx ist die Objekterkennung
+# im UI tot (503 "KI-Modell nicht vorhanden"). Frische Instanzen waren
+# deshalb halb blind (4.12., Garten-PC) — Download + Konvertierung gehören
+# in die Installation, nicht in den manuellen Aftercare.
+KI_MODELL="yes"
+if interactive_ok "$FLAGS_GEGEBEN"; then
+  ask_yesno KI_MODELL "KI-Objekterkennung einrichten (YOLO11n-Modell, ~11 MB)?" yes
+fi
+
 # Auto-Bestätigung wenn --yes, sonst (interaktiv) eine Zusammenfassung.
 ZUSAMMENFASSUNG=(
   "Modus:        $MODE"
@@ -98,6 +109,11 @@ else
   )
 fi
 ZUSAMMENFASSUNG+=("Port:         $PORT_GEWAEHLT")
+if [ "$KI_MODELL" = "yes" ]; then
+  ZUSAMMENFASSUNG+=("KI-Modell:    YOLO11n in models/ (Download + Opset-21-Konvertierung)")
+else
+  ZUSAMMENFASSUNG+=("KI-Modell:    übersprungen (Objekterkennung bleibt aus)")
+fi
 [ $DRY_RUN -eq 1 ] && ZUSAMMENFASSUNG+=("MODUS:        dry-run (nichts wird geändert)")
 
 GO="yes"
@@ -119,6 +135,117 @@ fail() { echo "FEHLER: $*" >&2; exit 1; }
 run()  { if [ $DRY_RUN -eq 1 ]; then echo "  [dry-run] $*"; else eval "$@"; fi; }
 DRYRUN_PREFIX() { if [ $DRY_RUN -eq 1 ]; then echo "[dry-run] "; fi; }
 
+# ---------------------------------------------------------------- KI-Modell
+# YOLO11n als ONNX in die models-Dir der Installation bringen. Die App lädt
+# IMMER models/yolo11n_opset21.onnx (YoloManager.model_path) — fehlt die
+# Datei, sind alle /api/ki/*-Endpunkte 503 und das UI-Panel zeigt "Modell
+# nicht verfügbar". Die Datei bleibt über Rebuilds/Recreates erhalten,
+# weil models/ in beiden Modi ein Bind-Mount ist.
+#
+# Zwei Stolpersteine (beide 6.11. bezahlt):
+#   1. Ultralytics exportiert YOLO11 in ONNX-Opset 22; onnxruntime 1.19
+#      versteht nur bis Opset 21 → die rohe Datei ist ohne Konvertierung
+#      (onnx.version_converter) unbrauchbar. Zum Konvertieren reicht das
+#      reine `onnx`-Paket (~15 MB, kein Runtime-Download) — der Beweis,
+#      dass die Datei in der APP-Runtime lädt, kommt später über
+#      KI_RUNTIME_CHECK (Docker: /api/ki/status im Container, nativ:
+#      InferenceSession in der frisch gebauten venv).
+#   2. Die Download-URL liegt bei den ultralytics/ASSETS-Releases, nicht
+#      bei ultralytics/ultralytics (die Repository-Releases sind 404 —
+#      v8.3.0 ist die gepinnte Version, die das hier installierte
+#      Runtime-Set bereits auf dem Homelab läuft, SHA daraus gemessen).
+MODEL_SHA256="634279b40c07c6391472c51ad45b81ebc48706a9a1fe72dd3396322acd0c053b"
+MODEL_URL="https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11n.onnx"
+MODEL_RAW="yolo11n.onnx"
+MODEL_TARGET="yolo11n_opset21.onnx"
+
+# usage: setup_ki_model <models_dir>
+# Liefert die opset21-Datei nach <models_dir> (oder erklärt, warum nicht).
+# Failt nicht hart: ein fehlendes Modell ist ein bekannter Zustand (UI zeigt
+# "nicht verfügbar"), die restliche Installation darf trotzdem durchlaufen.
+setup_ki_model() {
+  local models_dir="$1"
+  local target="$models_dir/$MODEL_TARGET"
+  local raw="$models_dir/$MODEL_RAW"
+
+  if [ "$KI_MODELL" != "yes" ]; then
+    echo "  KI-Modell: übersprungen (Dialog-Auswahl)"
+    return 0
+  fi
+  if [ -f "$target" ]; then
+    echo "  KI-Modell: $MODEL_TARGET vorhanden — übersprungen ✓"
+    return 0
+  fi
+  if [ $DRY_RUN -eq 1 ]; then
+    echo "  [dry-run] KI-Modell: $MODEL_URL laden, SHA prüfen, Opset 22→21 konvertieren → $models_dir"
+    return 0
+  fi
+
+  mkdir -p "$models_dir" || fail "models-Dir $models_dir nicht anlegbar"
+
+  # 1) Roh-ONNX: lokal schon da (erneuter Lauf) oder frischer Download.
+  if [ ! -f "$raw" ]; then
+    echo "  KI-Modell: lade ~11 MB von $MODEL_URL …"
+    if ! curl -fL --retry 2 --connect-timeout 15 -o "$raw" "$MODEL_URL"; then
+      rm -f "$raw"
+      echo "  ${C_WARN}KI-Modell: Download fehlgeschlagen — KI bleibt aus, der Rest läuft.${C_OFF}"
+      echo "  ${C_WARN}Nachholen: Datei als $models_dir/$MODEL_RAW legen, $0 erneut ausführen.${C_OFF}"
+      return 0
+    fi
+  fi
+
+  # Integrität VOR der Konvertierung — ein halbes Modell wäre ein stummer
+  # KI-Fehler, der erst Wochen später auffallen würde.
+  local actual
+  actual=$(sha256sum "$raw" | awk '{print $1}')
+  if [ "$actual" != "$MODEL_SHA256" ]; then
+    rm -f "$raw"
+    echo "  ${C_WARN}KI-Modell: SHA-256 passt nicht (erwartet ${MODEL_SHA256:0:12}…, gefunden ${actual:0:12}…) — verworfen, KI bleibt aus.${C_OFF}"
+    return 0
+  fi
+  echo "  KI-Modell: Download + SHA-256 ok ✓"
+
+  # 2) Opset 22 → 21 in einer throwaway-venv mit NUR `onnx` (keine
+  #    onnxruntime nötig — die Datei wird nicht hier, sondern später
+  #    von der App-Runtime geöffnet). Pin ist BOUNDS statt exakt:
+  #    `onnx==1.16.2` würde auf neueren Pythonen (z. B. 3.13/3.14)
+  #    aus dem Quellcode kompiliert, weil es für diese kein Wheel gibt
+  #    (4.12., ~30 Min Compilation-Endlosschleife beim E2E-Test). Mit
+  #    `>=1.16,<2` wählt pip automatisch ein vorbauendes Wheel
+  #    (cp312-abi3 deckt alle Python ≥3.12) und die
+  #    version_converter-API ist seit 1.14 stabil. Zielsysteme, die
+  #    älter sind (z. B. Python 3.10/3.11, Ubuntu 22.04), erhalten
+  #    ebenfalls ein Wheel — kein Build-Pfad.
+  echo "  KI-Modell: konvertiere Opset 22 → 21 (einmalig) …"
+  local venv="$models_dir/.kiconv-venv"
+  if ! python3 -m venv "$venv" 2>/dev/null; then
+    rm -rf "$venv" 2>/dev/null
+    echo "  ${C_WARN}KI-Modell: python3-venv fehlt (apt install python3-venv) — KI bleibt aus.${C_OFF}"
+    return 0
+  fi
+  if ! "$venv/bin/pip" install --quiet --no-cache-dir --only-binary :all: 'onnx>=1.16,<2'; then
+    rm -rf "$venv"
+    echo "  ${C_WARN}KI-Modell: onnx nicht installierbar — KI bleibt aus.${C_OFF}"
+    return 0
+  fi
+  if ! "$venv/bin/python" - "$raw" "$target" <<'PY'
+import sys
+import onnx
+from onnx import version_converter
+m = onnx.load(sys.argv[1])
+m21 = version_converter.convert_version(m, 21)
+onnx.save(m21, sys.argv[2])
+print("  KI-Modell: Konvertierung ok →", sys.argv[2])
+PY
+  then
+    rm -rf "$venv"
+    echo "  ${C_WARN}KI-Modell: Konvertierung fehlgeschlagen — KI bleibt aus (Details oben).${C_OFF}"
+    return 0
+  fi
+  rm -rf "$venv" "$raw"
+  echo "  KI-Modell: $MODEL_TARGET bereit ✓ (Runtime-Check folgt im Modus-Zweig)"
+}
+
 # ------------------------------------------------------------ Docker-Zweig
 if [ "$MODE" = "docker" ]; then
   command -v docker >/dev/null 2>&1 || fail "docker fehlt (apt install docker.io docker-compose-plugin)"
@@ -128,6 +255,30 @@ if [ "$MODE" = "docker" ]; then
   docker info >/dev/null 2>&1 || fail "Docker-Daemon nicht erreichbar (User in der docker-Gruppe? sonst: sudo ./install.sh)"
 
   echo ""
+  # .env-Bootstrap (4.12., Garten-PC): ohne .env ist DVR_DATA_DIR im
+  # Compose leer → Mounts zeigen nach /recordings statt ins Daten-Dir und
+  # die DATEI-Mounts (config.json, mediamtx.yml) fehlen, womit der
+  # Container erst gar nicht startet. Vorhandene .env bleibt UNANGEFASST
+  # (maschinen-spezifisch, enthält z. B. Kamera-Setups).
+  if [ ! -f "$DOCKER_DIR/.env" ]; then
+    run "cp '$DOCKER_DIR/.env.example' '$DOCKER_DIR/.env'"
+    echo "  .env: aus .env.example erstellt ✓"
+  fi
+  ENV_DATA_DIR="$(grep -E '^DVR_DATA_DIR=' "$DOCKER_DIR/.env" 2>/dev/null | head -1 | cut -d= -f2)"
+  ENV_DATA_DIR="${ENV_DATA_DIR:-/var/lib/schorschisdvr}"
+  # Daten-Layout für die Mounts: Verzeichnisse + die beiden Datei-Mounts,
+  # die Docker als Host-Datei braucht (fehlende Datei-Mount-Quellen
+  # killen den Container-Start). Bestehendes wird nie überschrieben.
+  run "mkdir -p '$ENV_DATA_DIR/recordings' '$ENV_DATA_DIR/creds' '$ENV_DATA_DIR/models' '$ENV_DATA_DIR/mediamtx' '$ENV_DATA_DIR/testsrc'"
+  run "[ -f '$ENV_DATA_DIR/config.json' ] || : > '$ENV_DATA_DIR/config.json'"
+  run "[ -f '$ENV_DATA_DIR/mediamtx.yml' ] || cp '$SCRIPT_DIR/app/mediamtx.yml' '$ENV_DATA_DIR/mediamtx.yml'"
+
+  # KI-Modell VOR dem compose up — models/ ist ein Bind-Mount, der App-
+  # Check (model_available) liest die Datei pro Request. Ein Start mit
+  # Modell ist der saubere Zustand; ohne Modell bleibt die KI aus, der
+  # Rest läuft trotzdem (fail-weiches Design, siehe oben).
+  setup_ki_model "$ENV_DATA_DIR/models"
+
   echo "  Baue + starte Container in $DOCKER_DIR …"
   # Port-Check vs. .env: der Host-Port steht in DVR_HOST_PORT (.env) — wer
   # hier einen anderen Port will, MUSS die .env ändern (das Skript rührt
@@ -169,6 +320,15 @@ if [ "$MODE" = "docker" ]; then
     done
     [ -n "$ok" ] || fail "Health-Check fehlgeschlagen — 'docker compose logs' ansehen"
     echo "  Health: ok ✓"
+    # KI-Proof über die eigene API: ist das Modell von der APP aus
+    # sichtbar (Mounts + Dateiname + onnxruntime), nicht nur auf dem
+    # Host? Der letzte Check, der den Garten-PC-Fall (leeres models/)
+    # hätte fangen müssen.
+    if curl -s -m 5 "http://127.0.0.1:$PORT/api/ki/status" 2>/dev/null | grep -q '"model_available":true'; then
+      echo "  KI-Modell: von der App sichtbar ✓"
+    elif [ "$KI_MODELL" = "yes" ]; then
+      echo "  ${C_WARN}KI-Modell: App meldet 'model_available: false' — KI bleibt aus (siehe oben).${C_OFF}"
+    fi
   fi
 
   echo ""
@@ -212,7 +372,7 @@ fi
 # ---------------------------------------------------------------- 2. Layout
 [ -e "$PREFIX" ] && [ -d "$PREFIX" ] && [ -f "$PREFIX/installed" ] \
   && fail "$PREFIX sieht nach einer Installation aus — zuerst ./uninstall.sh"
-run "mkdir -p '$PREFIX/app' '$DATA/recordings' '$DATA/creds' '$DATA/models'"
+run "mkdir -p '$PREFIX/app' '$DATA/recordings' '$DATA/creds'"
 run "chmod 0750 '$DATA'"   # Aufnahmen + Creds: nicht world-readable
 
 # ---------------------------------------------------------------- 3. App + venv
@@ -223,6 +383,30 @@ run "python3 -m venv '$PREFIX/venv'"
 run "'$PREFIX/venv/bin/pip' install --no-cache-dir --upgrade pip"
 run "'$PREFIX/venv/bin/pip' install --no-cache-dir -r '$SCRIPT_DIR/standalone/requirements.txt'"
 [ $DRY_RUN -eq 0 ] && touch "$PREFIX/installed"
+
+# KI-Modell: nativ liest die App BASE_DIR.parent/models, und BASE_DIR ist
+# $PREFIX/app/web (dort liegt app.py) → models-Dir ist $PREFIX/app/models.
+# NACH dem venv: der Runtime-Check unten öffnet das Modell mit genau der
+# onnxruntime-Version, die der Service nutzt.
+if [ "$KI_MODELL" = "yes" ] && [ $DRY_RUN -eq 0 ] && [ ! -f "$PREFIX/app/models/$MODEL_TARGET" ]; then
+  run "mkdir -p '$PREFIX/app/models'"
+fi
+setup_ki_model "$PREFIX/app/models"
+# Runtime-Proof: öffnet die Datei mit onnxruntime (Bounds statt exakt —
+# exakt 1.19 hätte auf Python ≥3.13 kein Wheel, s. Konvertierung oben).
+# opset-21-Dateien sind nach definiert abwärtskompatibel: was ein neueres
+# onnxruntime öffnet, öffnet auch 1.19 (Opset-Bedienhaken ≤21).
+if [ $DRY_RUN -eq 0 ] && [ -f "$PREFIX/app/models/$MODEL_TARGET" ]; then
+  if "$PREFIX/venv/bin/python" -c "
+import onnxruntime as ort
+ort.InferenceSession('$PREFIX/app/models/$MODEL_TARGET', providers=['CPUExecutionProvider'])
+" 2>/dev/null; then
+    echo "  KI-Modell: Runtime-Check mit der App-venv ok ✓"
+  else
+    echo "  ${C_WARN}KI-Modell: App-venv kann die Datei NICHT laden — Datei entfernt, KI bleibt aus.${C_OFF}"
+    rm -f "$PREFIX/app/models/$MODEL_TARGET"
+  fi
+fi
 
 # ---------------------------------------------------------------- 4. Env
 # Laufzeit-Env in /etc/schorschisdvr.env (600) — der Service lädt sie.
