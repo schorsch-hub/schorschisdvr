@@ -638,6 +638,28 @@ h2:not(:first-child) { margin-top: 20px; }
 }
 .disc-credbox .cred-u { width: 160px; }
 .disc-credbox .cred-p { width: 140px; }
+/* 👁 Klartext-Toggle im RTSP-Prüf-Dialog (5.12., Mikes Wunsch):
+   Wrapper hält Passwort-Feld + Auge zusammen (wie .disc-pass-wrap im
+   add-panel, 16.11.). Dialog ist schmal — das Auge sitzt direkt nebenan. */
+.disc-credbox .cred-pw-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.disc-credbox .cred-pw-eye {
+  padding: 3px 6px;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.disc-credbox .cred-pw-eye:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
 .disc-credbox button {
   padding: 4px 10px;
   font-size: 11px;

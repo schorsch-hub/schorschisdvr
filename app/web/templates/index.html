@@ -1854,11 +1854,24 @@ function discRender(devs) {
         ${grund}
         <span class="muted small">Zugang für ${discEscape(d.ip)}:</span>
         <input type="text" class="cred-u" placeholder="User (leer = ohne Auth)" autocomplete="off">
-        <input type="password" class="cred-p" placeholder="Passwort" autocomplete="new-password">
+        <span class="cred-pw-wrap">
+          <input type="password" class="cred-p" placeholder="Passwort" autocomplete="new-password">
+          <button type="button" class="cred-pw-eye" title="Passwort anzeigen/verbergen" aria-label="Passwort anzeigen">👁</button>
+        </span>
         <button type="button" class="cred-ok">Prüfen</button>
         <button type="button" class="cred-cancel muted">Abbrechen</button>`;
       const uIn = box.querySelector(".cred-u");
       const pIn = box.querySelector(".cred-p");
+      // 👁 Klartext-Toggle im RTSP-Prüf-Dialog (5.12., Mikes Wunsch):
+      // gleiches Prinzip wie im add-panel (16.11.) — 👁 zeigt das Passwort,
+      // 🙈 blendet es wieder aus. Titel/Aria wechseln mit (A11y).
+      const eye = box.querySelector(".cred-pw-eye");
+      if (eye) eye.onclick = () => {
+        const zeig = pIn.type === "password";
+        pIn.type = zeig ? "text" : "password";
+        eye.textContent = zeig ? "🙈" : "👁";
+        eye.title = zeig ? "Passwort verbergen" : "Passwort anzeigen";
+      };
       // Vorbefüllung: zuletzt für diese Kamera eingegebene Creds;
       // wenn's die noch nicht gibt, die globalen Scan-Felder.
       // Vorbefüllung (26.11.): Kamera-spezifische Creds (aus einem
