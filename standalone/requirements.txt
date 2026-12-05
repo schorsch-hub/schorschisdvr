@@ -1,0 +1,10 @@
+# An die laufende, E2E-bewiesene Umgebung im AgentZero-Container gepinnt
+# (22.11. gemessen via /opt/venv-a0/bin/pip list). headless-OpenCV statt
+# opencv-python: identische Runtime-API, aber keine libGL-Abhängigkeit.
+fastapi==0.162.0
+uvicorn[standard]==0.52.4
+Jinja2==3.1.6
+aiofiles==25.1.0
+numpy==1.26.4
+opencv-python-headless==4.11.0.86
+onnxruntime==1.19.2

@@ -1,0 +1,228 @@
+[supervisord]
+nodaemon=true
+user=root
+logfile=/dev/stdout
+logfile_maxbytes=0
+pidfile=/var/run/supervisord.pid
+exitcodes=0,2
+directory=/
+
+[unix_http_server]
+file=/var/run/supervisor.sock
+chmod=0777
+
+[rpcinterface:supervisor]
+supervisor.rpcinterface_factory = supervisor.rpcinterface:make_main_rpcinterface
+
+[supervisorctl]
+serverurl=unix:///var/run/supervisor.sock
+
+[program:run_sshd]
+command=/usr/sbin/sshd -D
+environment=
+stopwaitsecs=1
+stdout_logfile=/dev/stdout
+stdout_logfile_maxbytes=0
+stderr_logfile=/dev/stderr
+stderr_logfile_maxbytes=0
+autorestart=true
+startretries=3
+stopasgroup=true
+killasgroup=true
+
+[program:run_cron]
+command=/usr/sbin/cron -f
+environment=
+stopwaitsecs=1
+stdout_logfile=/dev/stdout
+stdout_logfile_maxbytes=0
+stderr_logfile=/dev/stderr
+stderr_logfile_maxbytes=0
+autorestart=true
+startretries=3
+stopasgroup=true
+killasgroup=true
+
+[program:run_searxng]
+command=/exe/run_searxng.sh
+environment=SEARXNG_SETTINGS_PATH=/etc/searxng/settings.yml
+user=searxng
+directory=/usr/local/searxng/searxng-src
+stopwaitsecs=1
+stdout_logfile=/dev/stdout
+stdout_logfile_maxbytes=0
+stderr_logfile=/dev/stderr
+stderr_logfile_maxbytes=0
+autorestart=true
+startretries=3
+stopasgroup=true
+killasgroup=true
+
+[program:run_ui]
+command=/exe/run_A0.sh
+environment=
+user=root
+stopwaitsecs=60
+stdout_logfile=/dev/stdout
+stdout_logfile_maxbytes=0
+stderr_logfile=/dev/stderr
+stderr_logfile_maxbytes=0
+autorestart=true
+startretries=3
+stopasgroup=true
+killasgroup=true
+
+[program:run_tunnel_api]
+command=/exe/run_tunnel_api.sh
+environment=
+user=root
+stopwaitsecs=60
+stdout_logfile=/dev/stdout
+stdout_logfile_maxbytes=0
+stderr_logfile=/dev/stderr
+stderr_logfile_maxbytes=0
+autorestart=true
+startretries=3
+stopasgroup=true
+killasgroup=true
+
+[eventlistener:the_listener]
+command=python3 /exe/supervisor_event_listener.py
+events=PROCESS_STATE_FATAL
+stdout_logfile=/dev/stdout
+stdout_logfile_maxbytes=0
+stderr_logfile=/dev/stderr
+stderr_logfile_maxbytes=0
+
+; SchorschisDVR (10.11.): App laeuft im Vordergrund unter Supervisor-Aufsicht.
+; WARUM: Vorher wurde sie per start.sh als Daemon gestartet — beim Container-
+; Neustart (01:38) gab es keinen Autostart, die App war sang- und klanglos weg.
+; Vordergrund statt Daemon: Supervisor sieht den echten Prozess, autorestart
+; und stopasgroup/killasgroup greifen (ffmpeg-Kinder sterben mit).
+; Log-Pfad absichtlich gleich wie vorher (/tmp/schorschisdvr-app.log): das
+; Log-Panel und die deploy.sh-Neustart-Pruefung lesen genau diese Datei.
+[program:run_schorschisdvr]
+command=/opt/venv-a0/bin/python -m uvicorn web.app:app --host 0.0.0.0 --port 8091
+environment=RECORDINGS_DIR=/a0/usr/workdir/schorschisdvr/recordings,CONFIG_PATH=/a0/usr/workdir/schorschisdvr/config.json,STREAM_MAX_WIDTH=1280
+user=root
+directory=/a0/usr/workdir/schorschisdvr
+stopwaitsecs=30
+startsecs=2
+stdout_logfile=/tmp/schorschisdvr-app.log
+stdout_logfile_maxbytes=0
+stderr_logfile=/tmp/schorschisdvr-app.log
+stderr_logfile_maxbytes=0
+autorestart=true
+startretries=3
+stopasgroup=true
+killasgroup=true
+
+; mediamtx (10.11.): RTSP-Test-Server für die Kameras 'kitest'/'kitest169'.
+; Läuft im Vordergrund (mediamtx ist selbst ein Daemon-fähiges Binary, aber
+; im Vordergrund sieht Supervisor den echten Prozess). vormals manuell
+; gestartet → beim Container-Neustart tot, jede Stream-Prüfung schlug fehl
+; mit "rc=8" und man suchte den Fehler im App-Code, wo keiner war.
+; Log absichtlich nach /tmp/mediamtx.log (die alten Diagnose-Greps zielen
+; genau dorthin).
+[program:run_mediamtx]
+command=/a0/usr/workdir/schorschisdvr/mediamtx mediamtx.yml
+user=root
+directory=/a0/usr/workdir/schorschisdvr
+stopwaitsecs=10
+startsecs=2
+stdout_logfile=/tmp/mediamtx.log
+stdout_logfile_maxbytes=0
+stderr_logfile=/tmp/mediamtx.log
+stderr_logfile_maxbytes=0
+autorestart=true
+startretries=3
+stopasgroup=true
+killasgroup=true
+
+; Test-Publisher für 'kitest' (10.11.): ffmpeg schleift ein Standbild als
+; RTSP-Stream. Vorher manuell via teststream.sh → beim Container-Neustart tot.
+; WICHTIG: NICHT 'teststream.sh start' rufen — das nutzt setsid+nohup
+; (Daemon-Muster), Supervisor würde den Wrapper als sofort beendet werten
+; und mit autorestart=true endlos neue Publisher spawnen. Stattdessen den
+; supervise-Modus: exec ersetzt die Shell durch ffmpeg, Supervisor sieht den
+; echten Prozess und kann ihn per stopasgroup/killasgroup sauber beenden.
+; Kurzes GOP (-g 15 -keyint_min 15 -sc_threshold 0) statt default: sonst nur
+; alle ~16,7s ein Keyframe → frisch gestartete Leser verpassen das
+; IDR-Fenster → 0 Frames, 292-Byte-MP4 (nur Header), stillschweigend.
+; Der Aufruf ohne Kamera-ID ist seit 12.11. weiterhin gültig: das Skript
+; defaultet auf 'kitest' (Rückwärtskompatibilität).
+[program:run_kitest_publisher]
+command=/a0/usr/workdir/schorschisdvr/teststream.sh supervise
+user=root
+directory=/a0/usr/workdir/schorschisdvr
+stopwaitsecs=10
+startsecs=3
+stdout_logfile=/tmp/kitest_pub.log
+stdout_logfile_maxbytes=0
+stderr_logfile=/tmp/kitest_pub.log
+stderr_logfile_maxbytes=0
+autorestart=true
+startretries=3
+stopasgroup=true
+killasgroup=true
+
+; Test-Publisher für 'kitest169' (12.11.): die 16:9-Fixture (960×540).
+; WARUM EIN ZWEITER EINTRAG: 'kitest169' hatte keinen Publisher-Eintrag —
+; wer die 16:9-Quelle brauchte,startete sie von Hand (teststream.sh
+; kitest169), und beim Container-Neustart war sie weg: jede 16:9-Prüfung
+; scheiterte mit rc=8. Genau dieses Ad-hoc-Starten ist mehrfach passiert
+; (u. a. Multi-KI-Test 11.11.). Das Skript ist seit 12.11. generalisiert
+; (Kamera-ID als Parameter); der Eintrag ruft nur den supervise-Modus auf.
+[program:run_kitest169_publisher]
+command=/a0/usr/workdir/schorschisdvr/teststream.sh kitest169 supervise
+user=root
+directory=/a0/usr/workdir/schorschisdvr
+stopwaitsecs=10
+startsecs=3
+stdout_logfile=/tmp/kitest169_pub.log
+stdout_logfile_maxbytes=0
+stderr_logfile=/tmp/kitest169_pub.log
+stderr_logfile_maxbytes=0
+autorestart=true
+startretries=3
+stopasgroup=true
+killasgroup=true
+
+; Test-Publisher für 'fuzo' (17.11.): echte MP4-Videodatei im Loop.
+; WARUM AUCH DAS UNTER SUPERVISOR: beim Container-Recreate am 19.11. war
+; der Publisher ein Handstart und überlebte nur zufällig — dieselbe Falle
+; wie bei kitest/kitest169. supervise-Modus wie dort (exec statt setsid).
+[program:run_fuzo_publisher]
+command=/a0/usr/workdir/schorschisdvr/teststream.sh fuzo supervise
+user=root
+directory=/a0/usr/workdir/schorschisdvr
+stopwaitsecs=10
+startsecs=3
+stdout_logfile=/tmp/fuzo_pub.log
+stdout_logfile_maxbytes=0
+stderr_logfile=/tmp/fuzo_pub.log
+stderr_logfile_maxbytes=0
+autorestart=true
+startretries=3
+stopasgroup=true
+killasgroup=true
+
+; Waechter gegen Recreate-Verlust (19.11.): Ein Container-Recreate erzeugt
+; /etc/supervisor/conf.d/supervisord.conf aus dem Image neu — alle
+; Projekt-Programme sind dann schlagartig weg (am 19.11. real passiert,
+; die Dienste liefen danach nur als Handstart). Dieses Programm prueft das
+; zyklisch und stellt die kanonische Config aus dem Bind-Mount wieder her.
+[program:run_ensure_supervisor]
+command=/a0/usr/workdir/schorschisdvr/ensure-supervisor.sh
+user=root
+directory=/a0/usr/workdir/schorschisdvr
+stopwaitsecs=5
+startsecs=3
+stdout_logfile=/tmp/ensure-supervisor.log
+stdout_logfile_maxbytes=0
+stderr_logfile=/tmp/ensure-supervisor.log
+stderr_logfile_maxbytes=0
+autorestart=true
+startretries=3
+stopasgroup=true
+killasgroup=true

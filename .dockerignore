@@ -1,0 +1,23 @@
+# Build-Kontext schlank halten: nur Code + Dockerdateien sind nötig.
+.git
+.gitignore
+*.md
+shots/
+memory/
+rea-evidence/
+container/
+__pycache__/
+**/__pycache__/
+*.pyc
+*.swp
+*.jpg
+*.mp4
+*.ts
+.env
+.env.example
+docker-compose.yml
+standalone/docker-compose.yml
+tapo-c500-fw/
+BOX-BUG-NOTIZ.md
+doku-recherche.md
+HLS-NOTIZ.md

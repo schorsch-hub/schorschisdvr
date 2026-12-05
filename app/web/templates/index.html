@@ -1,0 +1,4192 @@
+<!DOCTYPE html>
+<html lang="de" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SchorschisDVR — Streaming · Motion · Aufnahme · Timeline · Zonen · Speicher</title>
+  <link rel="stylesheet" href="/static/style.css?v=20261107">
+  <!-- hls.js lokal: HLS-Wiedergabe für Chrome/Firefox (Safari kann nativ) -->
+  <script src="/static/hls.min.js?v=20261107"></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">📹 SchorschisDVR <span class="version-badge" title="App-Version (Git-Commit) — vom Server geliefert">{{ version }}</span> <span class="badge">Streaming · Motion · Aufnahme · Timeline · Zonen · Speicher</span> <span class="developed-by" title="Entwickelt von Schorsch, dem KI-Assistenten von Mike">developed by <strong>Schorsch</strong> (KI-Assistent)</span></div>
+  <div class="health" id="health">verbinde…</div>
+</header>
+
+<main class="layout">
+  <section class="cameras">
+    <h2>Kameras</h2>
+    <div id="camera-list" class="camera-list">Lade…</div>
+
+    <!-- Kamera hinzufügen: direkt im Kamera-Menü (9.11.). Öffnet dasselbe
+         Modal wie der Button in der Leiste — ein Ziel, zwei Wege. -->
+    <button id="btn-add-camera" class="btn-add-camera" type="button">➕ Kamera hinzufügen</button>
+  </section>
+
+  <section class="viewer">
+    <div class="viewer-header">
+      <h2 id="viewer-title">Live-View</h2>
+      <span id="stream-state" class="badge muted" title="Zustand des Stream-Kanals">—</span>
+      <div class="viewer-actions">
+        <button id="btn-probe" disabled>Probe</button>
+        <button id="btn-play" disabled>Play</button>
+        <button id="btn-hls" disabled>HLS</button>
+        <button id="btn-webrtc" disabled title="WebRTC (<1s Latenz, H264 via MediaMTX; Fallback HLS)">WebRTC</button>
+        <button id="btn-stop" disabled>Stop</button>
+        <button id="btn-audio-on" disabled title="Echtzeit-Ton an/aus (WebSocket-Roh-PCM)">🔇</button>
+        <input id="audio-vol" type="range" min="0" max="100" value="100" disabled title="Lautstärke (Echtzeit-Ton)" style="width:76px; align-self:center">
+        <button id="btn-motion" disabled>Motion</button>
+        <button id="btn-motion-stop" disabled class="muted-btn">Motion-Aus</button>
+        <button id="btn-delete" disabled class="danger">Löschen</button>
+      </div>
+    </div>
+    <!-- Audio-Waveform (26.11., Mikes Wunsch): Tonspur-Visualisierung
+         zwischen Bild und Button-Leiste. Canvas statt <audio>-Element —
+         zeichnet Pegel/Verlauf live aus demselben AnalyserNode, an dem
+         auch die Wiedergabe hängt. Versteckt (display:none), bis Ton
+         läuft — ein toter Streifen unter einem stummen Bild wäre Platz-
+         verschwendung. -->
+    <div class="stage" id="stage">
+      <img id="mjpeg" alt="Kein Stream aktiv" style="display:none">
+      <video id="hls" playsinline muted controls style="display:none; width:100%; height:100%; object-fit:contain"></video>
+    <video id="webrtc" playsinline muted controls style="display:none; width:100%; height:100%; object-fit:contain"></video>
+      <div class="placeholder" id="placeholder">Keine Kamera ausgewählt</div>
+      <!-- Jump-to-event (22.11., REA-Idee 3): Banner, wenn der Player ein
+           Event-Fenster (VOD) abspielt statt Live. "Zurück zum Live" kehrt
+           zum gewohnten Stream zurück. -->
+      <div id="jump-banner" style="display:none">
+        <span id="jump-label" class="jump-label">▶ Event</span>
+        <span id="jump-range" class="muted small"></span>
+        <button id="btn-jump-live" type="button" class="danger">⏮ Zurück zum Live</button>
+      </div>
+    </div>
+    <!-- Audio-Waveform (26.11., Mikes Wunsch): ZWISCHEN Bild und Meta-Zeile.
+         Canvas statt <audio>-Element — zeichnet Pegel/Verlauf live aus
+         demselben AnalyserNode, an dem auch die Wiedergabe hängt.
+         Versteckt (display:none), bis Ton läuft. Position: WURDE am 27.11.
+         nach der Stage verschoben — vorher lag der Canvas VOR dem Stage-
+         Div im DOM und erschien über dem Bild statt darunter. -->
+    <canvas id="audio-viz" class="audio-viz" height="48" style="display:none"></canvas>
+    <div class="meta" id="meta">—</div>
+
+    <!-- Kamera hinzufügen: als Modal wie die anderen Panels (9.11.).
+         Das Formular stand vorher direkt in der Kamera-Spalte. -->
+    <div class="add-panel">
+      <h3>Kamera hinzufügen</h3>
+
+      <!-- Auto-Discovery (9.11.): ONVIF-Scan + Ergebnisliste + Übernehmen.
+           Reihenfolge: Discovery → Ergebnisliste mit echtem ffprobe-Check
+           je Eintrag → Übernehmen. Manuelles Feld bleibt als Alternative. -->
+      <div class="disc-controls">
+        <button id="disc-scan" type="button">🔍 Kameras suchen</button>
+        <input id="disc-subnet" placeholder="Subnetz (leer = aus Config)" size="18" title="z. B. 10.0.0.0/24 — leer = aus den Kameras ableiten">
+        <!-- RTSP/ONVIF-Port (26.11., Mikes Um Bau): statt der alten
+             Port-Liste (die suchte) jetzt ZWEI ZIEL-Ports. Leer = Default
+             (RTSP 554, ONVIF 8899). Die Kameras mit Exoten-Ports (Tapo
+             2020) brauchen das ONVIF-Feld. -->
+        <input id="disc-rtsp-port" placeholder="RTSP-Port (554)" size="10" inputmode="numeric" title="RTSP-Port der Kameras. Leer = 554.">
+        <input id="disc-onvif-port" placeholder="ONVIF-Port (8899)" size="10" inputmode="numeric" title="ONVIF-Port der Kameras. Leer = 8899. Die Tapo z. B. nutzt 2020.">
+        <span id="disc-status" class="muted small">Läuft bei Klick…</span>
+      </div>
+      <div id="disc-list" class="disc-list"><p class="muted small">Noch nicht gesucht.</p></div>
+
+      <h4>oder manuell</h4>
+      <form id="add-form" class="add-form">
+        <input id="new-id" placeholder="ID (z.B. flur)" required>
+        <input id="new-name" placeholder="Anzeigename (optional)">
+        <input id="new-url" placeholder="rtsp://user:pass@ip:554/stream" required>
+        <!-- Pro-Kamera-Credentials (16.11.): werden in creds/<id>.env
+             gespeichert (Bind-Mount, recreate-sicher) und für Token-Refresh
+             + PTZ benutzt. Optional — leer = wie bisher. -->
+        <input id="new-user" placeholder="User (optional, wird gespeichert)" autocomplete="off">
+        <input id="new-pass" type="password" placeholder="Passwort (optional, wird gespeichert)" autocomplete="new-password">
+        <button type="submit">Hinzufügen</button>
+      </form>
+      <p class="muted small">Die ID ist der Kurzname in URL und API (z. B. <code>flur</code>). Die RTSP-URL wird beim ersten Start per ffprobe geprüft.</p>
+    </div>
+
+    <!-- Kamera-Dialog (15.11., v2): Klick auf Kamera im Menü. Gleicher
+         Modal-Mechanismus wie add-panel (open/close/ESC/Backdrop). -->
+    <div class="cam-panel">
+      <h3>📷 <span id="camdlg-name">—</span> <span id="camdlg-state" class="badge">—</span></h3>
+      <div class="camdlg-power">
+        <button id="camdlg-power-btn" type="button">⏻ Einschalten</button>
+        <span class="muted small">„Aus“ stoppt alle Kanäle dieser Kamera und bleibt über Neustarts erhalten.</span>
+      </div>
+      <h4>Videostream</h4>
+      <div class="camdlg-streams">
+        <select id="camdlg-stream-select"></select>
+        <button id="camdlg-stream-apply" type="button" disabled>Übernehmen</button>
+      </div>
+      <p id="camdlg-stream-status" class="muted small">Suche startet…</p>
+      <h4>Live-View</h4>
+      <div class="camdlg-streams">
+        <select id="camdlg-view-width" title="Auflösung des Live-View (MJPEG). Kleiner = weniger CPU und Bandbreite."></select>
+        <input id="camdlg-view-fps" type="number" min="1" max="60" step="1" placeholder="fps (leer = voll)" style="width:110px" title="Frames pro Sekunde im Live-View. Leer = volle Quell-Framerate.">
+        <button id="camdlg-view-apply" type="button">Übernehmen</button>
+      </div>
+      <p id="camdlg-view-status" class="muted small">Auflösung/FPS des View-Kanals. Greift beim nächsten Start (laufender Stream startet neu).</p>
+    </div>
+
+    <div class="ki-panel">
+      <h3>KI-Objekterkennung <span id="ki-state" class="badge">inaktiv</span> <span id="ki-model-state" class="badge ok">bereit</span> <span id="ki-capacity" class="badge muted" title="Parallele KI-Instanzen">–</span></h3>
+      <div class="ki-controls ki-params">
+        <label>Confidence (%) <input type="number" id="ki-conf" value="0.4" min="0.05" max="0.95" step="0.05"></label>
+        <label>Cooldown (sec) <input type="number" id="ki-cool" value="5" min="1" step="1"></label>
+        <!-- KI-FPS (16.11., Dauerbetrieb): Ziel-Framerate der Detektion.
+             Der ffmpeg fps-Filter reduziert Dekodierung+Inferenzrate VOR
+             der Pipe — der CPU-Hebel für Dauerbetrieb. Leer = altes
+             Verhalten (jeder 5. Frame bei voller Quell-Framerate). -->
+        <label title="Wie viele Frames pro Sekunde die KI analysiert. 2 reicht für Personen-/Objekterkennung im Dauerbetrieb; leer = voll (hungrig!)">
+          KI-FPS <input type="number" id="ki-fps" value="2" min="0.1" max="30" step="0.5" placeholder="voll">
+        </label>
+      </div>
+      <div class="ki-controls">
+        <button id="ki-start">KI starten</button>
+        <button id="ki-stop" disabled class="muted-btn">KI stoppen</button>
+        <span id="ki-inference" class="muted small"></span>
+      </div>
+      <div class="ki-controls">
+        <label class="ki-alarm-label">
+          <input type="checkbox" id="ki-auto-record"> Alarm-Aufnahme bei Erkennung
+        </label>
+        <label class="ki-alarm-label" title="Wie lange nach der Erkennung noch weitergefilmt wird (Post-Buffer). Standard 10 s.">
+          Aufnahmelänge <input type="number" id="ki-post-buffer" value="10" min="1" max="120" step="1"> s
+        </label>
+        <label class="ki-alarm-label">
+          Auslöser <select id="ki-trigger-select" title="Klasse hinzufügen"></select>
+        </label>
+        <span id="ki-trigger-chips" class="ki-trigger-chips"></span>
+        <!-- Hält die gewählten Klassen als Kommaliste. Start/Refresh lesen
+             es unverändert — nur die EINGABE ist jetzt Dropdown + Chips. -->
+        <input type="hidden" id="ki-trigger-classes">
+      </div>
+      <p class="muted small">Erkennt <strong>80 COCO-Klassen</strong> (Person, Auto, Hund …) — Boxen werden live über das Kamerabild gezeichnet.</p>
+      <h4>Events <span id="ki-event-count" class="muted small"></span></h4>
+      <div id="ki-events" class="ki-events">
+        <p class="muted">Lade…</p>
+      </div>
+    </div>
+
+    <!-- App-Log (9.11.): schneller Blick in die Server-Diagnose ohne
+         SSH. Filter + Zeilenzahl, Inhalt kommt von /api/log. -->
+    <!-- Event-Historie (19.11.): aggregierte Chronik aller Ereignisse
+         (Motion-Snapshots + Alarm-Events + KI-Events), neueste zuerst,
+         mit Vorschaubild je Eintrag. -->
+    <div class="history-panel">
+      <h3>🕘 Historie <span id="hist-count" class="badge">–</span></h3>
+      <div class="hist-controls">
+        <select id="hist-day" title="Tag (leer = alle Tage)"></select>
+        <button id="hist-refresh" type="button">Aktualisieren</button>
+        <span class="muted small" id="hist-scope"></span>
+      </div>
+      <div id="hist-list" class="hist-list">
+        <p class="muted">Lade…</p>
+      </div>
+    </div>
+
+    <!-- Kontext-Regeln (22.11., REA-Idee 4): Aufnahme/Alarmierung nach
+         Tageszeit + Muster steuern. Regeln kombinieren: Zeitfenster +
+         Wochentage + Kamera, Effekt = Sensitivitäts-Boost, KI-Klassen-
+         Filter, Unterdrücken und Label. -->
+    <div class="rules-panel">
+      <h3>🕐 Kontext-Regeln <span id="rules-count" class="badge">0</span></h3>
+      <p class="muted small">Alarmierung tageszeitabhängig steuern: z. B. „Nachtmodus: +Empfindlichkeit, Label Nacht" oder „Nachbar mäht um 18:00: Motion unterdrücken". Sensitivitäts-Boost wirkt live auf die Bewegungserkennung; Filter/Unterdrücken greifen vor dem Alarm-Trigger.</p>
+      <div id="rules-preview" class="rules-preview"></div>
+      <div id="rules-list" class="rules-list"><p class="muted">Keine Regeln.</p></div>
+      <div class="rules-controls">
+        <button id="rules-add" type="button">+ Neue Regel</button>
+        <button id="rules-refresh" type="button">Aktualisieren</button>
+        <span id="rules-status" class="muted small"></span>
+      </div>
+      <!-- Regel-Editor (einmalig, füllt sich bei "+ Neue Regel"/Klick) -->
+      <div id="rules-editor" class="rules-editor" style="display:none">
+        <h4>Regel bearbeiten</h4>
+        <div class="rules-form">
+          <label>Name <input id="rule-name" placeholder="z. B. Nachtmodus"></label>
+          <label>Kamera
+            <select id="rule-cam"></select>
+          </label>
+          <label>Von (HH:MM) <input id="rule-start" placeholder="22:00"></label>
+          <label>Bis (HH:MM) <input id="rule-end" placeholder="06:00"></label>
+          <label>Sensitivität ± <input id="rule-boost" type="number" min="-100" max="100" value="0" title="Empfindlichkeits-Boost im Fenster (-100…+100)"></label>
+          <label>KI-Klasse (nur) <select id="rule-class"><option value="">— keine (alle) —</option></select></label>
+          <label>Label <input id="rule-label" placeholder="z. B. Nacht (optional)"></label>
+          <label class="rules-check"><input id="rule-suppress" type="checkbox"> Alarme im Fenster <strong>unterdrücken</strong></label>
+          <div class="rules-days" id="rule-days"></div>
+        </div>
+        <div class="rules-actions">
+          <button id="rule-save" type="button">Speichern</button>
+          <button id="rule-cancel" type="button" class="muted-btn">Abbrechen</button>
+          <span id="rule-error" class="error small"></span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Zeitraffer/Export (19.11.): Video aus Motion-Snapshots (Zeitraffer)
+         oder einem Alarm-Event (Export) bauen — Hintergrund-Job + Download. -->
+    <div class="tl-panel">
+      <h3>⏱️ Zeitraffer / Export</h3>
+      <div class="tl-controls">
+        <label>Quelle
+          <select id="tl-source">
+            <option value="hls">Alarm-Event (Export)</option>
+            <option value="snapshots">Snapshots (Zeitraffer)</option>
+          </select>
+        </label>
+        <label id="tl-event-label">Event
+          <select id="tl-event"><option value="">— lädt —</option></select>
+        </label>
+        <label id="tl-fps-label" style="display:none">Zeitraffer-FPS
+          <input id="tl-fps" type="number" value="10" min="1" max="60" step="1" style="width:64px">
+        </label>
+        <button id="tl-build" type="button">Video bauen</button>
+      </div>
+      <p id="tl-status" class="muted small">Wählt einen Alarm-Event oder baut aus Snapshots ein Zeitraffer-Video.</p>
+      <div id="tl-result" class="tl-result" style="display:none">
+        <video id="tl-video" controls style="width:100%; max-height:40vh; background:#000"></video>
+        <a id="tl-download" download>⏬ MP4 herunterladen</a>
+      </div>
+    </div>
+
+    <div class="log-panel">
+      <h3>App-Log <span id="log-size" class="badge muted">–</span></h3>
+      <div class="log-controls">
+        <label>Zeilen
+          <select id="log-lines">
+            <option value="100">100</option>
+            <option value="300" selected>300</option>
+            <option value="1000">1000</option>
+          </select>
+        </label>
+        <label>Level
+          <select id="log-level">
+            <option value="" selected>alle</option>
+            <option value="INFO">INFO</option>
+            <option value="WARNING">WARNING</option>
+            <option value="ERROR">ERROR</option>
+          </select>
+        </label>
+        <label class="checkbox">
+          <input type="checkbox" id="log-auto" checked> Auto
+        </label>
+        <label>alle
+          <select id="log-interval">
+            <option value="1">1 s</option>
+            <option value="2">2 s</option>
+            <option value="5" selected>5 s</option>
+            <option value="10">10 s</option>
+            <option value="30">30 s</option>
+          </select>
+        </label>
+        <button id="log-refresh">Aktualisieren</button>
+      </div>
+      <pre id="log-output" class="log-output">Lade…</pre>
+      <p class="muted small">Zeigt die letzten Zeilen von <code>/tmp/schorschisdvr-app.log</code> im Container. Auto-Aktualisierung ein-/ausschaltbar, Intervall wählbar — Einstellung bleibt gespeichert (solange das Panel offen ist).</p>
+    </div>
+
+    <div class="ptz-panel">
+      <h3>PTZ-Steuerung <span id="ptz-state" class="badge">prüfe…</span></h3>
+      <div class="ptz-controls">
+        <div class="ptz-pad">
+          <button class="ptz-dir up"    data-pan="0"   data-tilt="1">▲</button>
+          <button class="ptz-dir left"  data-pan="-1"  data-tilt="0">◀</button>
+          <button class="ptz-dir home"  id="ptz-home">⌂</button>
+          <button class="ptz-dir right" data-pan="1"   data-tilt="0">▶</button>
+          <button class="ptz-dir down"  data-pan="0"   data-tilt="-1">▼</button>
+        </div>
+        <div class="ptz-actions">
+          <button id="ptz-zoom-in">Zoom +</button>
+          <button id="ptz-zoom-out">Zoom −</button>
+          <label>Geschwindigkeit
+            <input type="range" id="ptz-speed" min="0.1" max="1" step="0.1" value="0.6">
+            <span id="ptz-speed-v">60%</span>
+          </label>
+        </div>
+      </div>
+      <p class="muted small">Taste halten = Bewegung · loslassen = Stop. PTZ via ONVIF.</p>
+      <h4>Presets <span id="ptz-preset-count" class="muted small"></span></h4>
+      <div id="ptz-presets" class="ptz-presets">
+        <p class="muted">Lade…</p>
+      </div>
+      <div class="ptz-save-preset">
+        <input id="ptz-preset-name" placeholder="Preset-Name (z. B. Flur)">
+        <button id="ptz-preset-save">Position speichern</button>
+      </div>
+    </div>
+
+    <!-- Bildparameter (27.11., A0-Mehrwert): ONVIF-Imaging — die Kamera
+         rendert die Werte direkt (keine Client-Post-Processing). -->
+    <div class="imaging-panel">
+      <h3>Bildparameter <span id="img-state" class="badge">inaktiv</span></h3>
+      <div id="img-sliders">
+        <p class="muted small">ONVIF-Imaging wird von dieser Kamera nicht unterstützt —
+          die Regler bleiben ausgegraut (nur Kameras mit Imaging-Service,
+          z. B. Tapo C500).</p>
+      </div>
+      <p class="muted small">Werte gehen direkt an die Kamera (ONVIF SetImagingSettings) —
+        wirken auf ALLE Streams (Live, Aufnahme, KI). Zurücksetzen stellt die Kamera-
+       Standardwerte wieder her.</p>
+      <div class="img-actions">
+        <button id="img-reset" disabled>Zurücksetzen</button>
+      </div>
+    </div>
+
+    <div class="motion-panel">
+      <h3>Bewegungserkennung <span id="motion-state" class="badge">inaktiv</span></h3>
+      <div class="motion-controls">
+        <label>Empfindlichkeit <input type="range" id="m-sens" min="1" max="100" value="50"><span id="m-sens-v">50</span></label>
+        <label>Min. Fläche <input type="number" id="m-area" value="500" min="50" step="50"></label>
+        <label>Cooldown <input type="number" id="m-cool" value="2" min="0.5" step="0.5"> s</label>
+        <!-- Dauer-Snapshot (20.11.): alle N Sekunden ein Standbild —
+             unabhängig von Bewegung. Füttert den Zeitraffer (Idee 3). -->
+        <label title="Alle N Sekunden ein Standbild speichern — unabhängig von Bewegung. Füttert den Zeitraffer-Export. 0/leer = aus.">Dauer-Snapshot <input type="number" id="m-tl" value="" min="2" max="3600" step="1" placeholder="aus"> s</label>
+      </div>
+      <div id="motion-events" class="motion-events">
+        <p class="muted">Noch keine Events.</p>
+      </div>
+    </div>
+
+    <div class="record-panel">
+      <h3>Aufnahmen <span id="rec-state" class="badge">inaktiv</span></h3>
+      <div class="record-controls">
+        <button id="btn-record" disabled>Aufnahme starten</button>
+        <button id="btn-record-stop" disabled>Aufnahme stoppen</button>
+        <span class="muted small">Pre-Buffer: 12 Segmente · Post: 10 s</span>
+      </div>
+      <div id="record-events" class="record-events">
+        <p class="muted">Keine Aufnahmen.</p>
+      </div>
+    </div>
+
+    <div class="timeline-panel">
+      <h3>Timeline <span id="tl-total" class="badge">–</span></h3>
+      <div id="tl-strip" class="tl-strip">Lade…</div>
+      <div class="tl-actions">
+        <button id="tl-prev" disabled>« Früher</button>
+        <span id="tl-pos" class="muted small">–</span>
+        <button id="tl-next" disabled>Später »</button>
+      </div>
+      <div class="tl-viewer">
+        <div class="tl-viewer-bar">
+          <span id="tl-mode-label" class="muted small">Clip-Modus</span>
+          <button id="tl-dvr-toggle" class="muted-btn">DVR-Modus</button>
+          <span id="tl-dvr-pos" class="muted small"></span>
+        </div>
+        <video id="tl-video" controls playsinline preload="metadata"></video>
+      </div>
+      <div id="tl-clips" class="tl-clips"></div>
+      <div class="tl-pager">
+        <button id="tl-page-prev" disabled>← Zurück</button>
+        <span id="tl-page-pos" class="muted small">Seite 1</span>
+        <button id="tl-page-next">Weiter →</button>
+      </div>
+    </div>
+
+    <div class="zones-panel">
+      <h3>Zonen-Editor <span id="zones-count" class="badge">0</span></h3>
+      <div class="zones-canvas-wrap">
+        <canvas id="zones-canvas" width="640" height="360"></canvas>
+      </div>
+      <div class="zones-toolbar">
+        <button id="zones-new">+ Neue Zone</button>
+        <button id="zones-close" disabled>Polygon schließen</button>
+        <button id="zones-clear" class="muted-btn">Alle löschen</button>
+        <span class="muted small">Klick = Punkt · Doppelklick = Zone fertig</span>
+      </div>
+      <div id="zones-list" class="zones-list"></div>
+    </div>
+
+    <div class="grid-panel">
+      <h3>Mehrkamera-Raster</h3>
+      <div id="cam-grid" class="cam-grid">
+        <p class="muted">Keine Kameras.</p>
+      </div>
+      <div class="grid-controls">
+        <button id="grid-start-all">Alle Streams starten</button>
+        <button id="grid-stop-all">Alle stoppen</button>
+        <!-- Grid-Sync (20.11.): KI-Overlays in ALLEN Kacheln gleichzeitig —
+             gemeinsamer 1s-Poll über /ki/last je Kamera. -->
+        <label class="grid-sync-label" title="KI-Bounding-Boxen in allen Kacheln anzeigen (1s-Poll)">
+          <input type="checkbox" id="grid-sync-ki"> KI-Sync
+        </label>
+        <span id="grid-sync-state" class="muted small"></span>
+      </div>
+    </div>
+
+    <div class="storage-panel">
+      <h3>Speicherverwaltung <span id="storage-badge" class="badge">–</span></h3>
+
+      <div class="storage-usage">
+        <div class="usage-item">
+          <span class="muted small">Aufnahmen</span>
+          <strong id="st-events">–</strong>
+        </div>
+        <div class="usage-item">
+          <span class="muted small">Belegt</span>
+          <strong id="st-used">–</strong>
+        </div>
+        <div class="usage-item">
+          <span class="muted small">Buffer (Rolling)</span>
+          <strong id="st-buffer">–</strong>
+        </div>
+        <div class="usage-item">
+          <span class="muted small">Limit</span>
+          <strong id="st-limit">–</strong>
+        </div>
+        <div class="usage-item">
+          <span class="muted small">Frei (Platte)</span>
+          <strong id="st-free">–</strong>
+        </div>
+        <div class="usage-item">
+          <span class="muted small">Geschützt</span>
+          <strong id="st-locked">–</strong>
+        </div>
+      </div>
+
+      <div class="storage-bar">
+        <div id="st-bar-fill" class="storage-bar-fill"></div>
+      </div>
+
+      <div class="storage-form">
+        <label>Max. Speicher (GB)
+          <input type="number" id="st-max-gb" min="0.1" step="0.1" value="2.0">
+        </label>
+        <label>Max. Alter (Tage, 0 = nie)
+          <input type="number" id="st-max-age" min="0" max="3650" value="7">
+        </label>
+        <label>Buffer-Alter (Tage, 0 = nie)
+          <input type="number" id="st-buffer-age" min="0" max="3650" value="7">
+        </label>
+        <label>Reserve frei (GB)
+          <input type="number" id="st-min-free" min="0" step="0.5" value="5">
+        </label>
+        <label>Prüfung alle (s)
+          <input type="number" id="st-interval" min="30" max="86400" step="30" value="300">
+        </label>
+        <label class="checkbox">
+          <input type="checkbox" id="st-enabled" checked> Auto-Cleanup aktiv
+        </label>
+      </div>
+
+      <div class="storage-actions">
+        <button id="st-save">Policy speichern</button>
+        <button id="st-clean-now">Jetzt aufräumen</button>
+        <span class="muted small">Geschützte Events (🔒) bleiben immer erhalten</span>
+      </div>
+
+      <h4>Aufnahmen <span id="st-event-count" class="muted small"></span></h4>
+      <div id="st-events-list" class="storage-events">
+        <p class="muted">Lade…</p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+const state = { selected: null, cameras: [] };
+
+// Welcher Stream ist aktuell in der Live-View sichtbar?
+// (Auto-Play entscheidet daran, ob ein erneuter Klick neu starten muss.)
+let viewStream = null;
+
+// Stream-Zustandsanzeige (16.11., Mikes Wunsch): der Live-View zeigt
+// ehrlich, was der Stream-Kanal gerade tut — „wird gestartet“, „läuft“,
+// „wird gestoppt“, „gestoppt“, Fehler. Zwei Anlaufstellen: der Badge im
+// Viewer-Kopf (immer sichtbar) und der Placeholder-Text in der Stage
+// (sichtbar, wenn kein Bild da ist).
+function streamStateSet(text, cls = "muted", title) {
+  const b = $("stream-state");
+  if (b) { b.textContent = text; b.className = "badge " + cls; if (title) b.title = title; else b.removeAttribute("title"); }
+}
+
+function streamStateFromCam(cam, kind) {
+  // Mappet den health-State + lokalen View auf die Anzeige. kind: der
+  // aktuell im Viewer gezeigte Kanal (mjpeg/hls/webrtc) — running heißt pro
+  // Kanal, aber der Badge zeigt den Kamera-Zustand (connect = ffmpeg
+  // startet gerade, egal welcher Kanal).
+  // WebRTC-Ausnahme (2.12.): der Relay läuft AUSSERHALB der mjpeg/hls-
+  // Pipeline — cam.state bleibt "stopped", während der WebRTC-Kanal
+  // aktiv streamt. refresh() (alle 5 s) würde den Badge sonst jedes Mal
+  // auf "gestoppt" zurückklatschen, obwohl Bild+PTZ leben. Wenn also
+  // WebRTC der gezeigte Kanal ist, entscheidet der PC-Zustand, nicht
+  // cam.state.
+  if (kind === "webrtc") {
+    const pc = window._webrtcPc;
+    const cs = pc ? pc.connectionState : "closed";
+    if (cs === "connected") streamStateSet("▶ laeuft (WEBRTC)", "ok",
+      "ICE verbunden · Medien direkt");
+    else if (cs === "connecting" || cs === "new") streamStateSet("⏳ WebRTC verbindet…", "muted");
+    else if (cs === "failed") streamStateSet("⚠ WebRTC: ICE fehlgeschlagen", "err");
+    else streamStateSet("■ WebRTC gestoppt", "muted");
+    return;
+  }
+  if (!cam) { streamStateSet("—", "muted"); return; }
+  switch (cam.state) {
+    case "connecting":  streamStateSet("⏳ Stream wird gestartet…", "muted"); break;
+    case "running":     streamStateSet(kind ? ("▶ läuft (" + kind.toUpperCase() + ")") : "▶ Stream läuft", "ok"); break;
+    case "error":       streamStateSet("⚠ Stream-Fehler", "err"); break;
+    case "stopped":
+    default:            streamStateSet("■ Stream gestoppt", "muted"); break;
+  }
+}
+
+// MJPEG feuert 'load' PRO FRAME (multipart/x-mixed-replace), HLS 'timeupdate'
+// laufend. Das ist ein viel besseres Frische-Signal als ein Zeitstempel beim
+// Setzen von img.src: ein Stream, der 4 s zum ersten Bild braucht, wäre sonst
+// beim nächsten Klick bereits "abgelaufen" — und würde sinnlos neu gestartet.
+// Hier zählt nur: kam zuletzt ein Frame? (toter Stream → nach 3 s Re-Start)
+function initStreamTouch() {
+  const img = $("mjpeg");
+  if (img && !img._streamTouch) {
+    img._streamTouch = true;
+    img.addEventListener("load", () => {
+      if (viewStream && viewStream.cam === state.selected) {
+        viewStream.at = Date.now();
+      }
+    });
+  }
+  const vid = $("hls");
+  if (vid && !vid._streamTouch) {
+    vid._streamTouch = true;
+    vid.addEventListener("timeupdate", () => {
+      if (viewStream && viewStream.kind === "hls"
+          && viewStream.cam === state.selected) {
+        viewStream.at = Date.now();
+      }
+    });
+  }
+}
+
+setInterval(kiRefresh, 5000);
+
+// --- Unter-Panels als Modus-Fenster --------------------------------------
+// Button-Leiste öffnet Panels als Modale Fenster (Overlay + Backdrop).
+// ESC oder Klick auf Backdrop/X schließt. Kein localStorage nötig —
+// Modal ist per Definition geschlossen bis der Nutzer es öffnet.
+const MODAL_PANELS = [
+  { cls: "ptz-panel",      label: "PTZ",        icon: "🎛️" },
+  { cls: "imaging-panel",  label: "Bild",       icon: "🌗" },
+  { cls: "ki-panel",       label: "KI",          icon: "🧠" },
+  { cls: "motion-panel",   label: "Motion",      icon: "🏃" },
+  { cls: "record-panel",   label: "Aufnahme",    icon: "🔴" },
+  { cls: "timeline-panel", label: "Timeline",    icon: "📅" },
+  { cls: "zones-panel",    label: "Zonen",       icon: "🗺️" },
+  { cls: "grid-panel",     label: "Raster",      icon: "🖼️" },
+  { cls: "storage-panel",  label: "Speicher",    icon: "💾" },
+  { cls: "log-panel",      label: "Log",         icon: "📜" },
+  { cls: "history-panel",   label: "Historie",     icon: "🕘" },
+  { cls: "rules-panel",    label: "Regeln",       icon: "🕐" },
+  { cls: "tl-panel",        label: "Zeitraffer",    icon: "⏱️" },
+];
+
+// Button-Leiste aufbauen
+const panelBar = document.createElement("div");
+panelBar.className = "panel-bar";
+MODAL_PANELS.forEach((p) => {
+  const btn = document.createElement("button");
+  btn.className = "panel-bar-btn";
+  btn.dataset.panel = p.cls;
+  btn.innerHTML = `<span class="pb-icon">${p.icon}</span>${p.label}`;
+  btn.onclick = () => togglePanelModal(p.cls);
+  panelBar.appendChild(btn);
+});
+
+// Panels vorbereiten: Klasse + Schließen-Button.
+// add-panel steht bewusst NICHT in MODAL_PANELS — es hat keinen Leisten-
+// Button mehr (der Weg ins Modal fuehrt ueber den Button im Kamera-Menue).
+// Ohne diesen Eintrag hier bekaeme es aber kein panel-modal und keinen
+// Schliessen-Knopf — also separat mit vorbereiten.
+const PANEL_VORBEREITEN = MODAL_PANELS.concat([
+  { cls: "add-panel" },
+  { cls: "cam-panel" },   // Kamera-Dialog (15.11. v2): oeffnet per Kamera-Klick
+]);
+PANEL_VORBEREITEN.forEach((p) => {
+  const panel = document.querySelector("." + p.cls);
+  if (!panel) return;
+  panel.classList.add("panel-modal");
+  const head = panel.querySelector(":scope > h3");
+  if (head) {
+    const close = document.createElement("span");
+    close.className = "modal-close";
+    close.textContent = "×";
+    close.title = "Schließen";
+    close.onclick = (ev) => { ev.stopPropagation(); closePanelModal(p.cls); };
+    head.appendChild(close);
+  }
+});
+
+function openPanelModal(cls) {
+  const panel = document.querySelector("." + cls);
+  if (!panel) return;
+  // Andere offene Panels schließen (nur eins gleichzeitig — bleibt übersichtlich)
+  document.querySelectorAll(".panel-modal.open").forEach((el) => {
+    if (el !== panel) el.classList.remove("open");
+  });
+  panel.classList.add("open");
+  // Daten beim Öffnen laden — die Panels füllen sich sonst nur über
+  // select() bzw. ihre Interval, ein frisch geöffnetes Modal blieb leer.
+  const PANEL_REFRESH = {
+    // Fokus ins ID-Feld — das Formular ist direkt tippbereit
+    "add-panel":      () => { const f = $("new-id"); if (f) f.focus(); },
+    "ptz-panel":     () => typeof ptzInit === "function" && ptzInit(),
+    "imaging-panel": () => typeof imgInit === "function" && imgInit(),
+    "ki-panel":      () => typeof kiRefresh === "function" && kiRefresh(),
+    "motion-panel":  () => typeof pollMotion === "function" && pollMotion(),
+    "record-panel":  () => typeof recordRefresh === "function" && recordRefresh(),
+    "history-panel": () => typeof histLoad === "function" && histLoad(),
+    "rules-panel":   () => typeof rulesLoad === "function" && rulesLoad(),
+    "tl-panel":      () => typeof tlBuildLoad === "function" && tlBuildLoad(),
+    "timeline-panel":() => typeof tlLoad === "function" && tlLoad(),
+    "zones-panel":   () => typeof zLoad === "function" && zLoad(),
+    "grid-panel":    () => typeof gridRefresh === "function" && gridRefresh(),
+    "storage-panel": () => typeof stRefresh === "function" && stRefresh(),
+    "log-panel":     () => typeof logLoad === "function" && logLoad(),
+  };
+  const fn = PANEL_REFRESH[cls];
+  if (fn) { try { fn(); } catch (e) { /* Panel-Refresh optional */ } }
+  // Auto-Refresh NUR für Panels, die einen haben. Ohne diesen Aufruf würde
+  // das Log-Panel den Timer nie starten und nur beim ersten Öffnen laden.
+  if (cls === "log-panel") {
+    try { logAutoStart(); } catch (e) { /* optional */ }
+  }
+  // Backdrop
+  let bd = document.getElementById("panel-backdrop");
+  if (!bd) {
+    bd = document.createElement("div");
+    bd.id = "panel-backdrop";
+    bd.onclick = () => {
+      document.querySelectorAll(".panel-modal.open").forEach((el) =>
+        el.classList.remove("open"));
+      bd.classList.remove("on");
+    }
+    document.body.appendChild(bd);
+  }
+  bd.classList.add("on");
+}
+
+function closePanelModal(cls) {
+  const panel = document.querySelector("." + cls);
+  if (panel) panel.classList.remove("open");
+  if (!document.querySelector(".panel-modal.open")) {
+    const bd = document.getElementById("panel-backdrop");
+    if (bd) bd.classList.remove("on");
+  }
+}
+
+// --- Kamera-Dialog (15.11., v2) -----------------------------------------
+// Oeffnet per Klick auf eine Kamera im linken Menue. Verhaelt sich wie
+// "Kamera hinzufuegen": gleiches Modal (open/close/ESC/Backdrop), keine
+// eigene Leiste. Ein/Aus geht an POST /power, Streams an /streams bzw.
+// /streams/discover, Wechsel an /streams/select.
+let camdlgFor = null;
+let camdlgScanning = false;
+
+function camDialogState() {
+  const cam = state.cameras.find(c => c.id === camdlgFor);
+  if (!cam) return;
+  $("camdlg-name").textContent = cam.name;
+  const st = $("camdlg-state");
+  st.textContent = cam.enabled ? "eingeschaltet" : "ausgeschaltet";
+  st.className = "badge " + (cam.enabled ? "ok" : "muted");
+  const btn = $("camdlg-power-btn");
+  btn.textContent = cam.enabled ? "⏻ Ausschalten" : "⏻ Einschalten";
+  btn.disabled = false;
+}
+
+async function camDialogStreams() {
+  if (!camdlgFor) return;
+  const sel = $("camdlg-stream-select");
+  let streams = [];
+  try {
+    const res = await api("GET", `/api/cameras/${camdlgFor}/streams`);
+    streams = res.streams || [];
+  } catch { /* leer lassen */ }
+  const cam = state.cameras.find(c => c.id === camdlgFor);
+  const aktuell = cam ? cam.rtsp_url : null;
+  sel.innerHTML = "";
+  if (!streams.length) {
+    const o = document.createElement("option");
+    o.value = "";
+    o.textContent = "noch keine Streams gefunden — „🔍 Suchen“ nutzen";
+    sel.appendChild(o);
+    $("camdlg-stream-apply").disabled = true;
+    return;
+  }
+  $("camdlg-stream-apply").disabled = false;
+  for (const s of streams) {
+    const o = document.createElement("option");
+    o.value = s.url || "";
+    const mark = (s.url === aktuell) ? " ✓ aktuell" : "";
+    o.textContent = `${s.label || s.url}${mark}${s.info ? " — " + s.info : ""}`;
+    sel.appendChild(o);
+  }
+}
+
+function camDialogOpen(camId) {
+  camdlgFor = camId;
+  const status = $("camdlg-stream-status");
+  if (status) status.textContent = "Suche startet…";
+  camDialogState();
+  camDialogStreams();          // sofort: gemerkte Streams zeigen
+  camDialogViewSettings();     // Auflösung/FPS in die Auswahlboxen
+  openPanelModal("cam-panel");
+  // Auto-Search (15.11., Mikes Wunsch): die Stream-Suche startet von
+  // selbst beim Öffnen — kein Suchen-Button. camdlgScanning schützt vor
+  // Doppel-Feuer; die Selectbox frischt sich nach Abschluss auf.
+  camDialogScan();
+}
+
+async function camDialogScan() {
+  // Stream-Suche (echte ffprobe-Läufe, Sekunden). Läuft automatisch bei
+  // Dialog-Öffnung; camdlgScanning verhindert parallele Doppel-Scans.
+  if (!camdlgFor || camdlgScanning) return;
+  camdlgScanning = true;
+  const status = $("camdlg-stream-status");
+  if (status) status.textContent = "Suche läuft (echte ffprobe-Prüfung, dauert Sekunden)…";
+  try {
+    const res = await api("POST", `/api/cameras/${camdlgFor}/streams/discover`);
+    if (status) status.textContent = res.found
+      ? `${res.found} Stream(s) gefunden.`
+      : "Keine weiteren Streams gefunden.";
+  } catch (e) {
+    if (status) status.textContent = "Suche fehlgeschlagen: " + e.message;
+  } finally {
+    camdlgScanning = false;
+    await camDialogStreams();   // Selectbox mit Ergebnis auffrischen
+  }
+}
+
+async function camDialogViewSettings() {
+  // View-Einstellungen laden (16.11.): Auflösungs-Selectbox füllen,
+  // aktuelle Werte markieren. Fehler = Felder leer, Dialog bleibt nutzbar.
+  const sel = $("camdlg-view-width");
+  const fps = $("camdlg-view-fps");
+  if (!sel) return;
+  let cur = { view_width: null, view_fps: null, default_width: 1280 };
+  try {
+    cur = await api("GET", `/api/cameras/${camdlgFor}/view-settings`);
+  } catch {}
+  // Feste Auflösungsstufen (16:9-freundlich); „Standard“ = Global-Default.
+  const stufen = [
+    [null, `Standard (${cur.default_width}px)`],
+    [1920, "1920px (voll)"],
+    [1280, "1280px"],
+    [960,  "960px"],
+    [640,  "640px (sparsam)"],
+  ];
+  sel.innerHTML = "";
+  for (const [w, label] of stufen) {
+    const o = document.createElement("option");
+    o.value = w === null ? "" : String(w);
+    o.textContent = label;
+    if ((cur.view_width || null) === w) o.selected = true;
+    sel.appendChild(o);
+  }
+  if (fps) fps.value = cur.view_fps || "";
+}
+
+function camDlgWire() {
+  const pb = $("camdlg-power-btn");
+  if (pb) pb.onclick = async () => {
+    if (!camdlgFor) return;
+    const cam = state.cameras.find(c => c.id === camdlgFor);
+    if (!cam) return;
+    const btn = $("camdlg-power-btn");
+    btn.disabled = true;
+    try {
+      await api("POST", `/api/cameras/${camdlgFor}/power`,
+                { enabled: !cam.enabled });
+      cam.enabled = !cam.enabled;
+      camDialogState();
+      refresh();
+    } catch (e) {
+      alert("Power fehlgeschlagen: " + e.message);
+      btn.disabled = false;
+    }
+  };
+
+  const ab = $("camdlg-stream-apply");
+  if (ab) ab.onclick = async () => {
+    const url = $("camdlg-stream-select").value;
+    if (!url || !camdlgFor) return;
+    const btn = $("camdlg-stream-apply");
+    btn.disabled = true;
+    try {
+      await api("POST", `/api/cameras/${camdlgFor}/streams/select`, { url });
+      $("camdlg-stream-status").textContent = "Stream gewechselt.";
+      refresh();
+      // Autoplay (15.11., Mikes Wunsch): steht die Kamera gerade im
+      // Viewer, startet der Stream nach dem Wechsel von selbst — der
+      // Backend-Stop hatte das alte Bild ja gekillt. Merken wir uns die
+      // Ansicht (mjpeg/hls), bleibt sie erhalten, sonst MJPEG-Default.
+      if (state.selected === camdlgFor) {
+        if (viewStream && viewStream.kind === "hls") playHls();
+        else playMjpeg();
+      }
+    } catch (e) {
+      alert("Stream-Wechsel fehlgeschlagen: " + e.message);
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
+  // View-Einstellungen (16.11.): Auflösung/FPS speichern + laufenden
+  // View-Kanal neu starten (Backend macht das nur, wenn er lief).
+  const vb = $("camdlg-view-apply");
+  if (vb) vb.onclick = async () => {
+    if (!camdlgFor) return;
+    const btn = $("camdlg-view-apply");
+    btn.disabled = true;
+    const st = $("camdlg-view-status");
+    try {
+      const res = await api("POST", `/api/cameras/${camdlgFor}/view-settings`, {
+        view_width: $("camdlg-view-width").value || null,
+        view_fps: $("camdlg-view-fps").value || null,
+      });
+      if (st) st.textContent = res.restarted
+        ? "Gespeichert — View-Kanal mit neuen Werten neu gestartet."
+        : "Gespeichert — greift beim nächsten Stream-Start.";
+      refresh();
+    } catch (e) {
+      if (st) st.textContent = "Fehler: " + e.message;
+    } finally {
+      btn.disabled = false;
+    }
+  };
+}
+
+function togglePanelModal(cls) {
+  const panel = document.querySelector("." + cls);
+  if (!panel) return;
+  if (panel.classList.contains("open")) closePanelModal(cls);
+  else openPanelModal(cls);
+}
+
+// ESC schließt alles
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape") {
+    document.querySelectorAll(".panel-modal.open").forEach((el) =>
+      el.classList.remove("open"));
+    const bd = document.getElementById("panel-backdrop");
+    if (bd) bd.classList.remove("on");
+  }
+});
+
+// Leiste direkt nach .meta einhängen (vor dem ersten Panel)
+const metaEl = document.querySelector(".meta");
+if (metaEl) metaEl.after(panelBar);
+else document.querySelector(".viewer").prepend(panelBar);
+
+const $ = (id) => document.getElementById(id);
+
+// Direkt verdrahten: img#mjpeg und video#hls stehen statisch im HTML.
+// MUSS NACH der $-Definition stehen — ein Aufruf davor warf
+// "Cannot access '$' before initialization" (TDZ) und legte damit das
+// GESAMTE inline-Script lahm (kein Klick-Handler, kein Stream).
+initStreamTouch();
+camDlgWire();   // Kamera-Dialog-Buttons (15.11., gleiche TDZ-Regel)
+
+async function api(method, url, body) {
+  const res = await fetch(url, {
+    method,
+    headers: {"Content-Type": "application/json"},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => res.statusText);
+    throw new Error(text || res.statusText);
+  }
+  const ct = res.headers.get("content-type") || "";
+  return ct.includes("json") ? res.json() : res.text();
+}
+
+async function refresh() {
+  try {
+    const [cams, health] = await Promise.all([
+      api("GET", "/api/cameras"),
+      api("GET", "/api/health"),
+    ]);
+    state.cameras = cams;
+    $("health").textContent = `${health.status} · ${health.cameras} Kameras`;
+    renderList(cams);
+    if (state.selected) {
+      updateMeta(state.selected);
+      // Zustands-Badge live nachziehen (16.11.): nicht nur bei Klicks —
+      // auch Watchdog-Restarts (connecting), Fehler und Stopp von außen
+      // (KI-Panel-Stop, Power-Aus im Dialog) landen hier. viewStream.kind
+      // nur anzeigen, wenn der View auch noch DIESE Kamera zeigt.
+      const cam = cams.find(c => c.id === state.selected);
+      const kind = (viewStream && viewStream.cam === state.selected)
+        ? viewStream.kind : null;
+      // Läuft der Stream im Viewer noch (running), NICHT den Placeholder-
+      // Text überschreiben — der ist nur sichtbar, wenn kein Bild da ist.
+      streamStateFromCam(cam, kind);
+      if (cam && cam.state !== "running") {
+        const ph = $("placeholder");
+        if (ph && ph.style.display !== "none") {
+          ph.textContent = cam.state === "connecting"
+            ? "Stream wird gestartet…"
+            : (cam.state === "error" ? "Stream-Fehler" : "Stream gestoppt");
+        }
+      }
+    }
+  } catch (e) {
+    $("health").textContent = "offline: " + e.message;
+  }
+}
+
+// Online-Badge-Klasse (20.11.): Reachability-Ping schlägt Power vor —
+// eine Kamera, die AUSgeschaltet ist, aber am Netz hängt, ist online
+// (grün-hohl); eine EINGESCHALTETE mit totem Host ist offline (rot).
+// reachable === null (noch nie geprobt) → grau-neutral.
+function camBadgeKlasse(cam) {
+  if (cam.reachable === true) return cam.enabled ? "on" : "on off";
+  if (cam.reachable === false) return "err";
+  return cam.enabled ? "on" : "off";   // unbekannt: nur Power zeigen
+}
+
+function camBadgeTitel(cam) {
+  if (cam.reachable === true)
+    return cam.enabled ? "Online — Port erreichbar, eingeschaltet"
+                       : "Online — Port erreichbar (Kamera ausgeschaltet)";
+  if (cam.reachable === false)
+    return "OFFLINE — RTSP-Port nicht erreichbar (Ping alle 60s)";
+  return cam.enabled ? "Eingeschaltet — noch nie geprobt"
+                     : "Ausgeschaltet (im Dialog)";
+}
+
+function renderList(cams) {
+  const el = $("camera-list");
+  if (!cams.length) { el.innerHTML = "<p class='muted'>Noch keine Kameras konfiguriert.</p>"; return; }
+  el.innerHTML = "";
+  for (const cam of cams) {
+    const row = document.createElement("div");
+    row.className = "camera-row" + (cam.id === state.selected ? " selected" : "");
+    // Watchdog-Indikator: nur wenn aktiv; Restarts nur wenn > 0
+    const wd = cam.watchdog_active
+      ? `<span class="wd-badge" title="Auto-Restart aktiv (MJPEG)">🛡</span>`
+      : "";
+    const rc = cam.restart_count > 0
+      ? `<span class="wd-restarts" title="${cam.restart_count}× neu gestartet">↻${cam.restart_count}</span>`
+      : "";
+    // HLS-Watchdog (11.11.): eigenes Badge — der MJPEG-Schild sagt nichts
+    // über HLS. 📺 statt 🛡, damit im UI sichtbar ist, WELCHER Kanal läuft.
+    const hwd = cam.hls_watchdog_active
+      ? `<span class="wd-badge" title="Auto-Restart aktiv (HLS)">📺</span>`
+      : "";
+    const hrc = cam.hls_restart_count > 0
+      ? `<span class="wd-restarts" title="HLS ${cam.hls_restart_count}× neu gestartet">↻${cam.hls_restart_count}</span>`
+      : "";
+    // WebRTC-Relay-Badge (2.12.): der Relay laeuft unabhaengig vom
+    // MJPEG/HLS-Zustand — cam.state sagt nichts darueber. Zeigt an, wenn
+    // MediaMTX fuer diese Kamera einen Pfad bedient (auch ohne Viewer).
+    const wr = cam.webrtc || {};
+    const wrc = wr.active
+      ? `<span class="wd-badge" title="WebRTC-Relay aktiv (MediaMTX-Pfad bereit${wr.ready ? ", streamt" : ""})">📡</span>`
+      : "";
+    row.innerHTML = `
+      <div>
+        <strong>${escapeHtml(cam.name)}</strong>
+        <span class="muted small">${escapeHtml(cam.id)}</span>
+        <span class="cam-online ${camBadgeKlasse(cam)}" title="${camBadgeTitel(cam)}"></span>${wrc}
+      </div>
+      <div class="state">
+        <span class="dot ${cam.state}"></span>${cam.state} ${wd}${rc}${hwd}${hrc}
+        <span class="muted small">${cam.info?.resolution || "?"} · ${cam.info?.fps || "?"} fps · ${cam.info?.codec || "?"}</span>
+      </div>`;
+    row.onclick = () => select(cam.id);
+    el.appendChild(row);
+  }
+}
+
+function updateMeta(camId) {
+  const cam = state.cameras.find(c => c.id === camId);
+  if (!cam) return;
+  const i = cam.info || {};
+  $("meta").innerHTML = `
+    <span><strong>${escapeHtml(cam.name)}</strong></span>
+    <span>Codec: ${i.codec || "?"}</span>
+    <span>Auflösung: ${i.resolution || "?"}</span>
+    <span>FPS: ${i.fps || "?"}</span>
+    <span>Audio: ${i.has_audio ? "ja" : "?"}</span>
+    ${cam.error ? `<span class="error">${escapeHtml(cam.error)}</span>` : ""}
+  `;
+}
+
+function escapeHtml(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => (
+    {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]
+  ));
+}
+
+async function select(camId) {
+  state.selected = camId;
+  // Kamera-Dialog (15.11. v2): Klick im Menue oeffnet das Fenster. bewusst
+  // try/catch — ein Dialog-Fehler darf die Auswahl/den Viewer nie blockieren.
+  try { camDialogOpen(camId); } catch (e) { console.warn("camdlg", e); }
+  // Auto-Play: WIRD dieselbe Kamera mit laufendem, FRISCHEM View nochmal
+  // geklickt, NICHT stoppen — sonst flackert der Stream bei jedem zweiten
+  // Klick. Älter als 3 s = neu starten (Stream könnte inzwischen tot sein).
+  const keep = viewStream && viewStream.cam === camId
+            && $("mjpeg").naturalWidth > 0
+            && Date.now() - viewStream.at < 3000;
+  if (!keep) stopView();
+  const cam = state.cameras.find(c => c.id === camId);
+  if (cam) $("viewer-title").textContent = cam.name;
+  // Zustandsanzeige beim Kamera-Wechsel zurücksetzen (16.11.) — der
+  // folgende Autoplay setzt sie dann auf „wird gestartet…/läuft“.
+  streamStateFromCam(cam, null);
+  renderList(state.cameras);
+  updateMeta(camId);
+  for (const id of ["btn-probe","btn-play","btn-hls","btn-stop","btn-delete"]) $(id).disabled = false;
+  $("btn-webrtc").disabled = false;
+}
+
+function stopView() {
+  // hls.js-Instanz mit wegwerfen — sonst streamt die alte Kamera weiter
+  viewStream = null;
+  if (window._hls) {
+    try { window._hls.destroy(); } catch {}
+    window._hls = null;
+  }
+  // WebRTC-PC (1.12.): MIT schliessen — sonst streamt die alte Camera
+  // durch den Relay weiter, der Server sieht nreaders>0 und gibt nicht frei.
+  if (window._webrtcPc) { try { window._webrtcPc.close(); } catch {} window._webrtcPc = null; }
+  window._webrtcAudioOn = false;   // 2.12.: Relay-Ton-Zustand verwerfen
+  const img = $("mjpeg"), vid = $("hls"), vw = $("webrtc"), ph = $("placeholder");
+  img.style.display = "none";
+  vid.style.display = "none";
+  if (vw) vw.style.display = "none";
+  if (vw) { try { vw.srcObject = null; } catch {} }
+  img.src = "";
+  if (!vid.paused) try { vid.pause(); } catch {}
+  vid.removeAttribute("src");   // src="" allein cleared in manchen Browsern nicht
+  try { vid.load(); } catch {}
+  ph.style.display = "block";
+  ph.textContent = "Stream gestoppt";   // ehrlicher Text statt „keine Auswahl“
+  // Echtzeit-Audio (12.11.): WebSocket MIT abreissen. Ohne das streamt der
+  // Ton der alten Kamera beim Kamerawechsel/Stop weiter — und der Server
+  // hält den ffmpeg für einen Client, den es nicht mehr gibt.
+  if (typeof audioStop === "function") audioStop();
+  if (typeof audioVizStop === "function") audioVizStop();
+  if (typeof audioEnableBtn === "function") {
+    audioOn = false;
+    audioEnableBtn(false);
+  }
+  // Audio-Controls in den Ausgangszustand (12.11.): der nächste View
+  // entscheidet neu, ob es überhaupt Ton gibt.
+  $("btn-audio-on").textContent = "🔇";
+  $("audio-vol").value = 100;
+  const v = $("hls"); v.volume = 1; v.muted = true;
+  $("btn-audio-on").disabled = true;
+  $("audio-vol").disabled = true;
+}
+
+// --- Audio-Steuerung (12.11., Mikes Wunsch) -----------------------------
+// Zwei harte technische Grenzen, die die UI respektieren muss:
+//   1) MJPEG überträgt KEIN Audio — nur JPEG-Frames im <img>.
+//   2) Nicht jede Kamera liefert Ton: .59 und .61 tun es (mp4a/aac in der
+//      Master-Playlist), mediamtx/kitest NICHT.
+//
+// NEU (12.11., Echtzeit-Pfad): Der 🔊-Button spielt Ton jetzt aus EINEM
+// WebSocket (Roh-PCM s16le 48k mono), nicht aus dem HLS-<video>. Grund:
+// HLS ist segment-gebunden (2s Segmente + hls.js-Puffer), der WS-Pfad
+// kommt bei ~0,2-0,5s raus. Der <video>-Ton bleibt stumm geschaltet —
+// sonst hört Mike TON ZWEIMAL (einmal verzögert aus HLS, einmal echtzeit
+// aus dem WS). Der Lautstärke-Regler steuert den WebSocket-Pfad.
+//
+// Default ist stumm: Browser blockieren Autoplay MIT Ton. Ein ungefragtes
+// Aufdrehen käme also ohnehin nicht an — der User dreht selbst auf.
+let audioWs = null;         // WebSocket-Instanz
+let audioCtx = null;        // AudioContext (lazy)
+let audioGain = null;       // GainNode = die Lautstärke
+let audioOn = false;        // will der User Ton?
+async function audioAvailable() {
+  if (!state.selected) return false;
+  // 18.11. (Bugfix): hls/info-Flag kommt aus der Master-Playlist — die
+  // existiert nur, wenn HLS LÄUFT. Im MJPEG-Modus war sie leer → Button
+  // aus, obwohl die Kamera Ton hat (Beweis: okam55, ffprobe pcm_alaw,
+  // hls/info audio:false nur weil HLS aus war). Die Kamera-Liste
+  // (/api/cameras → info.has_audio) kommt aus der PROBE und gilt
+  // modus-unabhängig. hls/info bleibt als Fallback für Kameras, deren
+  // Probe älter ist als die HLS-Erkenntnis.
+  const cam = state.cameras.find(c => c.id === state.selected);
+  if (cam && cam.info && cam.info.has_audio) return true;
+  try {
+    const info = await api("GET", `/api/cameras/${state.selected}/hls/info`);
+    return !!info.audio;
+  } catch { return false; }
+}
+
+function audioEnable(hasAudio) {
+  // WebRTC-Kanal (2.12.): der Relay ist video-only — es gibt nichts,
+  // was der Button einschalten koennte. Nicht bloss deaktivieren, sondern
+  // auch den Lautstaerke-Regler mitnehmen, sonst klickt der User ins
+  // Blaue und wundert sich ueber Stille.
+    if (viewStream && viewStream.kind === "webrtc") {
+    // 2.12.: Audio IST im WebRTC-Pfad verfuegbar (Opus in derselben
+    // ffmpeg-Pipeline — A/V-Sync automatisch). Der Button schaltet den
+    // Relay-Ton; Kamera ohne Ton bleibt aus.
+    const cam = state.cameras.find(c => c.id === state.selected);
+    const has = !!(cam && cam.info && cam.info.has_audio);
+    $("btn-audio-on").disabled = !has;
+    $("audio-vol").disabled = !has;
+    $("btn-audio-on").title = has
+      ? "WebRTC-Ton an/aus (Opus im Stream — Sync automatisch)"
+      : "Kamera liefert keinen Ton";
+    return;
+  }
+  $("btn-audio-on").title = "Echtzeit-Ton an/aus (WebSocket-Roh-PCM)";
+  $("btn-audio-on").disabled = !hasAudio;
+  $("audio-vol").disabled = !hasAudio;
+}
+
+// --- WebSocket-Echtzeit-Audio ----------------------------------------
+// Roh-PCM kommt als Binär-Frames; der erste Frame ist ein JSON-Header mit
+// dem Format. Der Browser braucht dafür KEINE Decoder-Bibliothek
+// (Web Audio API nimmt s16le direkt).
+const audioState = {
+  ws: null, ctx: null, gain: null, analyser: null,
+  want: false, fmt: null,
+  vizRaf: null,            // requestAnimationFrame-Handle der Waveform
+  vizData: null,           // Float32Array-Puffer für getTimeDomainData
+};
+
+function audioWsUrl() {
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  return `${proto}//${location.host}/api/cameras/${state.selected}/audio`;
+}
+
+async function audioStart() {
+  if (audioState.ws) return;                     // läuft schon
+  if (!state.selected) return;
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) {
+    alert("Web Audio API nicht verfügbar (Browser zu alt)");
+    return;
+  }
+  // AudioContext MUSS aus einem User-Gesten-Kontext entstehen — sonst
+  // bleibt er "suspended" (genau die Autoplay-Policy). Der Klick auf 🔊
+  // ist diese Geste; hier läuft also schon innerhalb davon.
+  if (!audioState.ctx) {
+    audioState.ctx = new AudioCtx({ sampleRate: 48000 });
+    audioState.gain = audioState.ctx.createGain();
+    // AnalyserNode (26.11., Mikes Wunsch): hängt parallel zur Wiedergabe
+    // und liefert Zeit-/Frequenzdaten für die Waveform-Visualisierung.
+    // fftSize 2048 = 2048 Samples Fenster (~42ms bei 48k) — fein genug
+    // für eine glatte Kurve, leicht genug für 60fps.
+    audioState.analyser = audioState.ctx.createAnalyser();
+    audioState.analyser.fftSize = 2048;
+    audioState.gain.connect(audioState.ctx.destination);
+    audioState.gain.connect(audioState.analyser);
+  }
+  // Laufende Vergangenheit abbrechen (Kamerawechsel).
+  audioStop();
+
+  const ws = new WebSocket(audioWsUrl());
+  ws.binaryType = "arraybuffer";
+  audioState.ws = ws;
+
+  let naechsterStart = 0;      // wann der nächste Block abgespielt wird
+  ws.onopen = () => console.log("[audio] WS offen");
+  ws.onmessage = (ev) => {
+    // Erster Frame: JSON-Header mit dem Format
+    if (typeof ev.data === "string") {
+      try { audioState.fmt = JSON.parse(ev.data); }
+      catch { audioState.fmt = null; }
+      return;
+    }
+    if (ev.data.byteLength < 4) return;      // kein sinnvoller PCM-Block
+    const pcm = new Int16Array(ev.data);
+    // s16le → Float32 umrechnen (Web Audio erwartet -1..1)
+    const buf = audioState.ctx.createBuffer(1, pcm.length,
+                                            audioState.ctx.sampleRate);
+    const kanal = buf.getChannelData(0);
+    for (let i = 0; i < pcm.length; i++) kanal[i] = pcm[i] / 32768;
+    // Zeitliche Staffelung: Blöcke nahtlos aneinanderreihen statt
+    // start()-Chaos (das würde knacken). 
+    const jetzt = audioState.ctx.currentTime;
+    const start = Math.max(jetzt, naechsterStart);
+    const src = audioState.ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(audioState.gain);
+    src.start(start);
+    naechsterStart = start + buf.duration;
+  };
+  ws.onerror = (e) => console.warn("[audio] WS-Fehler", e);
+  ws.onclose = () => {
+    console.log("[audio] WS zu");
+    if (audioState.ws === ws) audioState.ws = null;
+    if (audioOn) audioEnableBtn(false);       // Controls aus, Ton ist weg
+  };
+}
+
+function audioStop() {
+  if (audioState.ws) {
+    try { audioState.ws.close(); } catch {}
+    audioState.ws = null;
+  }
+}
+
+// --- Waveform-Zeichnen (26.11., Mikes Wunsch) -------------------------
+// Zeichnet die Tonspur unter dem Live-Bild: Zeitbereich (Oszilloskop-Look)
+// aus dem AnalyserNode, der parallel zur Wiedergabe hängt. Läuft nur, wenn
+// Ton an ist (rAF-Loop wird gestoppt, Canvas versteckt) — ein toter
+// Streifen unter einem stummen Bild wäre Platzverschwendung.
+function audioVizStart() {
+  const cv = $("audio-viz");
+  if (!cv || !audioState.analyser) return;
+  cv.style.display = "block";
+  audioState.vizData = new Float32Array(audioState.analyser.fftSize);
+  const g2d = cv.getContext("2d");
+
+  const draw = () => {
+    audioState.vizRaf = requestAnimationFrame(draw);
+    // Canvas-Breite an Layout anpassen (devicePixelRatio-scharf)
+    const dpr = window.devicePixelRatio || 1;
+    const w = cv.clientWidth, h = cv.clientHeight;
+    if (cv.width !== w * dpr || cv.height !== h * dpr) {
+      cv.width = w * dpr; cv.height = h * dpr;
+    }
+    g2d.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g2d.clearRect(0, 0, w, h);
+
+    // Pegel holen (Zeitbereich)
+    audioState.analyser.getFloatTimeDomainData(audioState.vizData);
+    const data = audioState.vizData;
+    const n = data.length;
+
+    // Auto-Gain (27.11.): die Tapo nachts liefert ~1% RMS — bei 1:1-Skala
+    // ein Viertel-Pixel, visuell eine flache Linie. Der Loop misst den
+    // Peak und passt die Skala langsam an (schnell fallen, langsam steigen
+    // wie ein echtes Oszilloskop). Kurve zeigt IMMER die Form; die Zahl
+    // rechts (dB) zeigt den echten Pegel, damit "laut" nicht "voll"
+    // verwechselt wird.
+    let peak = 0, sum = 0;
+    for (let i = 0; i < n; i += 4) {
+      const a = Math.abs(data[i]);
+      if (a > peak) peak = a;
+      sum += data[i] * data[i];
+    }
+    const rms = Math.sqrt(sum / n);
+    const target = Math.max(0.02, peak);
+    audioState.vizScale = (audioState.vizScale || target)
+      + (target - (audioState.vizScale || target)) * (peak > (audioState.vizScale || 0) ? 0.02 : 0.15);
+    const g = 1 / audioState.vizScale;
+
+    // Mittellinie
+    g2d.strokeStyle = "rgba(255,255,255,.15)";
+    g2d.beginPath(); g2d.moveTo(0, h/2); g2d.lineTo(w, h/2); g2d.stroke();
+
+    // Waveform (AGC-skaliert, an den Canvas-Rand geklemmt)
+    g2d.strokeStyle = getComputedStyle(document.documentElement)
+      .getPropertyValue("--accent") || "#00b4d8";
+    g2d.lineWidth = 1.5;
+    g2d.beginPath();
+    const schritt = n / w;
+    const maxAmp = h/2 - 2;
+    for (let x = 0; x < w; x++) {
+      const i = Math.floor(x * schritt);
+      let y = h/2 - data[i] * g * maxAmp;
+      y = Math.max(2, Math.min(h - 2, y));
+      x === 0 ? g2d.moveTo(x, y) : g2d.lineTo(x, y);
+    }
+    g2d.stroke();
+
+    // Pegel-Balken (RMS, ungeskalierter ECHTER Wert) als Hintergrund
+    g2d.fillStyle = "rgba(0,180,216,.10)";
+    const rmsH = Math.min(1, rms * 12) * (h - 4);  // 12x-Vorverstärker, geklemmt
+    g2d.fillRect(0, h/2 - rmsH/2, w, rmsH);
+
+    // Echter Pegel in dB (rechtshändig, klein): 0% = -60 dB
+    const db = rms > 0.0001 ? 20 * Math.log10(rms) : -60;
+    g2d.fillStyle = "rgba(255,255,255,.55)";
+    g2d.font = "10px monospace";
+    g2d.fillText(db.toFixed(0) + " dB", w - 42, 12);
+  };
+  audioState.vizRaf = requestAnimationFrame(draw);
+}
+
+function audioVizStop() {
+  if (audioState.vizRaf) {
+    cancelAnimationFrame(audioState.vizRaf);
+    audioState.vizRaf = null;
+  }
+  const cv = $("audio-viz");
+  if (cv) cv.style.display = "none";
+}
+
+function audioEnableBtn(on) {
+  audioOn = on;
+  const btn = $("btn-audio-on");
+  if (!btn) return;
+  btn.textContent = on ? "🔊" : "🔇";
+  // Waveform koppeln (26.11.): an = zeichnen, aus = stoppen + verstecken
+  on ? audioVizStart() : audioVizStop();
+  if (audioState.gain && audioState.ctx) {
+    const vol = Number($("audio-vol").value || 100) / 100;
+    // gain 0 statt ctx.suspend(): suspend würde laufende Blöcke killen und
+    // beim Resume knacken. Gain 0 ist ein sanfter Stopp.
+    audioState.gain.gain.setTargetAtTime(on ? vol : 0,
+                                         audioState.ctx.currentTime, 0.02);
+  }
+}
+
+// WebRTC-Audio-Toggle (2.12.): der Lautsprecher-Button schaltet im
+// WebRTC-Pfad den Ton im Relay um. Aenderung an laufendem ffmpeg =
+// Relay-Neustart (2-3 s Bildunterbrechung, ICE baut neu auf).
+async function webrtcToggleAudio() {
+  if (!state.selected) return;
+  const next = !window._webrtcAudioOn;
+  try {
+    streamStateSet((next ? "Ton an" : "Ton aus") + " — Relay-Neustart", "muted");
+    await api("POST", "/api/cameras/" + state.selected + "/webrtc/start",
+              { audio: next });
+    if (window._webrtcPc) { try { window._webrtcPc.close(); } catch {} window._webrtcPc = null; }
+    await playWebrtc(next);
+    window._webrtcAudioOn = next;
+  } catch (e) {
+    streamStateSet("WebRTC-Ton-Fehler: " + e.message, "err");
+  }
+}
+
+$("btn-audio-on").onclick = async () => {
+  const an = !audioOn;
+  if (an) {
+    // Erst prüfen ob die Kamera überhaupt Ton liefert — sonst würde
+    // würde Mike auf einen toten Pfad starren.
+    if (!(await audioAvailable())) {
+      alert("Diese Kamera liefert kein Audio (video-only).");
+      return;
+    }
+    // Reihenfolge 27.11.: ERST audioStart() — es legt die AudioContext
+    // + AnalyserNode an. audioEnableBtn(true) startet die Waveform-Viz,
+    // die den Analyser braucht; vorher war sie null (erster Klick) und
+    // die Viz startete still nicht → tote Tonspur unter dem Live-Bild.
+    if (audioState.ctx && audioState.ctx.state === "suspended") {
+      await audioState.ctx.resume();
+    }
+    audioStart();
+    audioEnableBtn(true);
+  } else {
+    audioEnableBtn(false);
+    audioStop();
+  }
+};
+
+$("audio-vol").oninput = (e) => {
+  const vol = Number(e.target.value) / 100;
+  if (audioState.gain && audioState.ctx) {
+    audioState.gain.gain.setTargetAtTime(audioOn ? vol : 0,
+                                         audioState.ctx.currentTime, 0.02);
+  }
+  // Aus Stumm beim Aufdrehen mitnehmen — sonst schiebt der User den Regler
+  // hoch und hört nichts (verwirrendster Fehler überhaupt).
+  if (!audioOn && vol > 0 && audioState.ws) {
+    audioEnableBtn(true);
+  }
+};
+
+async function playMjpeg() {
+  if (!state.selected) return;
+  stopView();
+  streamStateSet("⏳ Stream wird gestartet…", "muted");
+  await api("POST", `/api/cameras/${state.selected}/mjpeg/start`);
+  const img = $("mjpeg");
+  $("placeholder").style.display = "none";
+  img.style.display = "block";
+  img.src = `/api/cameras/${state.selected}/mjpeg?t=${Date.now()}`;
+  viewStream = { cam: state.selected, kind: "mjpeg", at: Date.now() };
+  streamStateFromCam(state.cameras.find(c => c.id === state.selected), "mjpeg");
+  // Audio im MJPEG-Modus (18.11., Bugfix): Der 🔊-Button wurde hier
+  // HARD disabled — korrekt fürs alte HLS-Video-Audio, aber seit dem
+  // WS-Echtzeit-Pfad (12.11.) kommt der Ton unabhängig vom View-Modus
+  // aus dem WebSocket. Der Kommentar "MJPEG kann kein Audio" beschrieb
+  // den Transport, nicht die Möglichkeit. Jetzt: gleiche Prüfung wie im
+  // HLS-Pfad (hls/info → hat die Kamera eine Audiospur?) — kameras ohne
+  // Ton bleiben weiter ausgegraut, .59/.61/.55 bekommen ihren Button.
+  audioEnable(await audioAvailable());
+}
+
+async function playHls() {
+  if (!state.selected) return;
+  stopView();
+  streamStateSet("⏳ Stream wird gestartet…", "muted");
+  await api("POST", `/api/cameras/${state.selected}/hls/start`);
+  const vid = $("hls");
+  $("placeholder").style.display = "none";
+  vid.style.display = "block";
+  const src = `/api/cameras/${state.selected}/hls/index.m3u8?t=${Date.now()}`;
+  viewStream = { cam: state.selected, kind: "hls", at: Date.now() };
+
+  if (window.Hls && window.Hls.isSupported()) {
+    // hls.js hat Vorrang: Chromium meldet canPlayType('application/vnd.apple.mpegurl')
+    // als 'maybe' (truthy), kann natives HLS aber nicht wirklich.
+    // Chrome/Firefox/Edge: über hls.js
+    if (window._hls) { window._hls.destroy(); window._hls = null; }
+    const hls = new Hls({
+      lowLatencyMode: true,
+      enableWorker: true,
+      maxBufferLength: 20,
+    });
+    window._hls = hls;
+    hls.loadSource(src);
+    hls.attachMedia(vid);
+    hls.on(Hls.Events.ERROR, (ev, data) => {
+      if (data.fatal) {
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+          hls.startLoad();          // Netzwerkproblem: nachladen
+        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+          hls.recoverMediaError();  // Codec-Problem: Recovery
+        } else {
+          hls.destroy();            // sonst aufgeben
+          $("placeholder").style.display = "block";
+          $("placeholder").textContent = "HLS-Fehler: " + (data.details || "unbekannt");
+        }
+      }
+    });
+  } else if (vid.canPlayType("application/vnd.apple.mpegurl")) {
+    vid.src = src; // echter Safari (nur wenn hls.js fehlt/nicht supported)
+  } else {
+    $("placeholder").style.display = "block";
+    $("placeholder").textContent =
+      "HLS nicht unterstützt (Safari nativ, sonst hls.js erforderlich)";
+    return;
+  }
+  await vid.play().catch(() => {});
+  // Zustand nach erfolgreichem HLS-Start auf „läuft“ setzen (mjpeg-Pfad
+  // macht das direkt nach dem Start-POST).
+  streamStateFromCam(state.cameras.find(c => c.id === state.selected), "hls");
+  // Audio-Controls nur bei echtem Ton freigeben (fragt hls_info). Kameras
+  // ohne Audiospur lassen die Buttons aus — kein blinder Regler.
+  audioEnable(await audioAvailable());
+}
+
+// --- WebRTC (1.12.): <1s-Latenz via MediaMTX/WHEP --------------------
+// 1) Relay starten (Kamera→MediaMTX, Server-Seite)
+// 2) WHEP-Proxy: Client-Offer (RTCPeerConnection) an /webrtc/whep senden
+// 3) Antwort-SDP setzen — danach laufen die Medien DIREKT zu den
+//    ICE-Candidates (LAN- + VPN-IP), nicht durch den App-Server.
+// Fallback: schlägt das fehl (kein MediaMTX, Codec, VPN-UDP zu),
+// auf HLS ausweichen statt totzusehen.
+async function playWebrtc(withAudio) {
+  // withAudio: true = Relay MIT Ton starten (UI-Sound-Button), undefined =
+  // Server-Policy. Beim Umschalten ruft webrtcToggleAudio() uns mit true/false.
+  if (!state.selected) return;
+  stopView();
+  streamStateSet("⏳ WebRTC wird gestartet…", "muted");
+  try {
+    const st = await api("POST", `/api/cameras/${state.selected}/webrtc/start`,
+                         withAudio === undefined ? {} : { audio: !!withAudio });
+    if (!st.ok || !st.available) {
+      throw new Error(st.error || "MediaMTX nicht verfügbar");
+    }
+    // Merken, was der Relay wirklich fuehrt (API sagt's uns).
+    window._webrtcAudioOn = !!st.audio_on;
+    const vid = $("webrtc");
+    $("placeholder").style.display = "none";
+    vid.style.display = "block";
+    // iceServers (1.12., Garten-Browser-Fall): STUN, damit der Browser
+    // (handy, 4G-NAT) seinen oeffentlichen Reflexiv-Kandidaten findet.
+    // Ohne STUN hat ein NAT-Client nur private Host-Kandidaten — die
+    // Server-Seite (Garten) kann nicht zurueckrouten.
+    // iceServers (1.12., 2.12.): STUN + TURN (coturn auf Garten-Box)
+    // TURN brauchen wir, weil der Tunnel-Forward die Source-IP
+    // umschreibt und direkte ICE-UDP-Rückläufe scheitern.
+    const TURN_HOST = "turn:<öffentliche-VPN-IP>:3478";
+    const TURN_USERNAME = "1796170878:schorsch";
+    // TURN-Credential 3.12. aus dem Code ENTFERNT: das Repo ist
+    // oeffentlich, ein static-auth-secret gehoert nicht in den Quelltext.
+    // Server liefert die ICE-Server-Config pro Kamera (Platzhalter —
+    // Fallback auf rein STUN bis der Endpoint steht).
+    const TURN_CREDENTIAL = "";
+    const pc = new RTCPeerConnection({ iceServers: [
+      { urls: ["stun:stun.l.google.com:19302"] },
+      { urls: [TURN_HOST], username: TURN_USERNAME, credential: TURN_CREDENTIAL },
+    ] });
+    window._webrtcPc = pc;
+    pc.addTransceiver("video", { direction: "recvonly" });
+    // Audio-Transceiver (2.12.): nur wenn der Relay Ton fuehrt — ein
+    // recvonly-Audio ohne Server-Spur wuerde den ICE-Handshake nicht
+    // stoeren, aber die SDP-Verhandlung mit einer nonexistenten m-line
+    // verwirren. Frueher: Relay video-only, darum kein Audio-Transceiver.
+    if (st.audio_on) {
+      try { pc.addTransceiver("audio", { direction: "recvonly" }); } catch {}
+    }
+    pc.ontrack = (ev) => {
+      // Video+Audio kommen als EINE MediaStream (dieselbe Quelle) —
+      // Sync ist automatisch, siehe _audio_args-Doku in webrtc.py.
+      vid.srcObject = ev.streams[0];
+      if (ev.track && ev.track.kind === "audio") {
+        // Ton startet stummgeschaltet (Browser-Autoplay-Policy); der
+        // User dreht selbst auf.
+        vid.muted = true;
+      }
+    };
+    pc.onicecandidate = (ev) => {
+      // Diagnostics (1.12.): welche Kandidaten hat der Browser?
+      if (ev.candidate) console.log("[WebRTC] candidate:", ev.candidate.candidate);
+    };
+    pc.onconnectionstatechange = async () => {
+      if (pc.connectionState === "connected") {
+        viewStream = { cam: state.selected, kind: "webrtc", at: Date.now() };
+        // Relay-laues nicht an der MJPEG-Pipeline an (cam.state bleibt
+        // "stopped") — daher Badge direkt, nicht ueber streamStateFromCam.
+        // Diagnostics: welches Kandidatenpaar hat gewonnen? (Title des
+        // Status-Badges — wichtig fuer die VPN-Fehlersuche).
+        let pair = "unbekannt";
+        try {
+          const stats = await pc.getStats();
+          stats.forEach(r => {
+            if (r.type === "candidate-pair" && r.state === "succeeded") {
+              const rc = r.remoteCandidate && r.remoteCandidate.ip;
+              pair = (r.localCandidate && r.localCandidate.ip) + " <-> " + rc + ":" + r.remoteCandidate.port;
+            }
+          });
+        } catch {}
+        streamStateSet("▶ laeuft (WEBRTC)", "ok", "ICE-Paar: " + pair);
+        console.log("[WebRTC] verbunden, ICE-Paar:", pair);
+        vid.play().catch(() => {});
+      } else if (pc.connectionState === "failed") {
+        streamStateSet("⚠ WebRTC: ICE fehlgeschlagen", "err");
+      }
+    };
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    // Signalisierung über den App-Proxy (HTTPS-Origin, kein Mixed Content).
+    const res = await fetch(`/api/cameras/${state.selected}/webrtc/whep`, {
+      method: "POST",
+      headers: { "Content-Type": "application/sdp" },
+      body: offer.sdp,
+    });
+    if (!res.ok) throw new Error((await res.text()).slice(0, 120) || res.statusText);
+    const answerSdp = await res.text();
+    await pc.setRemoteDescription({ type: "answer", sdp: answerSdp });
+    // WebRTC-Audio (2.12.): der Button-Zustand kommt aus audioEnable(),
+    // das den webrtc-Zweig kennt (an/aus je nach has_audio). Ton-Ausgabe
+    // läuft hier über das <video>-Element selbst; vid.muted startet true
+    // (Autoplay-Policy), der User dreht per Lautstärkeregler/Button auf.
+    audioEnable(await audioAvailable());
+  } catch (err) {
+    if (window._webrtcPc) { try { window._webrtcPc.close(); } catch {} window._webrtcPc = null; }
+    $("webrtc").style.display = "none";
+    streamStateSet("⚠️ WebRTC nicht verfügbar: " + err.message, "err");
+    // Fallback auf HLS — Bild statt nichts (Latenz-Kompromiss).
+    console.warn("WebRTC-Fehler, Fallback HLS:", err);
+    playHls();
+  }
+}
+
+// --- Jump-to-event (22.11., REA-Idee 3) ----------------------------
+// Statt Live-Stream: das Segment-Fenster RUND UM ein Event aus dem
+// HLS-Ringpuffer als VOD abspielen. Der Server baut eine ENDLIST-Playlist
+// (hls/jump). hls.js spielt die ohne Live-DVR-Wartezeit ab. „Zurück zum
+// Live" stellt den gewohnten HLS-Stream wieder her.
+let jumpState = null;   // { cam, label, range } während VOD-Playback
+
+function _attachHls(src, vid) {
+  if (window.Hls && window.Hls.isSupported()) {
+    if (window._hls) { try { window._hls.destroy(); } catch {} window._hls = null; }
+    const hls = new Hls({ lowLatencyMode: false, enableWorker: true,
+                          maxBufferLength: 20 });
+    window._hls = hls;
+    hls.loadSource(src);
+    hls.attachMedia(vid);
+    hls.on(Hls.Events.ERROR, (ev, data) => {
+      if (data.fatal) {
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) hls.startLoad();
+        else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
+        else { hls.destroy(); }
+      }
+    });
+    return hls;
+  } else if (vid.canPlayType("application/vnd.apple.mpegurl")) {
+    vid.src = src; return null;   // Safari nativ
+  }
+  return "unsupported";
+}
+
+async function jumpToEvent(camId, ts, label, before, after) {
+  const vid = $("hls");
+  if (!camId) return;
+  stopView();
+  $("placeholder").style.display = "none";
+  vid.style.display = "block";
+  streamStateSet("⏳ Springe zum Event…", "muted");
+  let d;
+  try {
+    const q = new URLSearchParams();
+    if (ts) q.set("ts", String(ts));
+    if (before) q.set("before", String(before));
+    if (after) q.set("after", String(after));
+    d = await api("GET", `/api/cameras/${camId}/jump?${q}`);
+  } catch (e) {
+    streamStateSet("■ Jump fehlgeschlagen", "muted");
+    $("placeholder").style.display = "block";
+    $("placeholder").textContent = "Jump: " + e.message;
+    vid.style.display = "none";
+    return;
+  }
+  if (!d.ok) {
+    streamStateSet("■ Kein Jump möglich", "muted");
+    $("placeholder").style.display = "block";
+    $("placeholder").textContent = d.error || "Kein Jump möglich";
+    vid.style.display = "none";
+    return;
+  }
+  const h = _attachHls(d.playlist_url + "?t=" + Date.now(), vid);
+  if (h === "unsupported") {
+    $("placeholder").style.display = "block";
+    $("placeholder").textContent = "HLS nicht unterstützt";
+    vid.style.display = "none";
+    return;
+  }
+  viewStream = { cam: camId, kind: "jump", at: Date.now() };
+  jumpState = { cam: camId, label: label || "Event",
+                range: `Fenster ${d.from_s}–${d.to_s}s · ${d.segments} Segmente · Alter ${d.age_s}s` };
+  streamStateSet("▶ Event-Playback", "ok");
+  await vid.play().catch(() => {});
+  // Banner anzeigen
+  const bn = $("jump-banner");
+  if (bn) {
+    $("jump-label").textContent = "▶ " + jumpState.label;
+    $("jump-range").textContent = jumpState.range;
+    bn.style.display = "flex";
+  }
+}
+
+function exitJumpToLive() {
+  const cam = jumpState ? jumpState.cam : state.selected;
+  jumpState = null;
+  const bn = $("jump-banner");
+  if (bn) bn.style.display = "none";
+  if (cam) playHls();
+}
+
+if ($("btn-jump-live")) $("btn-jump-live").onclick = exitJumpToLive;
+
+async function probe() {
+  if (!state.selected) return;
+  const info = await api("POST", `/api/cameras/${state.selected}/probe`);
+  const src = info.source === "sub" ? " <span class='muted small'>(Hauptstream belegt → Substream)</span>" : "";
+  $("meta").innerHTML = `
+    <span>Codec: ${info.codec || "?"}</span>
+    <span>Auflösung: ${info.width || "?"}x${info.height || "?"}${src}</span>
+    <span>FPS: ${info.fps || "?"}</span>
+    <span>Bitrate: ${info.bitrate_kbps || "?"} kbps</span>
+    <span>Audio: ${info.has_audio ? "ja" : "nein"}</span>`;
+  setTimeout(refresh, 500);
+}
+
+async function stopStream() {
+  if (!state.selected) return;
+  streamStateSet("⏳ Stream wird gestoppt…", "muted");
+  await Promise.allSettled([
+    api("POST", `/api/cameras/${state.selected}/mjpeg/stop`),
+    api("POST", `/api/cameras/${state.selected}/hls/stop`),
+  ]);
+  stopView();
+  streamStateSet("■ Stream gestoppt", "muted");
+}
+
+async function removeCamera() {
+  if (!state.selected) return;
+  if (!confirm(`Kamera "${state.selected}" wirklich löschen?`)) return;
+  await api("DELETE", `/api/cameras/${state.selected}`);
+  state.selected = null;
+  stopView();
+  for (const id of ["btn-probe","btn-play","btn-hls","btn-stop","btn-delete"]) $(id).disabled = true;
+  $("btn-webrtc").disabled = true;
+  await refresh();
+}
+
+// Kamera hinzufügen aus dem linken Kamera-Menü.
+// Dasselbe Ziel wie der Button in der Leiste — ein Weg, zwei Türen.
+if ($("btn-add-camera")) $("btn-add-camera").onclick = () => {
+  togglePanelModal("add-panel");
+};
+
+// --- Auto-Discovery beim Kamera-Hinzufügen (9.11.) ---------------------
+// ONVIF-Scan starten, Fortschritt pollen, Fundstellen mit echtem ffprobe-
+// Check zeigen, übernehmen. Läuft als Hintergrund-Scan auf dem Server —
+// ein blockierender Request hätte das Panel 90s im Leeren gelassen.
+const discState = { timer: null, devices: [] };
+
+function discEscape(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c =>
+    ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+
+async function discStart() {
+  const status = $("disc-status");
+  const list = $("disc-list");
+  const subnet = ($("disc-subnet").value || "").trim();
+  $("disc-scan").disabled = true;
+  if (status) status.textContent = "Scan läuft…";
+  if (list) list.innerHTML = "<p class='muted small'>Suche Kameras…</p>";
+  try {
+    const scanBody = subnet ? {subnet} : {};
+    // RTSP/ONVIF-Ziel-Ports (26.11., Mikes Umbau): mitliefern, wenn
+    // eingegeben — leer lassen = Server-Defaults (554 / 8899). Der Scan
+    // nutzt den ONVIF-Port für die Identifizierung, der RTSP-Port geht
+    // in die Pfad-Kandidaten ein.
+    const drtsp = ($("disc-rtsp-port").value || "").trim();
+    const donvif = ($("disc-onvif-port").value || "").trim();
+    if (drtsp) scanBody.rtsp_port = parseInt(drtsp, 10) || undefined;
+    if (donvif) scanBody.onvif_port = parseInt(donvif, 10) || undefined;
+    const r = await api("POST", "/api/onvif/scan", scanBody);
+    if (list && r.status === "already-running") {
+      list.innerHTML = "<p class='muted small'>Scan läuft bereits…</p>";
+    }
+    discPoll();          // Fortschritt ab jetzt pollen
+  } catch (err) {
+    $("disc-scan").disabled = false;
+    if (status) status.textContent = "Fehler";
+    if (list) list.innerHTML =
+      `<p class='error'>${discEscape(err.message)}</p>`;
+  }
+}
+
+function discStop() {
+  if (discState.timer) {
+    clearInterval(discState.timer);
+    discState.timer = null;
+  }
+  $("disc-scan").disabled = false;
+}
+
+async function discPoll() {
+  // Polling nur solange das Panel offen ist — sonst fragt ein
+  // geschlossenes Fenster endlos den Server (Lektion vom ersten Versuch
+  // dieses Musters: Auto-Refresh braucht eine Selbstprüfung).
+  if (discState.timer) return;
+  discState.timer = setInterval(async () => {
+    const panel = document.querySelector(".add-panel");
+    if (!panel || !panel.classList.contains("open")) { discStop(); return; }
+    let st;
+    try { st = await api("GET", "/api/onvif/scan/status"); }
+    catch { return; }
+    if (st.running) {
+      const secs = st.started_at
+        ? Math.round(Date.now()/1000 - st.started_at) : 0;
+      const s = $("disc-status");
+      if (s) s.textContent = `läuft ${secs}s…`;
+      return;
+    }
+    discStop();                      // Scan fertig
+    const s = $("disc-status");
+    if (st.error) {
+      if (s) s.textContent = "Fehler";
+      $("disc-list").innerHTML =
+        `<p class='error'>${discEscape(st.error)}</p>`;
+      return;
+    }
+    if (s) s.textContent =
+      `${st.found || 0} gefunden · ${st.subnet || "?"}`;
+    discRender(st.devices || []);
+  }, 1500);
+}
+
+function discRender(devs) {
+  const el = $("disc-list");
+  discState.devices = devs;
+  if (!devs.length) {
+    el.innerHTML = "<p class='muted small'>Keine ONVIF-Kameras " +
+      "gefunden. (Subnetz prüfen — leer = aus der Kamera-Config.)</p>";
+    return;
+  }
+  el.innerHTML = "";
+  for (const d of devs) {
+    const row = document.createElement("div");
+    // Nicht identifizierte Geräte klar markieren (9.11.): Der Scan fand
+    // zuverlässig auch die FritzBox (.1) und den Host selbst (.116) —
+    // beide haben einen offenen Port, melden aber kein ONVIF. Ohne
+    // Markierung wirken sie wie Kameras und kosten nur Klick-Zeit.
+    const identifikation = d.manufacturer || d.model;
+    const fehlalarm = !identifikation && !d.stream_uri;
+    row.className = "disc-item" + (fehlalarm ? " disc-weak" : "");
+    const name = d.manufacturer && d.model
+      ? `${d.manufacturer} ${d.model}`
+      : (d.model || (fehlalarm ? "nicht identifiziert" : "ONVIF-Gerät"));
+    const extra = fehlalarm
+      ? (d.error || "kein ONVIF-Dienst")
+      : [d.firmware, d.serial ? `SN ${d.serial}` : ""]
+        .filter(Boolean).join(" · ");
+    row.innerHTML = `
+      <div class="disc-info">
+        <strong>${discEscape(name)}</strong>
+        <span class="muted small">${discEscape(d.ip)}:${d.port}</span>
+        ${extra ? `<span class="muted small">${discEscape(extra)}</span>` : ""}
+        <span class="muted small disc-uri">${discEscape(d.stream_uri || "Stream-URI unbekannt")}</span>
+      </div>
+      <div class="disc-actions">
+        <button type="button" class="disc-check">RTSP prüfen</button>
+        <button type="button" class="disc-cred" title="Zugangsdaten für diese Kamera ansehen/ändern">🔑</button>
+        <button type="button" class="disc-adopt">Übernehmen</button>
+      </div>`;
+    // --- RTSP prüfen: erst ONVIF-URL, sonst Pfad suchen (9.11.) ---
+    // .61-Lektion bleibt: nur was ffprobe bestätigt, gilt als gefunden —
+    // ONVIF artig + RTSP stumm ist bei Billig-Kameras die Regel.
+    // ABER: die .59 liefert per ONVIF GAR KEINE Stream-URI (GetStreamUri
+    // gibt selbst mit Credentials nichts zurück, live getestet). Ohne
+    // Pfad-Suche war jede solche Kamera "gefunden, aber nutzlos".
+    let url = d.stream_uri || null;      // brauchbare URL (ONVIF oder geraten)
+    const uriSpan = row.querySelector(".disc-uri");
+    const checkBtn = row.querySelector(".disc-check");
+    const adoptBtn = row.querySelector(".disc-adopt");
+
+    // --- User/Pass-Dialog beim "RTSP prüfen" (24.11., Mike) ---
+    // Der Check braucht die Kamera-Auth — vorher kamen die Creds aus den
+    // globalen Scan-Feldern oben (unübersichtlich: welche Kamera bekommt
+    // welche Creds?). Jetzt: Klick → Inline-Dialog in der Zeile, vorbefüllt
+    // aus den globalen Feldern, Ergebnis gehört ZU dieser Kamera
+    // (d._user/d._pass) und fließt auch ins "Übernehmen" ein.
+    function showCredPrompt(onDone, why) {
+      if (row.querySelector(".disc-credbox")) return;   // schon offen
+      const box = document.createElement("div");
+      box.className = "disc-credbox";
+      const grund = why
+        ? `<span class="cred-why" style="color:var(--err)">${discEscape(why)}</span>`
+        : "";
+      box.innerHTML = `
+        ${grund}
+        <span class="muted small">Zugang für ${discEscape(d.ip)}:</span>
+        <input type="text" class="cred-u" placeholder="User (leer = ohne Auth)" autocomplete="off">
+        <span class="cred-pw-wrap">
+          <input type="password" class="cred-p" placeholder="Passwort" autocomplete="new-password">
+          <button type="button" class="cred-pw-eye" title="Passwort anzeigen/verbergen" aria-label="Passwort anzeigen">👁</button>
+        </span>
+        <button type="button" class="cred-ok">Prüfen</button>
+        <button type="button" class="cred-cancel muted">Abbrechen</button>`;
+      const uIn = box.querySelector(".cred-u");
+      const pIn = box.querySelector(".cred-p");
+      // 👁 Klartext-Toggle im RTSP-Prüf-Dialog (5.12., Mikes Wunsch):
+      // gleiches Prinzip wie im add-panel (16.11.) — 👁 zeigt das Passwort,
+      // 🙈 blendet es wieder aus. Titel/Aria wechseln mit (A11y).
+      const eye = box.querySelector(".cred-pw-eye");
+      if (eye) eye.onclick = () => {
+        const zeig = pIn.type === "password";
+        pIn.type = zeig ? "text" : "password";
+        eye.textContent = zeig ? "🙈" : "👁";
+        eye.title = zeig ? "Passwort verbergen" : "Passwort anzeigen";
+      };
+      // Vorbefüllung: zuletzt für diese Kamera eingegebene Creds;
+      // wenn's die noch nicht gibt, die globalen Scan-Felder.
+      // Vorbefüllung (26.11.): Kamera-spezifische Creds (aus einem
+      // vorherigen Prüf-Dialog an DIESER Kamera); sonst leer — die
+      // globalen User/Pass-Felder im Scan-Panel sind weg (Mikes Umbau),
+      // die Creds kommen jetzt pro Kamera hier im Dialog.
+      // Vorbefüllung (26.11.): Kamera-spezifische Creds (aus einem
+      // vorherigen Prüf-Dialog an DIESER Kamera); sonst leer — die
+      // globalen User/Pass-Felder im Scan-Panel sind weg (Mikes Umbau),
+      // die Creds kommen jetzt pro Kamera hier im Dialog.
+      const hasCamCreds = d._user != null || d._pass != null;
+      uIn.value = hasCamCreds ? (d._user != null ? d._user : "") : "";
+      pIn.value = hasCamCreds ? (d._pass != null ? d._pass : "") : "";
+      uIn.focus();
+      const close = () => box.remove();
+      box.querySelector(".cred-cancel").onclick = close;
+      box.querySelector(".cred-ok").onclick = () => {
+        const u = uIn.value.trim();
+        d._user = u;
+        d._pass = pIn.value;
+        // "Leer = ohne Auth" (3.12.): Wer den Dialog MIT leeren Feldern
+        // bestaetigt, hat geprueft (oder weiss: die Kamera braucht keine
+        // Auth). Merken, sonst fragt der Auto-Pfad bei jedem Klick neu.
+        d._noAuth = (u === "");
+        close();
+        onDone(u, pIn.value);
+      };
+      [uIn, pIn].forEach(inp => inp.onkeydown = (ev) => {
+        if (ev.key === "Enter") box.querySelector(".cred-ok").click();
+      });
+      row.appendChild(box);
+    }
+
+    // --- Klick auf 'RTSP prüfen' (3.12.): Cred-Dialog nur wenn noetig ---
+    // Bekannte Kamera-Creds -> direkt pruefen (kein Dialog). Unbekannt ->
+    // EIN Versuch ohne Auth: braucht die Kamera wirklich welche, faellt
+    // der Check auf die Nase und der Dialog erscheint MIT Begruendung.
+    // Vorher poppte der Dialog bei jedem Klick — auch bei offenen Kameras.
+    // --- 'Zugang ändern' (3.12.): Dialog ohne Check ---
+    // 'RTSP prüfen' macht bei bekannten Creds keinen Dialog mehr auf
+    // (Sofort-Check). Wer die Zugangsdaten sehen/aendern will, ohne
+    // sofort zu pruefen, nimmt den Schluessel-Button.
+    const credBtn = row.querySelector(".disc-cred");
+    if (credBtn) {
+      credBtn.onclick = () => showCredPrompt((cu, cp) => {
+        // Werte sind in d._user/d._pass gespeichert — der naechste
+        // 'RTSP prüfen'-Klick benutzt sie. KEIN auto-Check hier.
+      });
+    }
+
+    checkBtn.onclick = async () => {
+      const known = (d._user != null && d._user !== "") || d._noAuth === true;
+      if (known) {
+        doCheck(d._user || "", d._pass || "");
+        return;
+      }
+      // Auto-Check ohne Auth (~6 s Pfad-Suche). Laeuft er durch, KEIN
+      // Dialog — die Kamera braucht offenbar keine Auth. Schlug er fehl,
+      // poppt der Cred-Dialog auf MIT dem Fehlergrund als Erklaerung.
+      const why = await doCheck("", "");
+      if (!why) return;   // lief durch — Button zeigt schon "läuft ✅"
+      showCredPrompt((cu, cp) => doCheck(cu, cp),
+                     why + " — Zugangsdaten erforderlich?");
+    };
+
+    // User:Pass in eine URL einbauen (24.11.) — ONVIF-Stream-URIs kommen
+    // OHNE Auth, aber RTSP verlangt sie. Idempotent: URL hat schon
+    // userinfo (z.B. vom Pfad-Check) → unverändert.
+    function injectAuth(u, cu, cp) {
+      if (!cu || !u) return u;
+      try {
+        const p = new URL(u);
+        if (p.username) return u;
+        p.username = cu;
+        if (cp) p.password = cp;
+        return p.toString();
+      } catch { return u; }
+    }
+
+    async function doCheck(cu, cp) {
+      checkBtn.disabled = true;
+      adoptBtn.disabled = true;
+      // Fehlergrund fuer den Cred-Prompt (3.12.): wenn der Auto-Check
+      // ohne Auth scheitert, soll der Dialog sagen koennen WARUM.
+      let failWhy = "";
+      try {
+        if (!url) {
+          // Keine ONVIF-URL → Kandidaten echt prüfen (parallel, ~6s)
+          checkBtn.textContent = "sucht Pfad…";
+          const probeBody = { ip: d.ip };
+          // ONVIF-Port aus dem Scan (24.11.): ermöglicht den ONVIF-Erst-
+          // Pfad — liefert bei exotischen Kameras (.55: RTSP auf :10554)
+          // die echte Stream-URL, die die Pfad-Ratei nie finden würde.
+          if (d.port) probeBody.port = d.port;
+          // Creds aus dem Prüf-Dialog (24.11.) — ohne Auth verliert der
+          // Pfad-Check gegen Kameras mit Passwort.
+          if (cu) { probeBody.user = cu; probeBody.password = cp || ""; }
+          const r = await api("POST", "/api/onvif/probe-paths",
+                             probeBody);
+          const treffer = (r && r.candidates) || [];
+          if (!treffer.length) {
+            failWhy = `${r.versucht || 0} Kandidaten geprüft — keiner ` +
+                      `liefert einen Stream`;
+            checkBtn.textContent = "kein RTSP ❌";
+            checkBtn.className = "disc-check err";
+            checkBtn.title = failWhy;
+            if (uriSpan) {
+              uriSpan.textContent = "kein RTSP-Pfad gefunden";
+              uriSpan.className = "muted small disc-uri err";
+            }
+            checkBtn.disabled = false;
+            return failWhy;
+          }
+          url = treffer[0].rtsp_url;      // erster Treffer gewinnt
+          if (uriSpan) {
+            uriSpan.textContent = treffer.length > 1
+              ? `${url}  (+${treffer.length - 1} weitere)`
+              : url;
+            uriSpan.className = "muted small disc-uri ok";
+          }
+          // probe-paths hat diese URL SELBST mit ffprobe bestätigt
+          // (ok:true ist die Aufnahme-Bedingung in gefunden) — der alte
+          // zweite verify war der Bug (24.11.): Die Kamera (GLY/NAV .61)
+          // verträgt nicht zwei Back-2-Back-RTSP-Sessions und braucht
+          // danach ~60s Abkühlzeit → "tot ❌" statt "läuft ✅".
+          checkBtn.textContent = "läuft ✅";
+          checkBtn.className = "disc-check ok";
+          checkBtn.title = `${treffer[0].stream || "Stream ok"} (per Pfad-Suche bestätigt)`;
+          adoptBtn.disabled = false;
+          checkBtn.disabled = false;
+          return;
+        }
+        // URL bekannt (ONVIF oder geraten) → echt verifizieren.
+        // Auth einbauen, falls der Check-Dialog welche liefert (24.11.) —
+        // sonst schiebt die Kamera mit Passwort den unauthifizierten
+        // ffprobe-Request runter und der Check zeigt "tot".
+        const v = await api("POST", "/api/onvif/verify",
+                           { rtsp_url: injectAuth(url, cu, cp) });
+        checkBtn.textContent = v.ok ? "läuft ✅" : "tot ❌";
+        checkBtn.className = "disc-check " + (v.ok ? "ok" : "err");
+        checkBtn.title = v.ok ? (v.stream || "") : (v.why || "");
+        if (!v.ok) failWhy = v.why || "Stream antwortet nicht";
+        // Nur eine LAUFENDE URL ist übernehmbar — sonst bleibt die Kamera
+        // nach dem Hinzufügen schwarz (genau das war Mikes Leidensweg).
+        adoptBtn.disabled = !v.ok;
+        if (!v.ok) url = null;
+      } catch (err) {
+        failWhy = err.message || String(err);
+        checkBtn.textContent = "Fehler";
+        checkBtn.title = failWhy;
+      }
+      checkBtn.disabled = false;
+      checkBtn._failWhy = failWhy;   // fuer Auto-Check-Prompt-Grund
+      return failWhy;
+    };
+
+    // --- Übernehmen (nur mit bestätigter URL) ---
+    adoptBtn.onclick = async () => {
+      if (!url) {
+        alert("Erst 'RTSP prüfen' klicken — übernommen wird nur eine per " +
+              "ffprobe bestätigte URL.");
+        return;
+      }
+      const name = d.manufacturer && d.model
+        ? `${d.manufacturer} ${d.model}` : (d.model || d.ip);
+      if (!confirm(`Kamera „${name}" (${d.ip}) übernehmen?\n${url}`)) return;
+      try {
+        await api("POST", "/api/onvif/adopt", {
+          ip: d.ip, port: d.port, name,
+          rtsp_url: url,
+          // Zugangsdaten für diese Kamera (24.11./26.11.): die aus dem
+          // RTSP-Prüf-Dialog (d._user/d._pass) — sie gehören zu genau
+          // dieser Kamera. Globale Scan-Felder gibt es nicht mehr
+          // (26.11., Mikes Umbau): Creds kommen pro Kamera im Dialog.
+          ...((d._user != null && d._user)
+            ? { username: d._user, password: d._pass || "" }
+            : {}),
+        });
+        await refresh();
+        if (typeof closePanelModal === "function") {
+          closePanelModal("add-panel");
+        }
+      } catch (err) {
+        alert("Übernehmen fehlgeschlagen: " + err.message);
+      }
+    };
+    el.appendChild(row);
+  }
+}
+
+if ($("disc-scan")) $("disc-scan").onclick = discStart;
+
+$("add-form").onsubmit = async (e) => {
+  e.preventDefault();
+  const id = $("new-id").value.trim();
+  try {
+    await api("POST", "/api/cameras", {
+      id, name: $("new-name").value.trim() || id,
+      rtsp_url: $("new-url").value.trim(),
+      // Pro-Kamera-Credentials (16.11.): nur mitschicken wenn BEIDE
+      // Felder gefüllt — sonst keine .env-Datei anlegen.
+      ...(($("new-user").value || "").trim() && $("new-pass").value
+        ? { username: $("new-user").value.trim(),
+            password: $("new-pass").value }
+        : {}),
+    });
+    $("add-form").reset();
+    await refresh();
+    // Fenster zumachen — das Formular ist ein Modal wie die anderen Panels.
+    // Vorher blieb die Seitenleiste stehen und der Blick sprang nicht zur
+    // neuen Kamera.
+    if (typeof closePanelModal === "function") closePanelModal("add-panel");
+  } catch (err) { alert("Fehler: " + err.message); }
+};
+
+$("btn-probe").onclick = probe;
+$("btn-play").onclick = playMjpeg;
+$("btn-hls").onclick = playHls;
+$("btn-webrtc").onclick = playWebrtc;
+$("btn-stop").onclick = stopStream;
+$("btn-delete").onclick = removeCamera;
+
+// --- Baustein 2: Bewegungserkennung ---------------------------------
+const motionEventState = { timer: null, url: null };
+
+$("m-sens").oninput = (e) => { $("m-sens-v").textContent = e.target.value; };
+
+async function startMotion() {
+  if (!state.selected) return;
+  const body = {
+    sensitivity: parseInt($("m-sens").value, 10),
+    min_area: parseInt($("m-area").value, 10),
+    cooldown_s: parseFloat($("m-cool").value),
+    snapshot: true,
+    // Dauer-Snapshot (20.11.): leer/0 = aus, sonst Sekunden
+    timelapse_interval_s: parseFloat($("m-tl").value) || 0,
+  };
+  try {
+    const res = await api("POST", `/api/cameras/${state.selected}/motion/start`, body);
+    $("motion-state").textContent = res.status === "already-running" ? "läuft" : "läuft";
+    $("motion-state").className = "badge live";
+    $("btn-motion").disabled = true;
+    $("btn-motion-stop").disabled = false;
+    pollMotion();
+  } catch (err) { alert("Motion-Start fehlgeschlagen: " + err.message); }
+}
+
+async function stopMotion() {
+  if (!state.selected) return;
+  try {
+    await api("POST", `/api/cameras/${state.selected}/motion/stop`);
+  } catch (e) { /* Kamera evtl. gelöscht */ }
+  $("motion-state").textContent = "inaktiv";
+  $("motion-state").className = "badge";
+  $("btn-motion").disabled = false;
+  $("btn-motion-stop").disabled = true;
+  if (motionEventState.url) { URL.revokeObjectURL(motionEventState.url); motionEventState.url = null; }
+}
+
+async function pollMotion() {
+  if (!state.selected) return;
+  let st = null;
+  try { st = await api("GET", `/api/cameras/${state.selected}/motion/status`); } catch { return; }
+  if (!st.running) { stopMotion(); return; }
+  renderMotionEvents(st);
+  if (motionEventState.timer) clearTimeout(motionEventState.timer);
+  motionEventState.timer = setTimeout(pollMotion, 2000);
+}
+
+async function renderMotionEvents(st) {
+  let data = { events: [] };
+  try { data = await api("GET", `/api/motion/events?cam_id=${state.selected}&limit=8`); }
+  catch { return; }
+  const el = $("motion-events");
+  if (!data.events.length) {
+    el.innerHTML = `<p class="muted">Läuft – noch keine Bewegung (Events: 0).</p>`;
+    return;
+  }
+  if (motionEventState.url) { URL.revokeObjectURL(motionEventState.url); motionEventState.url = null; }
+  el.innerHTML = "";
+  for (const ev of data.events) {
+    const row = document.createElement("div");
+    row.className = "motion-event";
+    const imgHtml = ev.snapshot
+      ? `<img src="/api/motion/events/snapshots/${encodeURIComponent(ev.snapshot)}?cam_id=${encodeURIComponent(ev.cam_id)}" alt="Movement">`
+      : "";
+    row.innerHTML = `
+      <div class="motion-event-info">
+        <strong>${ev.time}</strong>
+        <span class="muted small">${ev.coverage}% · bbox ${ev.bbox.join("×")}</span>
+      </div>
+      ${imgHtml}`;
+    el.appendChild(row);
+  }
+}
+
+$("btn-motion").onclick = startMotion;
+$("btn-motion-stop").onclick = stopMotion;
+
+// --- Baustein 3: Alarm-Aufzeichnung -----------------------------------
+const recordState = { timer: null };
+
+// Auslöser-Labels: ki/motion/manual (Default motion für Alt-Events)
+const REASON_LABELS = { ki: "🧠 KI", motion: "🏃 Motion", manual: "👆 Manuell" };
+function reasonLabel(r) {
+  return REASON_LABELS[r] || escapeHtml(r || "motion");
+}
+
+async function recordRefresh() {
+  const el = $("record-events");
+  if (!el) return;
+  try {
+    const data = await api("GET", "/api/record/events?limit=10");
+    if (!data.events.length) {
+      el.innerHTML = "<p class='muted'>Keine Aufnahmen.</p>";
+      return;
+    }
+    el.innerHTML = "";
+    for (const ev of data.events) {
+      const row = document.createElement("div");
+      row.className = "record-event";
+      const d = new Date(ev.mtime * 1000);
+      const time = d.toLocaleString("de-DE");
+      const sizeMB = (ev.size_bytes / 1048576).toFixed(1);
+      const mergedLink = ev.merged
+        ? `<a href="/api/record/events/${encodeURIComponent(ev.cam_id)}/${encodeURIComponent(ev.event_id)}/event_full.mp4" download>Clip (${sizeMB} MB)</a>`
+        : "<span class='muted small'>wird zusammengefügt…</span>";
+      row.innerHTML = `
+        <div class="record-event-info">
+          <strong>${escapeHtml(ev.cam_id)}</strong>
+          <span class="reason-badge reason-${escapeHtml(ev.reason || "motion")}">${reasonLabel(ev.reason)}</span>
+          <span class="muted small">${time}</span>
+          <span class="muted small">Pre: ${ev.pre_segments} Seg · ${ev.merged ? "fertig" : "offen"}</span>
+        </div>
+        <div class="record-event-actions">
+          ${mergedLink}
+          <a href="/api/record/events/${encodeURIComponent(ev.cam_id)}/${encodeURIComponent(ev.event_id)}/post_buffer.mp4" download>Post</a>
+        </div>`;
+      el.appendChild(row);
+    }
+  } catch (e) {
+    el.innerHTML = `<p class="error">${escapeHtml(e.message)}</p>`;
+  }
+}
+
+async function recordStart() {
+  if (!state.selected) return;
+  try {
+    await api("POST", `/api/cameras/${state.selected}/record/rolling/start`);
+    $("rec-state").textContent = "läuft (Pre-Buffer)";
+    $("rec-state").className = "badge live";
+    $("btn-record").disabled = true;
+    $("btn-record-stop").disabled = false;
+  } catch (err) { alert("Aufnahme-Start fehlgeschlagen: " + err.message); }
+}
+
+async function recordStop() {
+  if (!state.selected) return;
+  try {
+    await api("POST", `/api/cameras/${state.selected}/record/rolling/stop`);
+    $("rec-state").textContent = "gestoppt";
+    $("rec-state").className = "badge";
+    $("btn-record").disabled = false;
+    $("btn-record-stop").disabled = true;
+    recordRefresh();
+  } catch (err) { alert("Aufnahme-Stop fehlgeschlagen: " + err.message); }
+}
+
+$("btn-record").onclick = recordStart;
+$("btn-record-stop").onclick = recordStop;
+
+// --- Baustein 4: Timeline-Wiedergabe ---------------------------------
+const tlState = { page: 1, perPage: 5, total: 0, pages: 0, timer: null };
+
+function tlRenderStrip(data) {
+  const strip = $("tl-strip");
+  if (!strip) return;
+  const filled = data.slots.filter(s => s.count > 0);
+  if (!filled.length) { strip.innerHTML = "<span class='muted'>Keine Aufnahmen heute.</span>"; return; }
+  strip.innerHTML = "";
+  for (const s of filled) {
+    const bar = document.createElement("button");
+    bar.className = "tl-bar";
+    const height = Math.max(18, Math.min(100, s.density * 100));
+    bar.style.height = height + "%";
+    bar.title = `${s.label} – ${s.count} Clips, ${s.seconds}s`;
+    bar.innerHTML = `<span class="tl-bar-count">${s.count}</span><span class="tl-bar-label">${s.label}</span>`;
+    bar.onclick = () => tlGotoSlot(s.hour);
+    strip.appendChild(bar);
+  }
+}
+
+async function tlLoad(refresh) {
+  if (!state.selected) return;
+  try {
+    const data = await api("GET", `/api/cameras/${state.selected}/timeline${refresh ? "?refresh=true" : ""}`);
+    $("tl-total").textContent = `${data.total_clips} Clips · ${Math.round(data.total_seconds)}s`;
+    tlRenderStrip(data);
+    tlState.page = 1;
+    await tlLoadClips();
+  } catch (e) {
+    if ($("tl-clips")) $("tl-clips").innerHTML = `<p class="error">${escapeHtml(e.message)}</p>`;
+  }
+}
+
+async function tlLoadClips() {
+  if (!state.selected) return;
+  try {
+    const data = await api("GET",
+      `/api/cameras/${state.selected}/timeline/clips?page=${tlState.page}&per_page=${tlState.perPage}`);
+    tlState.total = data.total;
+    tlState.pages = data.pages;
+    $("tl-page-pos").textContent = `Seite ${data.page} / ${data.pages || 1}`;
+    $("tl-page-prev").disabled = !data.has_prev;
+    $("tl-page-next").disabled = !data.has_next;
+    const el = $("tl-clips");
+    el.innerHTML = "";
+    for (const c of data.clips) {
+      const row = document.createElement("div");
+      row.className = "tl-clip";
+      row.innerHTML = `
+        <button class="tl-clip-play" data-url="${c.url}">▶</button>
+        <span class="tl-clip-time">${c.time}</span>
+        <span class="muted small">${c.duration}s · ${c.kind === "merged" ? "voll" : "Post"}</span>`;
+      row.querySelector(".tl-clip-play").onclick = async (ev) => {
+        const url = ev.currentTarget.dataset.url;
+        // Clip-Play bricht den DVR-Modus ab (sonst würde die VOD-Quelle
+        // vom v.src getauscht, ohne dass Label/Button zurückgedreht werden).
+        if (typeof tlDvr !== "undefined" && tlDvr.active) {
+          await tlDvrStop();
+        }
+        const v = $("tl-video");
+        v.src = url;
+        v.play().catch(() => {});
+      };
+      el.appendChild(row);
+    }
+  } catch (err) {
+    if ($("tl-clips")) $("tl-clips").innerHTML = `<p class="error">${escapeHtml(err.message)}</p>`;
+  }
+}
+
+async function tlGotoSlot(hour) {
+  if (!state.selected) return;
+  const targetTs = new Date().setHours(hour, 0, 0, 0);
+  try {
+    const nav = await api("GET", `/api/cameras/${state.selected}/timeline/nav?hour=${hour}`);
+    $("tl-pos").textContent = `${String(hour).padStart(2, "0")}:00 · ${nav.current_count} Clips`;
+    $("tl-prev").disabled = nav.prev === null;
+    $("tl-next").disabled = nav.next === null;
+    // DVR-Modus aktiv: statt (oder zusätzlich zur) Clip-Liste direkt
+    // in das Rolling-Fenster seeken — der wahre DVR-Moment.
+    if (typeof tlDvr !== "undefined" && tlDvr.active) {
+      tlDvrSeek(targetTs);
+    }
+  } catch (e) { $("tl-pos").textContent = "Nav fehlgeschlagen"; }
+}
+
+$("tl-prev").onclick = async () => {
+  const nav = await api("GET", `/api/cameras/${state.selected}/timeline/nav?hour=${parseInt($("tl-pos").textContent.split(":")[0], 10) || 0}`);
+  if (nav.prev !== null) tlGotoSlot(nav.prev);
+};
+$("tl-next").onclick = async () => {
+  const nav = await api("GET", `/api/cameras/${state.selected}/timeline/nav?hour=${parseInt($("tl-pos").textContent.split(":")[0], 10) || 0}`);
+  if (nav.next !== null) tlGotoSlot(nav.next);
+};
+$("tl-page-prev").onclick = () => { if (tlState.page > 1) { tlState.page--; tlLoadClips(); } };
+$("tl-page-next").onclick = () => { tlState.page++; tlLoadClips(); };
+
+// --- Baustein 5a: Zonen-Editor -----------------------------------------
+const zState = { zones: [], draft: null, bg: null };
+
+function zDraw() {
+  const cv = $("zones-canvas");
+  if (!cv) return;
+  const ctx = cv.getContext("2d");
+  const W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+
+  // Hintergrund: Snapshot (oder Raster)
+  if (zState.bg) {
+    ctx.drawImage(zState.bg, 0, 0, W, H);
+  } else {
+    ctx.fillStyle = "#0a0d12";
+    ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = "#1e242c";
+    for (let i = 1; i < 4; i++) {
+      ctx.beginPath(); ctx.moveTo(W * i / 4, 0); ctx.lineTo(W * i / 4, H); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, H * i / 4); ctx.lineTo(W, H * i / 4); ctx.stroke();
+    }
+  }
+
+  const drawPoly = (pts, color, closed) => {
+    if (!pts.length) return;
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color.replace("255,", "60,").replace(")", ")");
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    pts.forEach(([x, y], i) => {
+      const px = x * W, py = y * H;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    });
+    if (closed) { ctx.closePath(); ctx.fill(); }
+    ctx.stroke();
+    // Punkte
+    pts.forEach(([x, y]) => {
+      ctx.fillStyle = color;
+      ctx.fillRect(x * W - 3, y * H - 3, 6, 6);
+    });
+  };
+
+  zState.zones.forEach((z, i) => {
+    drawPoly(z.points, z.enabled ? "rgba(0,200,255,1)" : "rgba(120,120,120,1)", true);
+    const p0 = z.points[0];
+    ctx.fillStyle = z.enabled ? "rgba(0,200,255,1)" : "rgba(120,120,120,1)";
+    ctx.font = "12px sans-serif";
+    ctx.fillText(`${i + 1}. ${z.name}`, p0[0] * W + 6, p0[1] * H + 14);
+  });
+  if (zState.draft) drawPoly(zState.draft, "rgba(255,200,0,1)", false);
+}
+
+async function zLoad() {
+  if (!state.selected) return;
+  try {
+    const data = await api("GET", `/api/cameras/${state.selected}/zones`);
+    zState.zones = data.zones || [];
+    zRenderList();
+    zDraw();
+    $("zones-count").textContent = String(zState.zones.length);
+    // Snapshot als Editor-Hintergrund
+    const img = new Image();
+    img.onload = () => { zState.bg = img; zDraw(); };
+    img.src = `/api/cameras/${state.selected}/snapshot.jpg?t=${Date.now()}`;
+  } catch (e) { /* Kamera evtl. offline */ }
+}
+
+function zRenderList() {
+  const el = $("zones-list");
+  if (!el) return;
+  if (!zState.zones.length) {
+    el.innerHTML = "<p class='muted'>Keine Zonen – Bewegung wird im ganzen Bild erkannt.</p>";
+    return;
+  }
+  el.innerHTML = "";
+  zState.zones.forEach((z, i) => {
+    const row = document.createElement("div");
+    row.className = "zones-row";
+    row.innerHTML = `
+      <span class="zones-swatch ${z.enabled ? "on" : "off"}"></span>
+      <input class="zones-name" value="${escapeHtml(z.name)}" data-i="${i}">
+      <span class="muted small">${z.points.length} Punkte</span>
+      <button data-i="${i}" class="zones-toggle">${z.enabled ? "Aus" : "An"}</button>
+      <button data-i="${i}" class="zones-del danger">×</button>`;
+    row.querySelector(".zones-toggle").onclick = async () => {
+      zState.zones[i].enabled = !zState.zones[i].enabled;
+      await zSave();
+    };
+    row.querySelector(".zones-del").onclick = async () => {
+      zState.zones.splice(i, 1);
+      await zSave();
+    };
+    row.querySelector(".zones-name").onchange = async (ev) => {
+      zState.zones[i].name = ev.target.value || `Zone ${i + 1}`;
+      await zSave();
+    };
+    el.appendChild(row);
+  });
+}
+
+async function zSave() {
+  if (!state.selected) return;
+  try {
+    await api("POST", `/api/cameras/${state.selected}/zones`,
+             { zones: zState.zones.map(z => ({ name: z.name, points: z.points, enabled: z.enabled })) });
+    $("zones-count").textContent = String(zState.zones.length);
+    zRenderList();
+    zDraw();
+  } catch (err) { alert("Zonen speichern fehlgeschlagen: " + err.message); }
+}
+
+function zCanvasPoint(ev) {
+  const cv = $("zones-canvas");
+  const r = cv.getBoundingClientRect();
+  return [(ev.clientX - r.left) / r.width, (ev.clientY - r.top) / r.height];
+}
+
+const zc = $("zones-canvas");
+if (zc) {
+  zc.addEventListener("click", (ev) => {
+    const p = zCanvasPoint(ev);
+    if (!zState.draft) zState.draft = [];
+    zState.draft.push(p);
+    zDraw();
+  });
+  zc.addEventListener("dblclick", () => {
+    if (zState.draft && zState.draft.length >= 3) {
+      zState.zones.push({ name: `Zone ${zState.zones.length + 1}`, points: zState.draft, enabled: true });
+      zState.draft = null;
+      zSave();
+    }
+  });
+}
+
+$("zones-new").onclick = () => { zState.draft = []; zDraw(); };
+$("zones-close").onclick = () => {
+  if (zState.draft && zState.draft.length >= 3) {
+    zState.zones.push({ name: `Zone ${zState.zones.length + 1}`, points: zState.draft, enabled: true });
+    zState.draft = null;
+    zSave();
+  }
+};
+$("zones-clear").onclick = async () => {
+  if (!confirm("Alle Zonen löschen?")) return;
+  zState.zones = [];
+  await zSave();
+};
+
+// --- Baustein 5b: Mehrkamera-Raster -----------------------------------
+const gridState = { streamsOn: false };
+
+async function gridLoad() {
+  const el = $("cam-grid");
+  if (!el) return;
+  const cams = state.cameras;
+  if (!cams.length) { el.innerHTML = "<p class='muted'>Keine Kameras.</p>"; return; }
+  el.innerHTML = "";
+  for (const cam of cams) {
+    const tile = document.createElement("div");
+    tile.className = "cam-tile";
+    tile.innerHTML = `
+      <div class="cam-tile-head">
+        <strong>${escapeHtml(cam.name)}</strong>
+        <span class="dot ${cam.state}"></span>${cam.state}
+      </div>
+      <div class="cam-tile-stage">
+        <img data-cam="${cam.id}" alt="${escapeHtml(cam.name)}">
+        <canvas class="grid-ki-canvas" data-cam="${cam.id}"></canvas>
+      </div>`;
+    tile.onclick = () => select(cam.id);
+    el.appendChild(tile);
+  }
+  gridRefresh();
+}
+
+async function gridStartAll() {
+  for (const cam of state.cameras) {
+    await api("POST", `/api/cameras/${cam.id}/mjpeg/start`).catch(() => {});
+  }
+  gridState.streamsOn = true;
+  gridRefresh();
+}
+
+async function gridStopAll() {
+  for (const cam of state.cameras) {
+    await api("POST", `/api/cameras/${cam.id}/mjpeg/stop`).catch(() => {});
+  }
+  gridState.streamsOn = false;
+  gridRefresh();
+}
+
+function gridRefresh() {
+  // Streams nur laden wenn explizit eingeschaltet (sonst hängen
+  // Headless-Browser und leere Streams endlos nach)
+  if (!gridState.streamsOn) {
+    document.querySelectorAll("#cam-grid img[data-cam]").forEach(img => img.removeAttribute("src"));
+    return;
+  }
+  document.querySelectorAll("#cam-grid img[data-cam]").forEach(img => {
+    const camId = img.dataset.cam;
+    const cam = state.cameras.find(c => c.id === camId);
+    if (cam && cam.state === "running") {
+      if (!img.src) img.src = `/api/cameras/${camId}/mjpeg?t=${Date.now()}`;
+    } else {
+      img.removeAttribute("src");
+    }
+  });
+}
+
+$("grid-start-all").onclick = gridStartAll;
+$("grid-stop-all").onclick = gridStopAll;
+
+// --- Grid-Sync-Playback (20.11.) ---------------------------------------
+// KI-Overlays in ALLEN Kacheln gleichzeitig: ein 1s-Interval fragt
+// /ki/last je Kamera ab und zeichnet Boxen in den Kachel-Canvas. Der
+// Canvas liegt absolut über dem <img> (dieselbe Technik wie das
+// Einzel-KI-Overlay, nur pro Kachel).
+const gridSync = { timer: null };
+
+function gridSyncStop() {
+  if (gridSync.timer) { clearInterval(gridSync.timer); gridSync.timer = null; }
+  document.querySelectorAll(".grid-ki-canvas").forEach(c => {
+    const ctx = c.getContext("2d");
+    ctx.clearRect(0, 0, c.width, c.height);
+    c.style.display = "none";
+  });
+  const s = $("grid-sync-state");
+  if (s) s.textContent = "";
+}
+
+async function gridSyncTick() {
+  const tiles = document.querySelectorAll("#cam-grid .cam-tile");
+  if (!tiles.length) return;
+  let aktiv = 0, erkennt = 0;
+  await Promise.all(Array.from(tiles).map(async (tile) => {
+    const img = tile.querySelector("img[data-cam]");
+    const canvas = tile.querySelector(".grid-ki-canvas");
+    const camId = img?.dataset.cam;
+    if (!img || !canvas || !camId) return;
+    const cam = state.cameras.find(c => c.id === camId);
+    // Canvas an Bildgröße anpassen (Kachel-Layout variiert)
+    if (img.naturalWidth) {
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      canvas.style.width = img.clientWidth + "px";
+      canvas.style.height = img.clientHeight + "px";
+      canvas.style.left = img.offsetLeft + "px";
+      canvas.style.top = img.offsetTop + "px";
+    }
+    let data = null;
+    try { data = await api("GET", `/api/cameras/${camId}/ki/last`); }
+    catch { data = null; }
+    const ctx = canvas.getContext("2d");
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const objs = (data && data.objects) || [];
+    if (!objs.length || !img.naturalWidth) {
+      canvas.style.display = "none";
+      return;
+    }
+    canvas.style.display = "block";
+    aktiv += 1;
+    erkennt += objs.length;
+    const sx = canvas.width / (data.frame_w || canvas.width);
+    const sy = canvas.height / (data.frame_h || canvas.height);
+    for (const obj of objs) {
+      const x = obj.box[0] * sx, y = obj.box[1] * sy;
+      const w = obj.box[2] * sx, h = obj.box[3] * sy;
+      ctx.strokeStyle = obj.class === "person" ? "#00e5ff" : "#ffb300";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x, y, w, h);
+      ctx.fillStyle = obj.class === "person" ? "#00e5ff" : "#ffb300";
+      ctx.font = "bold 12px sans-serif";
+      const label = `${obj.class} ${(obj.confidence * 100).toFixed(0)}%`;
+      const tw = ctx.measureText(label).width;
+      ctx.fillRect(x, Math.max(0, y - 16), tw + 6, 16);
+      ctx.fillStyle = "#04222b";
+      ctx.fillText(label, x + 3, Math.max(12, y - 4));
+    }
+  }));
+  const s = $("grid-sync-state");
+  if (s) s.textContent = aktiv ? `${aktiv} Kachel(n) mit KI · ${erkennt} Objekte` : "";
+}
+
+if ($("grid-sync-ki")) $("grid-sync-ki").onchange = (e) => {
+  if (e.target.checked) {
+    gridSyncTick();
+    gridSync.timer = setInterval(gridSyncTick, 1000);
+  } else {
+    gridSyncStop();
+  }
+};
+
+// --- Speicherverwaltung ---------------------------------------------------
+const stState = { timer: null, policy: {} };
+
+function stRenderUsage(u) {
+  const p = stState.policy;
+  const pct = Math.min(100, (u.total_gb / (p.max_total_gb || 1)) * 100);
+  const fill = $("st-bar-fill");
+  if (fill) {
+    fill.style.width = pct.toFixed(1) + "%";
+    fill.className = "storage-bar-fill" + (pct > 90 ? " danger" : pct > 70 ? " warn" : "");
+  }
+  $("st-events").textContent = u.events;
+  $("st-used").textContent = u.total_gb.toFixed(2) + " GB";
+  if ($("st-buffer"))
+    $("st-buffer").textContent = (u.buffer_gb || 0).toFixed(2) + " GB";
+  $("st-limit").textContent = (p.max_total_gb || 0).toFixed(1) + " GB";
+  $("st-free").textContent = u.disk_free_gb.toFixed(0) + " GB";
+  $("st-locked").textContent = u.locked_events;
+  $("storage-badge").textContent = pct > 90 ? "kritisch" : pct > 70 ? "hoch" : "ok";
+  $("storage-badge").className = "badge" + (pct > 90 ? " err" : pct > 70 ? " warn" : " ok");
+}
+
+function stRenderEvents(events) {
+  const el = $("st-events-list");
+  $("st-event-count").textContent = `(${events.length})`;
+  if (!events.length) {
+    el.innerHTML = "<p class='muted'>Keine Aufnahmen vorhanden.</p>";
+    return;
+  }
+  el.innerHTML = "";
+  for (const ev of events) {
+    const row = document.createElement("div");
+    row.className = "st-event";
+    row.innerHTML = `
+      <span class="st-lock">${ev.locked ? "\u{1F512}" : ""}</span>
+      <strong>${escapeHtml(ev.cam_id)}</strong>
+      <span class="reason-badge reason-${escapeHtml(ev.reason || "motion")}">${reasonLabel(ev.reason)}</span>
+      <span class="muted small">${ev.time}</span>
+      <span class="muted small">${ev.size_mb} MB · ${ev.age_days} d</span>
+      <button data-cam="${encodeURIComponent(ev.cam_id)}" data-ev="${encodeURIComponent(ev.event_id)}"
+              data-locked="${ev.locked}" class="st-lock-btn">${ev.locked ? "Entsperren" : "Schützen"}</button>`;
+    row.querySelector(".st-lock-btn").onclick = async (ev2) => {
+      const b = ev2.currentTarget;
+      const cam = b.dataset.cam, id = b.dataset.ev;
+      const isLocked = b.dataset.locked === "true";
+      try {
+        if (isLocked) {
+          await api("DELETE", `/api/storage/events/${cam}/${id}/lock`);
+        } else {
+          await api("POST", `/api/storage/events/${cam}/${id}/lock`);
+        }
+        stRefresh();
+      } catch (err) { alert("Fehler: " + err.message); }
+    };
+    el.appendChild(row);
+  }
+}
+
+// --- App-Log-Panel (9.11.) ------------------------------------------
+// Zeigt die letzten Zeilen von /tmp/schorschisdvr-app.log. Filter und
+// Zeilenzahl aus den Auswahlfeldern; plain text, damit der Rohinhalt
+// unverfälscht lesbar bleibt.
+const logState = { timer: null };
+
+async function logLoad() {
+  const out = $("log-output");
+  if (!out) return;
+  const lines = $("log-lines") ? $("log-lines").value : "300";
+  const level = $("log-level") ? $("log-level").value : "";
+  const sz = $("log-size");
+  if (sz) sz.textContent = "lädt…";
+  try {
+    // api() parst JSON — für reinen Text nehmen wir fetch direkt.
+    const res = await fetch(
+      `/api/log?lines=${encodeURIComponent(lines)}&level=${encodeURIComponent(level)}`,
+      { headers: { "Cache-Control": "no-store" } });
+    const text = await res.text();
+    out.textContent = text || "(leer)";
+    const zeilen = text ? text.split("\n").length : 0;
+    if (sz) {
+      sz.textContent = `${zeilen} Zeilen`;
+      sz.className = "badge " + (zeilen > 0 ? "ok" : "muted");
+    }
+    // Immer ans Ende springen — die neuesten Zeilen sind unten.
+    out.scrollTop = out.scrollHeight;
+  } catch (err) {
+    out.textContent = `Log nicht ladbar: ${err.message}`;
+    if (sz) { sz.textContent = "Fehler"; sz.className = "badge err"; }
+  }
+}
+
+// Auto-Aktualisierung nur solange das Panel offen IST und Auto aktiv ist
+// (sonst fragt ein geschlossenes Fenster endlos den Server — genau das war
+// der Fehler vom ersten Versuch dieses Musters). 23.11.: Auto + Intervall
+// einstellbar, Persistenz in localStorage.
+function logAutoStart() {
+  if (logState.timer) return;
+  if (!(($("log-auto") || {}).checked)) return;
+  logLoad();
+  const iv = $("log-interval") ? parseInt($("log-interval").value, 10) : 5;
+  const ms = (iv >= 1 ? iv : 5) * 1000;
+  logState.timer = setInterval(() => {
+    const p = document.querySelector(".log-panel");
+    if (!p || !p.classList.contains("open") || !(($("log-auto") || {}).checked)) {
+      logAutoStop(); return;
+    }
+    logLoad();
+  }, ms);
+}
+
+function logAutoStop() {
+  if (logState.timer) { clearInterval(logState.timer); logState.timer = null; }
+}
+
+function logSavePrefs() {
+  try {
+    localStorage.setItem("schorschisdvr-logprefs", JSON.stringify({
+      auto: ("$" in window && $("log-auto")) ? $("log-auto").checked : true,
+      interval: $("log-interval") ? $("log-interval").value : "5",
+    }));
+  } catch (e) { /* Privater Modus: egal */ }
+}
+
+function logRestorePrefs() {
+  try {
+    const p = JSON.parse(localStorage.getItem("schorschisdvr-logprefs") || "{}");
+    if (typeof p.auto === "boolean" && $("log-auto")) $("log-auto").checked = p.auto;
+    if (p.interval && $("log-interval")) $("log-interval").value = p.interval;
+  } catch (e) { /* Defaults bleiben */ }
+}
+
+logRestorePrefs();
+if ($("log-refresh")) $("log-refresh").onclick = logLoad;
+if ($("log-lines")) $("log-lines").onchange = logLoad;
+if ($("log-level")) $("log-level").onchange = logLoad;
+if ($("log-auto")) $("log-auto").onchange = () => {
+  logSavePrefs();
+  if ($("log-auto").checked) logAutoStart(); else logAutoStop();
+};
+if ($("log-interval")) $("log-interval").onchange = () => {
+  logSavePrefs();
+  if ($("log-auto").checked) { logAutoStop(); logAutoStart(); }
+};
+
+async function stRefresh() {
+  try {
+    const [usage, pol, evs] = await Promise.all([
+      api("GET", "/api/storage/usage"),
+      api("GET", "/api/storage/policy"),
+      api("GET", "/api/storage/events?limit=30"),
+    ]);
+    stState.policy = pol;
+    const p = pol;
+    $("st-max-gb").value = p.max_total_gb;
+    $("st-max-age").value = p.max_age_days;
+    if ($("st-buffer-age")) $("st-buffer-age").value = p.buffer_max_age_days;
+    $("st-min-free").value = p.min_free_gb;
+    $("st-interval").value = p.check_interval_s;
+    $("st-enabled").checked = p.enabled;
+    stRenderUsage(usage);
+    stRenderEvents(evs.events || []);
+  } catch (e) {
+    if ($("st-events-list")) {
+      $("st-events-list").innerHTML = `<p class="error">${escapeHtml(e.message)}</p>`;
+    }
+  }
+}
+
+$("st-save").onclick = async () => {
+  try {
+    await api("POST", "/api/storage/policy", {
+      enabled: $("st-enabled").checked,
+      max_total_gb: parseFloat($("st-max-gb").value),
+      max_age_days: parseInt($("st-max-age").value, 10),
+      buffer_max_age_days: parseInt($("st-buffer-age").value, 10),
+      min_free_gb: parseFloat($("st-min-free").value),
+      check_interval_s: parseInt($("st-interval").value, 10),
+    });
+    stRefresh();
+  } catch (err) { alert("Speichern fehlgeschlagen: " + err.message); }
+};
+
+$("st-clean-now").onclick = async () => {
+  if (!confirm("Jetzt KOMPLETT aufräumen?\n\nAlle ungeschützten Aufnahmen (Events) UND der gesamte\nRolling-Buffer werden gelöscht.\nGeschützte Events (\u{1F512}) bleiben erhalten.")) return;
+  try {
+    const r = await api("POST", "/api/storage/cleanup");
+    alert(`Fertig: ${r.removed} Events gelöscht, ${r.freed_gb} GB frei geworden.`);
+    stRefresh();
+  } catch (err) { alert("Aufräumen fehlgeschlagen: " + err.message); }
+};
+
+// Initial + Refresh im Panel-Zyklus
+stRefresh();
+const _refreshSt = refresh;
+refresh = async function() {
+  await _refreshSt();
+  stRefresh();
+};
+
+// Panel-Aktualisierung im bestehenden refresh()-Zyklus
+const _refresh5 = refresh;
+refresh = async function() {
+  await _refresh5();
+  gridLoad();
+  gridRefresh();
+  if (state.selected && typeof zLoad === "function") {
+    // Zonen-Liste nur bei explizitem Wechsel neu laden (Editor-State erhalten)
+  }
+};
+
+// Record-Panel bei Kamerawechsel aktualisieren
+const _selectB3 = select;
+select = async function(camId) {
+  await _selectB3(camId);
+  $("btn-record").disabled = false;
+  $("btn-record-stop").disabled = true;
+  try {
+    const data = await api("GET", `/api/record/events?limit=10`);
+    const hasCam = data.events.some(e => e.cam_id === camId);
+    $("rec-state").textContent = hasCam ? "Aufnahmen vorhanden" : "inaktiv";
+  } catch { $("rec-state").textContent = "inaktiv"; }
+  // Rolling-Status spiegeln (27.11.): kann per Motion/KI-Event im
+  // Hintergrund laufen — dann Stop frei, Start gesperrt.
+  try {
+    const st = await api("GET", `/api/cameras/${camId}/record/rolling`);
+    if (st.rolling) {
+      $("rec-state").textContent = "läuft (Pre-Buffer)";
+      $("rec-state").className = "badge live";
+      $("btn-record").disabled = true;
+      $("btn-record-stop").disabled = false;
+    }
+  } catch { /* Status bleibt wie oben */ }
+  recordRefresh();
+  if (recordState.timer) clearInterval(recordState.timer);
+  recordState.timer = setInterval(recordRefresh, 10000);
+  if (typeof tlLoad === "function") tlLoad();
+};
+
+// Motion-State beim Kamerawechsel zurücksetzen
+const _origSelect = select;
+select = async function(camId) {
+  await _origSelect(camId);
+  $("motion-state").textContent = "inaktiv";
+  $("motion-state").className = "badge";
+  $("btn-motion").disabled = false;
+  $("btn-motion-stop").disabled = true;
+  try {
+    const st = await api("GET", `/api/cameras/${camId}/motion/status`);
+    if (st.running) {
+      $("motion-state").textContent = "läuft";
+      $("motion-state").className = "badge live";
+      $("btn-motion").disabled = true;
+      $("btn-motion-stop").disabled = false;
+      pollMotion();
+    }
+  } catch { /* keine Detektion konfiguriert */ }
+};
+
+refresh();
+setInterval(refresh, 5000);
+
+// --- KI-Objekterkennung (YOLO11) — am Skriptende, damit select/api fertig sind
+const kiState = { timer: null, modelReady: false };
+
+async function kiInit() {
+  try {
+    const st = await api("GET", "/api/ki/status");
+    kiState.modelReady = st.model_available;
+    const badge = $("ki-model-state");
+    if (badge) {
+      badge.textContent = kiState.modelReady ? "bereit" : "kein Modell";
+      badge.className = "badge " + (kiState.modelReady ? "ok" : "err");
+    }
+    kiRenderCapacity(st.capacity);
+    kiInitTriggerSelect();
+    kiRefresh();
+    kiRenderTriggerChips();   // Hinweis auch ohne ausgewählte Kamera zeigen
+  } catch (e) { /* Panel evtl. nicht vorhanden */ }
+}
+
+// Multi-KI-Kapazität (8.11.): "2/4 aktiv" + fairer Threadanteil.
+// Ohne das ist das Limit blind — man sieht nicht, warum ein Start
+// abgelehnt wird (429) oder warum bei vielen Kameras alles langsamer wird.
+function kiRenderCapacity(cap) {
+  const el = $("ki-capacity");
+  if (!el || !cap) return;
+  el.textContent = `${cap.running}/${cap.max_concurrent} aktiv`;
+  el.title = `KI-Instanzen: ${cap.running} von max. ${cap.max_concurrent}\n` +
+    `CPU-Budget: ${cap.cpu_budget} von ${cap.cpu_count} Kernen\n` +
+    `Threads je Kamera aktuell: ${cap.thread_share_now}\n` +
+    `Freie Plätze: ${cap.free_slots}`;
+  el.className = "badge " +
+    (cap.free_slots > 0 ? "ok" : "err");
+}
+
+// --- Auslöser-Klassen: Dropdown + Chips (9.11.) ----------------------
+// Statt Tipparbeit: Klasse im Dropdown wählen → kommt als Chip dazu.
+// Mehrere Klassen bleiben möglich (Alarm feuert bei JEDER davon), Chips
+// sind per × entfernbar. Das versteckte Input hält die Kommaliste
+// synchron, damit die Start-Logik sie unverändert weiterverarbeitet.
+const KI_TRIGGER_COMMON = [
+  "person", "dog", "cat", "car", "truck", "bicycle", "motorcycle",
+  "bird", "horse", "backpack", "umbrella", "handbag", "suitcase",
+];
+
+function kiTriggerList() {
+  const raw = ($("ki-trigger-classes").value || "").trim();
+  return raw ? raw.split(",").map(s => s.trim()).filter(Boolean) : [];
+}
+
+function kiTriggerSet(liste) {
+  $("ki-trigger-classes").value = liste.join(", ");
+  kiRenderTriggerChips();
+}
+
+function kiRenderTriggerChips() {
+  const el = $("ki-trigger-chips");
+  if (!el) return;
+  const liste = kiTriggerList();
+  el.innerHTML = "";
+  if (!liste.length) {
+    // Hinweis statt leerer Box — und Dokumentation für "leer = alle".
+    const h = document.createElement("span");
+    h.className = "muted small";
+    h.textContent = "leer = alle 80 Klassen";
+    el.appendChild(h);
+    return;
+  }
+  for (const cls of liste) {
+    const chip = document.createElement("span");
+    chip.className = "ki-trigger-chip";
+    const label = document.createElement("span");
+    label.textContent = cls;
+    const weg = document.createElement("button");
+    weg.type = "button";
+    weg.textContent = "×";
+    weg.title = `${cls} entfernen`;
+    weg.onclick = () => kiTriggerSet(liste.filter(c => c !== cls));
+    chip.appendChild(label);
+    chip.appendChild(weg);
+    el.appendChild(chip);
+  }
+}
+
+async function kiInitTriggerSelect() {
+  const sel = $("ki-trigger-select");
+  if (!sel) return;
+  try {
+    const data = await api("GET", "/api/ki/classes");
+    const klassen = (data && data.classes) || [];
+    sel.innerHTML = "";
+    const ph = document.createElement("option");
+    ph.value = "";
+    ph.textContent = "+ Klasse …";
+    sel.appendChild(ph);
+    // Häufige Alarm-Klassen oben — der Rest sauber gruppiert darunter.
+    const gruppe = (name, treffer) => {
+      if (!treffer.length) return;
+      const g = document.createElement("optgroup");
+      g.label = name;
+      for (const c of treffer) {
+        const o = document.createElement("option");
+        o.value = c;
+        o.textContent = c;
+        g.appendChild(o);
+      }
+      sel.appendChild(g);
+    };
+    gruppe("Häufig", klassen.filter(c => KI_TRIGGER_COMMON.includes(c)));
+    gruppe("Alle COCO-Klassen",
+           klassen.filter(c => !KI_TRIGGER_COMMON.includes(c)));
+  } catch (e) { /* Panel evtl. nicht vorhanden */ }
+}
+
+// --- Aktives View-Element fuer den KI-Overlay (3.12.) ---
+// MJPEG rendert in <img>, HLS und WebRTC in <video> — beides kann im
+// Stage liegen. Der Overlay-Layer muss sich an das SICHTBARE koppeln,
+// nicht fest an das img (sonst: WebRTC/HLS zeigen keine KI-Boxen).
+function kiViewEl() {
+  const img = $("mjpeg");
+  if (img && img.style.display !== "none" && img.naturalWidth) return img;
+  for (const id of ["hls", "webrtc"]) {
+    const v = $(id);
+    if (v && v.style.display !== "none" && v.videoWidth) return v;
+  }
+  return null;
+}
+
+async function kiDrawOverlay() {
+  if (!state.selected) return;
+  const img = kiViewEl();
+  const stage = $("stage");
+  let canvas = $("ki-overlay");
+  if (!canvas) {
+    canvas = document.createElement("canvas");
+    canvas.id = "ki-overlay";
+    canvas.style.position = "absolute";
+    canvas.style.pointerEvents = "none";
+    stage.appendChild(canvas);
+  }
+  if (!img) {
+    canvas.style.display = "none";
+    return;
+  }
+  // Video-Elemente: videoWidth/videoHeight statt naturalWidth/naturalHeight
+  const natW = img.naturalWidth || img.videoWidth || 0;
+  const natH = img.naturalHeight || img.videoHeight || 0;
+  if (!natW || !natH) {
+    canvas.style.display = "none";
+    return;
+  }
+  canvas.width = natW;
+  canvas.height = natH;
+  canvas.style.width = img.clientWidth + "px";
+  canvas.style.height = img.clientHeight + "px";
+  canvas.style.left = img.offsetLeft + "px";
+  canvas.style.top = img.offsetTop + "px";
+  canvas.style.display = "block";
+
+  try {
+    // Gecachter Stand aus dem laufenden KI-Loop (kein eigenes FFmpeg)
+    const data = await api("GET", `/api/cameras/${state.selected}/ki/last`);
+    const ctx = canvas.getContext("2d");
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    // Boxen sind in Detektor-Frame-Koordinaten (z. B. 640), Canvas zeigt
+    // das MJPEG-Bild (z. B. 1280) → Skalierungsfaktor bestimmen.
+    const sx = canvas.width / (data.frame_w || canvas.width);
+    const sy = canvas.height / (data.frame_h || canvas.height);
+    for (const obj of data.objects || []) {
+      const x = obj.box[0] * sx, y = obj.box[1] * sy;
+      const w = obj.box[2] * sx, h = obj.box[3] * sy;
+      ctx.strokeStyle = obj.class === "person" ? "#00e5ff" : "#ffb300";
+      ctx.lineWidth = 3;
+      ctx.strokeRect(x, y, w, h);
+      ctx.fillStyle = obj.class === "person" ? "#00e5ff" : "#ffb300";
+      ctx.font = "bold 18px sans-serif";
+      const label = `${obj.class} ${(obj.confidence * 100).toFixed(0)}%`;
+      const tw = ctx.measureText(label).width;
+      ctx.fillRect(x, Math.max(0, y - 24), tw + 10, 24);
+      ctx.fillStyle = "#04222b";
+      ctx.fillText(label, x + 5, Math.max(18, y - 7));
+    }
+    const meta = $("ki-inference");
+    if (meta) meta.textContent =
+      `${(data.inference_ms || 0).toFixed(0)} ms · ${(data.objects || []).length} Obj.`;
+  } catch (e) {
+    // 404 = KI läuft nicht oder noch nichts erkannt → Canvas leeren
+    const ctx = canvas.getContext("2d");
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+  }
+}
+
+async function kiRefresh() {
+  if (!$("ki-start")) return;
+  if (!state.selected) {
+    $("ki-events").innerHTML = "<p class='muted'>Keine Kamera ausgewählt.</p>";
+    return;
+  }
+  try {
+    const [st, evs, gst] = await Promise.all([
+      api("GET", `/api/cameras/${state.selected}/ki/status`),
+      api("GET", `/api/ki/events?cam_id=${state.selected}&limit=20`),
+      // Kapazität ist global (nicht pro Kamera) — nur hier aktuell halten,
+      // damit das Badge nach Start/Stop einer beliebigen Kamera stimmt.
+      api("GET", "/api/ki/status"),
+    ]);
+    kiRenderCapacity(gst.capacity);
+    const stateEl = $("ki-state");
+    if (stateEl) {
+      stateEl.textContent = st.running ? "läuft" : "inaktiv";
+      stateEl.className = "badge " + (st.running ? "live" : "");
+    }
+    $("ki-start").disabled = st.running;
+    $("ki-stop").disabled = !st.running;
+    // Nur im laufenden Betrieb vom Server überschreiben. Im Stop-Zustand
+    // ist das Feld eine Einstellung für den nächsten Start — der 5-Sekunden-
+    // Refresh würde die Checkbox sonst wegwischen (Mike 9.11.: "setzt sich
+    // ständig zurück"). Gleicher Bug wie beim Auslöser-Klassen-Feld, das
+    // ich damals mitgefing und hier vergass.
+    const ar = $("ki-auto-record");
+    if (ar && st.running && st.config
+        && typeof st.config.auto_record === "boolean") {
+      ar.checked = st.config.auto_record;
+    }
+    const pb = $("ki-post-buffer");
+    if (pb && st.running && st.config
+        && Number.isFinite(st.config.post_buffer_s)) {
+      pb.value = st.config.post_buffer_s;
+    }
+    const tc = $("ki-trigger-classes");
+    // Nur im laufenden Betrieb vom Server überschreiben. Im Stop-Zustand
+    // ist das Feld eine Einstellung für den nächsten Start — das 5-Sekunden-
+    // Refresh würde manuelle Änderungen sonst wegwischen.
+    if (tc && st.running && st.config && Array.isArray(st.config.trigger_classes)) {
+      tc.value = st.config.trigger_classes.join(", ");
+    }
+    kiRenderTriggerChips();
+    const count = $("ki-event-count");
+    if (count) count.textContent = `${st.event_count} Events`;
+
+    const el = $("ki-events");
+    if (!evs.events.length) {
+      el.innerHTML = st.running
+        ? "<p class='muted'>Läuft – noch keine Objekte erkannt.</p>"
+        : "<p class='muted'>Inaktiv.</p>";
+      return;
+    }
+    el.innerHTML = "";
+    for (const ev of evs.events) {
+      const row = document.createElement("div");
+      row.className = "ki-event";
+      const objs = ev.objects.map(o =>
+        `<span class="ki-chip">${o.class} ${(o.confidence * 100).toFixed(0)}%</span>`
+      ).join(" ");
+      row.innerHTML = `
+        <strong>${ev.time}</strong>
+        <span class="muted small">${ev.inference_ms} ms</span>
+        <span>${objs}</span>`;
+      el.appendChild(row);
+    }
+  } catch (e) { /* Panel nicht sichtbar */ }
+}
+
+// Auslöser-Klasse hinzufügen (Dropdown statt Tipparbeit, 9.11.).
+if ($("ki-trigger-select")) $("ki-trigger-select").onchange = (ev) => {
+  const v = ev.target.value;
+  if (!v) return;
+  const liste = kiTriggerList();
+  if (!liste.includes(v)) {
+    liste.push(v);
+    kiTriggerSet(liste);
+  }
+  ev.target.value = "";   // zurücksetzen: dieselbe Klasse nochmal wählbar
+};
+
+if ($("ki-start")) $("ki-start").onclick = async () => {
+  if (!state.selected) return;
+  $("ki-start").disabled = true;
+  try {
+    const tcRaw = ($("ki-trigger-classes").value || "").trim();
+    const triggerClasses = tcRaw
+      ? tcRaw.split(",").map(s => s.trim()).filter(Boolean)
+      : null;
+    await api("POST", `/api/cameras/${state.selected}/ki/start`, {
+      conf: parseFloat($("ki-conf").value) || 0.4,
+      cooldown_s: parseFloat($("ki-cool").value) || 5.0,
+      auto_record: $("ki-auto-record").checked,
+      post_buffer_s: parseFloat($("ki-post-buffer").value) || 10,
+      trigger_classes: triggerClasses,
+      // KI-FPS (16.11.): 0/leer = null = altes Verhalten (volle Rate,
+      // jeder 5. Frame). Sonst Ziel-Framerate für den fps-Filter.
+      ki_fps: parseFloat($("ki-fps").value) || null,
+    });
+    kiOverlayLoopStart();
+  } catch (err) { alert("KI-Start fehlgeschlagen: " + err.message); }
+  kiRefresh();
+};
+
+if ($("ki-stop")) $("ki-stop").onclick = async () => {
+  if (!state.selected) return;
+  try { await api("POST", `/api/cameras/${state.selected}/ki/stop`); } catch {}
+  kiOverlayLoopStop();
+  kiRefresh();
+};
+
+function kiOverlayLoopStart() {
+  if (kiState.timer) return;
+  kiState.timer = setInterval(() => { if (state.selected) kiDrawOverlay(); }, 1000);
+}
+function kiOverlayLoopStop() {
+  if (kiState.timer) { clearInterval(kiState.timer); kiState.timer = null; }
+  const c = $("ki-overlay");
+  if (c) c.style.display = "none";
+}
+
+// select() wrappen wenn vorhanden (Kamerawechsel → Overlay-Status)
+if (typeof select === "function" || select) {
+  const _selectKi = select;
+  select = async function(camId) {
+    await _selectKi(camId);
+    kiOverlayLoopStop();
+    if (camId) {
+      try {
+        const st = await api("GET", `/api/cameras/${camId}/ki/status`);
+        if (st.running) kiOverlayLoopStart();
+      } catch {}
+    }
+  };
+}
+
+
+// --- PTZ-Steuerung (ONVIF) ---------------------------------------------
+const ptzState = { supported: false, moveTimer: null };
+
+async function ptzCheck() {
+  if (!state.selected) return;
+  const el = $("ptz-state");
+  try {
+    const caps = await api("GET",
+      `/api/cameras/${state.selected}/ptz/capabilities`);
+    ptzState.supported = caps.supported;
+    if (el) {
+      if (!caps.supported) {
+        el.textContent = "kein PTZ";
+        el.className = "badge";
+      } else {
+        el.textContent = caps.name || "bereit";
+        el.className = "badge live";
+      }
+    }
+    if (caps.supported) await ptzLoadPresets();
+  } catch (e) {
+    if (el) el.textContent = "?";
+  }
+}
+
+async function ptzLoadPresets() {
+  if (!state.selected) return;
+  const box = $("ptz-presets");
+  try {
+    const data = await api("GET",
+      `/api/cameras/${state.selected}/ptz/presets`);
+    const list = data.presets || [];
+    const cnt = $("ptz-preset-count");
+    if (cnt) cnt.textContent = list.length ? `(${list.length})` : "";
+    if (!list.length) {
+      box.innerHTML = "<p class='muted'>Keine Presets gespeichert.</p>";
+      return;
+    }
+    box.innerHTML = "";
+    for (const p of list) {
+      const b = document.createElement("button");
+      b.className = "ptz-preset-btn";
+      b.textContent = p.name || p.token;
+      // 25.11.: Die .59 speichert ALLE Presets mit PanTilt (0.0,0.0) —
+      // die Firmware beharrt die echte Position in GenericSpace nicht.
+      // GotoPreset fährt dann immer nach "Home" und nicht zu einer
+      // tatsächlich gespeicherten Position. Warnen, statt den Nutzer
+      // annehmen zu lassen, es hätte geklappt.
+      const noPos = (p.x === 0 && p.y === 0);
+      if (noPos) {
+        b.title = `Preset „${p.name || p.token}“ — ACHTUNG: Die Kamera`
+          + ` merkt sich die Position als (0.0,0.0) (Firmware-Beschränkung).`
+          + ` Anfahren führt daher nicht zu einer echten gespeicherten`
+          + ` Position, sondern zurück zum Startpunkt.`;
+      }
+      b.onclick = async () => {
+        const old = b.textContent;
+        b.textContent = "▶ fahre an…";
+        b.disabled = true;
+        try {
+          const r = await api("POST",
+            `/api/cameras/${state.selected}/ptz/goto/${p.token}`);
+          b.textContent = noPos ? "⚠ (0,0)" : "✓ angefahren";
+          b.classList.add(noPos ? "ptz-preset-warn" : "ptz-preset-ok");
+        } catch (e) {
+          b.textContent = "✗ Fehler";
+        }
+        setTimeout(() => { b.textContent = old; b.disabled = false;
+          b.classList.remove("ptz-preset-warn", "ptz-preset-ok"); }, 1800);
+      };
+      box.appendChild(b);
+    }
+  } catch (e) {
+    box.innerHTML = "<p class='error'>Presets nicht ladbar.</p>";
+  }
+}
+
+// Taste halten -> Bewegung; loslassen -> Stop
+function ptzHoldStart(pan, tilt) {
+  if (!ptzState.supported || !state.selected) return;
+  const speed = parseFloat($("ptz-speed").value) || 0.6;
+  const send = () => api("POST",
+    `/api/cameras/${state.selected}/ptz/move`,
+    { pan: pan * speed, tilt: tilt * speed });
+  send();
+  ptzState.moveTimer = setInterval(send, 250);
+}
+async function ptzHoldEnd() {
+  if (ptzState.moveTimer) {
+    clearInterval(ptzState.moveTimer);
+    ptzState.moveTimer = null;
+  }
+  if (state.selected) {
+    await api("POST", `/api/cameras/${state.selected}/ptz/stop`,
+      { pan_tilt: true }).catch(() => {});
+  }
+}
+function ptzBindHold(el) {
+  if (!el) return;
+  const pan = parseFloat(el.dataset.pan);
+  const tilt = parseFloat(el.dataset.tilt);
+  el.addEventListener("mousedown", (e) => { e.preventDefault(); ptzHoldStart(pan, tilt); });
+  el.addEventListener("touchstart", (e) => { e.preventDefault(); ptzHoldStart(pan, tilt); }, {passive: false});
+}
+document.querySelectorAll(".ptz-dir[data-pan]").forEach(ptzBindHold);
+["mouseup", "mouseleave", "touchend", "touchcancel"].forEach((ev) =>
+  document.addEventListener(ev, () => ptzHoldEnd()));
+
+if ($("ptz-home")) $("ptz-home").onclick = async () => {
+  if (!state.selected) return;
+  await api("POST", `/api/cameras/${state.selected}/ptz/home`);
+};
+async function ptzZoom(dir) {
+  if (!state.selected) return;
+  const s = parseFloat($("ptz-speed").value) || 0.6;
+  await api("POST", `/api/cameras/${state.selected}/ptz/move`,
+    { pan: 0, tilt: 0, zoom: dir * s });
+  setTimeout(() => api("POST", `/api/cameras/${state.selected}/ptz/stop`,
+    { pan_tilt: false, zoom: true }), 400);
+}
+if ($("ptz-zoom-in")) $("ptz-zoom-in").onclick = () => ptzZoom(1);
+if ($("ptz-zoom-out")) $("ptz-zoom-out").onclick = () => ptzZoom(-1);
+if ($("ptz-speed")) $("ptz-speed").oninput = (e) => {
+  $("ptz-speed-v").textContent = Math.round(e.target.value * 100) + "%";
+};
+if ($("ptz-preset-save")) $("ptz-preset-save").onclick = async () => {
+  if (!state.selected) return;
+  const name = $("ptz-preset-name").value.trim();
+  if (!name) { alert("Bitte einen Namen eingeben."); return; }
+  try {
+    await api("POST", `/api/cameras/${state.selected}/ptz/set-preset`, { name });
+    $("ptz-preset-name").value = "";
+    await ptzLoadPresets();
+  } catch (err) { alert("Speichern fehlgeschlagen: " + err.message); }
+};
+
+// Kamerawechsel -> PTZ neu prüfen
+const _selectPtz = select;
+select = async function(camId) {
+  await _selectPtz(camId);
+  if (camId) ptzCheck();
+};
+
+// ptzInit (17.11., Bugfix): Der Panel-Open-Hook (MODAL_PANELS →
+// PANEL_REFRESH) ruft ptzInit() — die Funktion existierte aber NIE, der
+// Aufruf war toter Code (typeof-Check schluckte ihn still). Folge: beim
+// Öffnen des PTZ-Panels blieb der Badge auf altem Stand ("kein PTZ" von
+// einer anderen Kamera / einem P2P-Flap), obwohl die Kamera längst
+// supported:true liefert. ptzInit = einmaliger Check beim Panel-Öffnen.
+function ptzInit() {
+  ptzCheck();
+}
+
+// --- Bildparameter (27.11., A0-Mehrwert): ONVIF-Imaging ----------------
+// Die Kamera rendert die Werte DIREKT (kein Client-Processing) — wirkt
+// auf Live, Aufnahme und KI gleichzeitig. Regler bauen sich aus dem
+// get-Meldung (nur Felder, die die Kamera wirklich liefert).
+const imgState = { supported: false, fields: {} };
+const IMG_FIELD_LABELS = {
+  Brightness: "🔆 Helligkeit",
+  ColorSaturation: "🎨 Sättigung",
+  Contrast: "◐ Kontrast",
+  Sharpness: "✦ Schärfe",
+  Gain: "📈 Gain"
+};
+
+function imgInit() {
+  if (!state.selected) return;
+  imgState.supported = false;
+  imgState.fields = {};
+  const box = $("img-sliders");
+  const badge = $("img-state");
+  box.innerHTML = '<p class="muted small">Prüfe ONVIF-Imaging…</p>';
+  badge.textContent = "prüfe…";
+  badge.className = "badge";
+  api("GET", `/api/cameras/${state.selected}/imaging`).then((d) => {
+    if (!d.supported) {
+      box.innerHTML = '<p class="muted small">Diese Kamera unterstützt kein ONVIF-Imaging — ' +
+        'Regler ausgegraut. (Unterstützt u. a. von Tapo C500.)</p>';
+      badge.textContent = "nicht unterstützt";
+      $("img-reset").disabled = true;
+      return;
+    }
+    badge.textContent = "aktiv";
+    badge.className = "badge live";
+    $("img-reset").disabled = false;
+    imgState.supported = true;
+    // Regler je geliefertem Feld
+    box.innerHTML = "";
+    for (const [field, label] of Object.entries(IMG_FIELD_LABELS)) {
+      const raw = d[field];
+      if (raw === undefined || raw === null || raw === "") continue;
+      imgState.fields[field] = Number(raw);
+      const row = document.createElement("label");
+      row.innerHTML = `${label}
+        <input type="range" min="0" max="100" step="1" value="${imgState.fields[field]}"
+               data-img="${field}">
+        <span class="img-val">${imgState.fields[field]}</span>`;
+      box.appendChild(row);
+    }
+    if (!box.children.length) {
+      box.innerHTML = '<p class="muted small">Kamera meldet Imaging, liefert aber keine Werte.</p>';
+    }
+  }).catch(() => {
+    box.innerHTML = '<p class="muted small">Imaging-Abfrage fehlgeschlagen (Kamera offline?).</p>';
+    badge.textContent = "Fehler";
+  });
+}
+
+// Regler bewegen: Debounce (300ms) — SOFORT ein Set pro Feed tickt
+// die Kamera bei jedem Pixel.
+let imgDebounce = null;
+document.addEventListener("input", (e) => {
+  const f = e.target.dataset && e.target.dataset.img;
+  if (!f) return;
+  e.target.parentElement.querySelector(".img-val").textContent = e.target.value;
+  if (imgDebounce) clearTimeout(imgDebounce);
+  imgDebounce = setTimeout(async () => {
+    try {
+      await api("POST", `/api/cameras/${state.selected}/imaging`,
+                { field: f, value: Number(e.target.value) });
+      imgState.fields[f] = Number(e.target.value);
+    } catch (err) {
+      alert("Wert nicht übernommen: " + err.message);
+    }
+  }, 300);
+});
+
+$("img-reset").onclick = async () => {
+  // Zurücksetzen = alle bekannten Felder auf 50 (Kamera-Default,
+  // beobachtet bei Tapo). Nur Felder, die wir haben.
+  for (const [f, v] of Object.entries(imgState.fields)) {
+    if (v === 50) continue;
+    try { await api("POST", `/api/cameras/${state.selected}/imaging`,
+                    { field: f, value: 50 }); } catch {}
+    imgState.fields[f] = 50;
+  }
+  imgInit();  // Regler neu befüllen (echte Werte von der Kamera)
+};
+
+// --- Auto-Probe + Auto-Play bei Kamerawechsel ---------------------------
+// Mikes Wunsch: Klick auf eine Kamera ⇒ Live-View startet sofort.
+//
+// Design-Entscheidungen (damit es nicht nur im Happy Path funktioniert):
+//  * Äußerster select()-Wrapper (nach B3/Motion/KI/PTZ) — die Panels sind
+//    dann schon aktualisiert, wenn der Stream startet.
+//  * Generation-Zähler statt bool: bei schnellen Klicks (A→B→A) darf nur die
+//    LETZTE Auswahl starten, sonst streamt am Ende die falsche Kamera.
+//  * Play ZUERST, Probe danach (non-blocking): ffprobe auf eine tote Kamera
+//    dauert bis zu ~11 s — der Nutzer soll in ~8 s ein ehrliches "Kein Bild"
+//    sehen statt minutenlang einen Platzhalter zu lesen.
+//  * Pro Kamera höchstens EIN Probe-Lauf (Set, Markierung VOR dem await).
+//  * Kamera im serverseitigen Fehlerzustand wird gar nicht erst gestartet —
+//    start_mjpeg gibt trotzdem ok:true zurück, das Bild bliebe nur schwarz.
+const autoPlay = { gen: 0, probed: new Set() };
+
+function metaHtml(cam, info) {
+  if (!cam) return "";
+  const i = info || cam.info || {};
+  const res = i.resolution ||
+    (i.width && i.height ? `${i.width}x${i.height}` : "unbekannt");
+  return `
+    <span><strong>${escapeHtml(cam.name)}</strong></span>
+    <span>Codec: ${i.codec || "?"}</span>
+    <span>Auflösung: ${res}</span>
+    <span>FPS: ${i.fps || "?"}</span>
+    <span>Audio: ${i.has_audio ? "ja" : "?"}</span>
+    ${cam.error ? `<span class="error">${escapeHtml(cam.error)}</span>` : ""}`;
+}
+
+async function autoSelectStream(camId) {
+  if (!camId) return;
+  const myGen = ++autoPlay.gen;
+  const cam = state.cameras.find(c => c.id === camId);
+  const img = $("mjpeg"), ph = $("placeholder");
+
+  // Läuft schon? (frisch + Bild da) → nichts tun. Siehe select().
+  if (viewStream && viewStream.cam === camId && img.naturalWidth > 0
+      && Date.now() - viewStream.at < 3000) {
+    return;
+  }
+
+  // Serverseitiger Fehlerzustand: nicht starten, sondern sagen warum.
+  if (cam && cam.state === "error") {
+    stopView();
+    ph.style.display = "block";
+    ph.textContent = `Kamera im Fehlerzustand — ${cam.error || "Start verweigert"}`;
+    return;
+  }
+
+  // 1) View sofort öffnen — VOR dem Server-Start, damit der Nutzer nicht
+  //    in ein schwarzes Fenster starrt. Der Server-Start dauert bei manchen
+  //    Kameras bis zu 25 s (ffprobe-Audioprüfung), in der Zwischenzeit läuft
+  //    der alte Stream noch. Das war Mikes Symptom: "muss immer auf Play
+  //    klicken" — weil sichtbar NICHTS passierte, obwohl der Server startete.
+  stopView();
+  ph.style.display = "block";
+  ph.textContent = `${cam ? cam.name : camId} — Stream wird gestartet…`;
+  // LOKALE Referenz statt globalem Zugriff: ein anderer Klick kann
+  // zwischenzeitlich stopView() aufrufen (viewStream = null). Der globale
+  // Zugriff warf dann "Cannot set properties of null (setting 'pending')"
+  // und legte den Rest des Handlers lahm. Identitäts-Check statt Rate.
+  const myView = { cam: camId, kind: "mjpeg", at: Date.now(), pending: true };
+  viewStream = myView;
+  img.style.display = "block";              // altes Bild blieb sonst sichtbar
+  img.alt = "Stream wird gestartet…";
+
+  // 2) Stream starten (gleicher Weg wie der Play-Button)
+  try {
+    await api("POST", `/api/cameras/${camId}/mjpeg/start`);
+  } catch (err) {
+    if (myGen !== autoPlay.gen) return;
+    ph.textContent = `Stream startet nicht: ${err.message}`;
+    return;
+  }
+  if (myGen !== autoPlay.gen) return;      // Nutzer hat weitergeklickt
+
+  // 3) Erst JETZT den Platzhalter wegnehmen und das Bild einblenden
+  ph.style.display = "none";
+  img.alt = "Kein Stream aktiv";
+  img.src = `/api/cameras/${camId}/mjpeg?t=${Date.now()}`;
+  // Nur MEIN Objekt zurückschreiben — hat inzwischen ein anderer Klick
+  // stopView() gemacht, gehört viewStream nicht mehr mir (siehe oben).
+  if (viewStream === myView) myView.pending = false;
+
+  // 4) Ehrlicher Check: kommt wirklich ein Bild? (kein stilles Schwarzbild)
+  setTimeout(() => {
+    if (myGen !== autoPlay.gen) return;
+    if (viewStream && viewStream.cam === camId && !img.naturalWidth) {
+      ph.style.display = "block";
+      ph.textContent = "Kein Bild — Kamera liefert keinen Stream " +
+        "(offline, falsche URL oder falsches Passwort?)";
+      img.style.display = "none";
+      viewStream = null;
+    }
+  }, 8000);
+
+  // 4b) Audio-Freigabe (18.11., Bugfix — Position bewusst HIER): VOR dem
+  // needProbe-Block, weil dessen „if (!needProbe) return" bei Kameras
+  // mit bekannter Auflösung die Funktion verließ, BEVOR audioEnable
+  // drankam — genau deshalb blieb der 🔊-Button im MJPEG-Modus disabled.
+  // stopView hatte ihn auf AUS gesetzt; hier wird er modus-unabhängig
+  // wieder freigegeben (wenn die Kamera Ton hat — Probe-Daten).
+  audioEnable(await audioAvailable());
+
+  // 5) Auto-Probe im Hintergrund (blockiert den Stream nicht)
+  const needProbe = cam &&
+    (!cam.info || !cam.info.resolution || cam.info.resolution === "unbekannt")
+    && !autoPlay.probed.has(camId);
+  if (!needProbe) return;
+  autoPlay.probed.add(camId);              // VOR dem await gegen Doppel-ffprobe
+  let info = null;
+  try {
+    info = await api("POST", `/api/cameras/${camId}/probe`);
+  } catch {
+    autoPlay.probed.delete(camId);         // tote Kamera: später neu versuchen
+    return;
+  }
+  if (myGen !== autoPlay.gen) return;
+  $("meta").innerHTML = metaHtml(cam, info);
+}
+
+// Kette weiterreichen: _selectPtz ist NUR der Vorgänger — der PTZ-Check
+// (ptzCheck()) steckt im Körper der Funktion, die hier gerade select ist.
+// Wer _selectPtz aufruft, überspringt ptzCheck() — genau dieser Fehler lag
+// hier zuerst drin (der PTZ-Wrapper war danach unerreichbarer toter Code).
+const _selectAutoPlay = select;
+select = async function(camId) {
+  await _selectAutoPlay(camId);
+  autoSelectStream(camId);
+};
+
+kiInit();
+setInterval(kiRefresh, 5000);
+
+// --- Self-Update (26.11.): alter Tab / heuristischer Browser-Cache -----
+// Der Server liefert no-store, aber TABs, die bei einem Deploy offen
+// waren, halten ihren alten JS-Code weiter (Browser speichert die
+// ursprüngliche HTML-Antwort im Tab ab). Folge: nach einem UI-Deploy
+// sehen offene Tabs die ALTE App — Buttons, die der Server längst
+// anders bedient. Abhilfe: alle 60 s Versionsfrage; abweichend → Reload.
+(function versionWatch() {
+  const badge = document.querySelector(".version-badge");
+  const mine = badge ? badge.textContent.trim() : "?";
+  if (mine === "?") return;  // Fallback-Datum: Vergleich unzuverlässig? Nein —
+                             // beides serverseitig gleich → läuft trotzdem.
+  setInterval(async () => {
+    try {
+      const r = await fetch("/api/version");
+      const live = (await r.json()).version;
+      if (live && live !== mine) location.reload();
+    } catch { /* Server kurz weg: nächster Tick */ }
+  }, 60000);
+})();
+
+// --- Event-Historie (19.11.) --------------------------------------------
+// Aggregierte Chronik über /api/events/history — Motion-Snapshots (Platte),
+// Alarm-Events (Platte, mit Videoclip-Link) und KI-Events (Speicher).
+// Tages-Dropdown wird aus den geladenen Events gebaut.
+let histState = { events: [], days: [] };
+
+async function histLoad() {
+  const el = $("hist-list");
+  if (!el) return;
+  const day = ($("hist-day").value || "").trim();
+  const cam = state.selected || "";
+  try {
+    const q = new URLSearchParams();
+    if (day) q.set("day", day);
+    if (cam) q.set("cam_id", cam);
+    q.set("limit", "60");
+    const data = await api("GET", `/api/events/history?${q}`);
+    histState = data;
+    // Tagesauswahl aus den Daten bauen (neueste zuerst).
+    // time-Format: "TT.MM. HH:MM:SS" → Tag = slice(0,2)+slice(3,5)+Punkt
+    // Jahr fehlt im String (Format-Entscheidung vom 19.11.) — der Filter
+    // matched trotzdem: day="YYYY-MM-DD" vs UI-Wert "TT.MM" → beide
+    // Endpunkte nutzen die GLEICHE Normalisierung (histDayValue()).
+    const tage = [...new Set(histState.events.map(e => e.time.slice(0, 2) + "." + e.time.slice(3, 5)))];
+    $("hist-count").textContent = histState.count;
+    $("hist-scope").textContent = cam ? `Kamera: ${cam}` : "alle Kameras";
+    const sel = $("hist-day");
+    if (sel && sel.options.length === 0) {
+      const o0 = document.createElement("option");
+      o0.value = ""; o0.textContent = "alle Tage";
+      sel.appendChild(o0);
+    }
+    if (!histState.events.length) {
+      el.innerHTML = "<p class='muted'>Keine Events " +
+        (day ? `an ${day} ` : "") + "gefunden.</p>";
+      return;
+    }
+    el.innerHTML = "";
+    for (const ev of histState.events) {
+      const row = document.createElement("div");
+      row.className = `hist-item hist-${ev.kind}`;
+      const bild = ev.image_url
+        ? `<img loading="lazy" src="${ev.image_url}" alt="${ev.kind}">`
+        : "";
+      const clip = ev.video_url
+        ? `<a href="${ev.video_url}" download>🎬 Clip</a>` : "";
+      const infos = [ev.inference_ms ? `${ev.inference_ms} ms` : ""].filter(Boolean).join(" · ");
+      // Tag-Option (falls neu) — Wert = "TT.MM" (UI-Format), analog Filter
+      const dayVal = ev.time.slice(0, 2) + "." + ev.time.slice(3, 5);
+      const selD = $("hist-day");
+      if (selD && ![...selD.options].some(o => o.value === dayVal)) {
+        const o = document.createElement("option");
+        o.value = dayVal; o.textContent = dayVal;
+        selD.appendChild(o);
+      }
+      // Jump-to-event (22.11., REA-Idee 3): "▶ Event" springt im Player
+      // zum Segment-Fenster rund um diesen Zeitpunkt (aus dem HLS-Ring).
+      const jumpBtn = ev.ts
+        ? `<button class="hist-jump" title="Im Player zum Event springen (±6s Fenster aus dem HLS-Ringpuffer)">▶ Event</button>`
+        : "";
+      row.innerHTML = `
+        <div class="hist-thumb">${bild}</div>
+        <div class="hist-info">
+          <strong>${escapeHtml(ev.time)}</strong>
+          <span class="hist-badge hist-badge-${ev.kind}">${escapeHtml(ev.label)}</span>
+          <span class="muted small">${escapeHtml(ev.cam_id || "")}</span>
+          ${infos ? `<span class="muted small">${infos}</span>` : ""}
+        </div>
+        <div class="hist-actions">${jumpBtn}${clip}</div>`;
+      if (jumpBtn) {
+        const jb = row.querySelector(".hist-jump");
+        jb.onclick = () => jumpToEvent(ev.cam_id, ev.ts, ev.label, 6, 6);
+      }
+      el.appendChild(row);
+    }
+  } catch (e) {
+    el.innerHTML = `<p class="error">${escapeHtml(e.message)}</p>`;
+  }
+}
+
+if ($("hist-refresh")) $("hist-refresh").onclick = histLoad;
+if ($("hist-day")) $("hist-day").onchange = histLoad;
+
+// --- Kontext-Regeln (22.11., REA-Idee 4) ------------------------------
+// Tageszeitabhängige Alarm-Steuerung. Eine Regel kombiniert: Zeitfenster
+// (Von/Bis, über Mitternacht erlaubt) + Wochentage + Kamera, und einen
+// Effekt: Sensitivitäts-Boost (live), KI-Klassen-Filter, Unterdrücken,
+// Label. Gesamte Regel-Liste wird atomar gespeichert (POST /api/rules).
+let rulesState = { rules: [], cameras: [], days: ["Mo","Di","Mi","Do","Fr","Sa","So"], classes: [] };
+let ruleEditId = null;   // null = neue Regel
+
+function _ruleDayBoxes() {
+  const wrap = $("rule-days");
+  if (!wrap) return;
+  wrap.innerHTML = "";
+  const N = rulesState.days.length ? rulesState.days : ["Mo","Di","Mi","Do","Fr","Sa","So"];
+  for (let i = 0; i < 7; i++) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "rules-day";
+    b.textContent = N[i];
+    b.dataset.day = String(i);
+    b.onclick = () => b.classList.toggle("on");
+    wrap.appendChild(b);
+  }
+}
+
+async function rulesLoadClasses() {
+  if (rulesState.classes.length) return rulesState.classes;
+  try {
+    const d = await api("GET", "/api/ki/classes");
+    rulesState.classes = (d && d.classes) || [];
+  } catch { rulesState.classes = []; }
+  return rulesState.classes;
+}
+
+async function rulesLoad() {
+  const list = $("rules-list");
+  if (!list) return;
+  try {
+    const d = await api("GET", "/api/rules");
+    rulesState.rules = d.rules || [];
+    rulesState.cameras = d.cameras || [];
+    if (d.days) rulesState.days = d.days;
+    $("rules-count").textContent = rulesState.rules.length;
+    await rulesLoadClasses();
+    rulesRenderList();
+    rulesLoadPreview();
+  } catch (e) {
+    list.innerHTML = `<p class="error">${escapeHtml(e.message)}</p>`;
+  }
+}
+
+function _ruleSummary(r) {
+  const w = (r.window_start && r.window_end)
+    ? `${r.window_start}–${r.window_end}` : "24 h";
+  const d = r.days && r.days.length
+    ? r.days.map(x => (rulesState.days[x] || x)).join(",") : "alle Tage";
+  const cam = r.cam_ids && r.cam_ids.length ? r.cam_ids.join(",") : "alle Kameras";
+  return `${w} · ${d} · ${cam}`;
+}
+
+function rulesRenderList() {
+  const list = $("rules-list");
+  if (!list) return;
+  if (!rulesState.rules.length) {
+    list.innerHTML = "<p class='muted'>Keine Regeln — mit \u201e+ Neue Regel\u201c anfangen.</p>";
+    return;
+  }
+  list.innerHTML = "";
+  for (const r of rulesState.rules) {
+    const row = document.createElement("div");
+    row.className = "rules-item" + (r.enabled ? "" : " off");
+    const eff = [];
+    if (r.sensitivity_boost) eff.push(`<span class="rules-tag ${r.sensitivity_boost > 0 ? "up" : "down"}">Sens ${r.sensitivity_boost > 0 ? "+" : ""}${r.sensitivity_boost}</span>`);
+    if (r.require_class) eff.push(`<span class="rules-tag kclass">\ud83c\udfaf ${escapeHtml(r.require_class)}</span>`);
+    if (r.suppress) eff.push(`<span class="rules-tag suppress">\u26d4 unterdr\u00fct</span>`);
+    if (r.label) eff.push(`<span class="rules-tag label">\ud83c\udff7 ${escapeHtml(r.label)}</span>`);
+    row.innerHTML = `
+      <div class="rules-item-head">
+        <strong>${escapeHtml(r.name)}</strong>
+        <label class="rules-en"><input type="checkbox" ${r.enabled ? "checked" : ""}> an</label>
+      </div>
+      <div class="rules-item-body">${eff.join(" ") || "<span class='muted small'>kein Effekt</span>"}</div>
+      <div class="muted small">${_ruleSummary(r)}</div>
+      <div class="rules-item-actions">
+        <button class="rules-edit" type="button">\u270f\ufe0f Bearbeiten</button>
+        <button class="rules-del danger" type="button">L\u00f6schen</button>
+      </div>`;
+    row.querySelector(".rules-edit").onclick = () => rulesOpenEditor(r.id);
+    row.querySelector(".rules-del").onclick = async () => {
+      if (!confirm(`Regel \u201e${r.name}\u201c l\u00f6schen?`)) return;
+      try {
+        await api("DELETE", `/api/rules/${r.id}`);
+        rulesStatus("Gel\u00f6scht");
+        rulesLoad();
+      } catch (e) { rulesStatus("Fehler: " + e.message, true); }
+    };
+    row.querySelector("input[type=checkbox]").onchange = async (ev) => {
+      r.enabled = ev.target.checked;
+      try {
+        await rulesSaveAll();
+        rulesRenderList();
+      } catch (e) { r.enabled = !r.enabled; ev.target.checked = r.enabled; rulesStatus("Fehler: " + e.message, true); }
+    };
+    list.appendChild(row);
+  }
+}
+
+async function rulesLoadPreview() {
+  const pv = $("rules-preview");
+  if (!pv) return;
+  try {
+    const d = await api("GET", "/api/rules/preview");
+    if (!d.results || !d.results.length) { pv.innerHTML = ""; return; }
+    const aktiv = d.results.filter(r => r.active_rule_ids.length);
+    if (!aktiv.length) {
+      pv.innerHTML = `<div class="rules-pv-line muted small">Aktiv jetzt (${escapeHtml(d.time)}): keine</div>`;
+      return;
+    }
+    pv.innerHTML = `<div class="rules-pv-line"><strong>Aktiv jetzt (${escapeHtml(d.time)}):</strong></div>` +
+      aktiv.map(r => {
+        const s = r.sensitivity_base !== r.sensitivity_effective
+          ? ` \u2192 <strong>${r.sensitivity_effective}</strong>` : "";
+        const tag = !r.allowed ? " \u26d4 alarm aus" : (r.labels.length ? ` \ud83c\udff7 ${escapeHtml(r.labels.join(","))}` : "");
+        return `<div class="rules-pv-line muted small">\u00b7 ${escapeHtml(r.cam_id)}: Sens ${r.sensitivity_base}${s}${tag}</div>`;
+      }).join("");
+  } catch { pv.innerHTML = ""; }
+}
+
+function rulesStatus(msg, isErr) {
+  const el = $("rules-status");
+  if (!el) return;
+  el.textContent = msg || "";
+  el.classList.toggle("error", !!isErr);
+  if (msg) setTimeout(() => { el.textContent = ""; el.classList.remove("error"); }, 4000);
+}
+
+async function rulesSaveAll() {
+  await api("POST", "/api/rules", { rules: rulesState.rules });
+}
+
+function rulesOpenEditor(id) {
+  const ed = $("rules-editor");
+  if (!ed) return;
+  const r = rulesState.rules.find(x => x.id === id) || null;
+  ruleEditId = id || null;
+  const camSel = $("rule-cam");
+  camSel.innerHTML = "<option value=''>Alle Kameras</option>";
+  for (const c of rulesState.cameras) {
+    const o = document.createElement("option"); o.value = c; o.textContent = c; camSel.appendChild(o);
+  }
+  const clsSel = $("rule-class");
+  clsSel.innerHTML = "<option value=''>— keine (alle) —</option>";
+  for (const c of rulesState.classes) {
+    const o = document.createElement("option"); o.value = c; o.textContent = c; clsSel.appendChild(o);
+  }
+  _ruleDayBoxes();
+  $("rule-name").value = r ? r.name : "";
+  camSel.value = (r && r.cam_ids.length === 1) ? r.cam_ids[0] : "";
+  $("rule-start").value = r ? (r.window_start || "") : "";
+  $("rule-end").value = r ? (r.window_end || "") : "";
+  $("rule-boost").value = r ? (r.sensitivity_boost || 0) : 0;
+  clsSel.value = r ? (r.require_class || "") : "";
+  $("rule-label").value = r ? (r.label || "") : "";
+  $("rule-suppress").checked = r ? !!r.suppress : false;
+  $("rule-error").textContent = "";
+  const onDays = (r && r.days) || [];
+  for (const b of $("rule-days").querySelectorAll(".rules-day")) {
+    b.classList.toggle("on", onDays.includes(parseInt(b.dataset.day)));
+  }
+  ed.style.display = "block";
+  $("rule-name").focus();
+}
+
+function rulesCloseEditor() {
+  const ed = $("rules-editor");
+  if (ed) ed.style.display = "none";
+  ruleEditId = null;
+}
+
+async function rulesSave() {
+  $("rule-error").textContent = "";
+  const days = [...$("rule-days").querySelectorAll(".rules-day.on")].map(b => parseInt(b.dataset.day));
+  const rule = {
+    id: ruleEditId || ("r" + Date.now()),
+    name: $("rule-name").value.trim(),
+    enabled: true,
+    cam_ids: $("rule-cam").value ? [$("rule-cam").value] : [],
+    window_start: $("rule-start").value.trim() || null,
+    window_end: $("rule-end").value.trim() || null,
+    days: days,
+    sensitivity_boost: parseInt($("rule-boost").value) || 0,
+    require_class: $("rule-class").value || null,
+    suppress: $("rule-suppress").checked,
+    label: $("rule-label").value.trim() || null,
+  };
+  const idx = rulesState.rules.findIndex(x => x.id === rule.id);
+  if (idx >= 0) rulesState.rules[idx] = rule; else rulesState.rules.push(rule);
+  try {
+    const d = await api("POST", "/api/rules", { rules: rulesState.rules });
+    rulesState.rules = d.rules;
+    $("rules-count").textContent = rulesState.rules.length;
+    rulesCloseEditor();
+    rulesRenderList();
+    rulesLoadPreview();
+    rulesStatus("Gespeichert \u2713");
+  } catch (e) {
+    $("rule-error").textContent = e.message;
+  }
+}
+
+if ($("rules-add")) $("rules-add").onclick = () => rulesOpenEditor(null);
+if ($("rules-refresh")) $("rules-refresh").onclick = rulesLoad;
+if ($("rule-save")) $("rule-save").onclick = rulesSave;
+if ($("rule-cancel")) $("rule-cancel").onclick = rulesCloseEditor;
+
+// --- Zeitraffer / Zeitaum-Export (19.11.) ------------------------------
+// Quelle: Alarm-Event (Export des Clips) oder Snapshots (Zeitraffer).
+// Beide laufen als Hintergrund-Job; Fortschritt wird gepollt, Ergebnis
+// erscheint als <video> + Download-Link.
+let tlPoll = null;
+
+function tlModeSichtbar() {
+  const src = $("tl-source").value;
+  $("tl-event-label").style.display = src === "hls" ? "" : "none";
+  $("tl-fps-label").style.display = src === "snapshots" ? "" : "none";
+}
+
+async function tlBuildLoad() {
+  tlModeSichtbar();
+  const sel = $("tl-event");
+  if (!sel) return;
+  const cam = state.selected;
+  if (!cam) { sel.innerHTML = "<option value=''>— keine Kamera —</option>"; return; }
+  try {
+    const data = await api("GET", `/api/cameras/${cam}/record/events?limit=40`);
+    sel.innerHTML = "";
+    if (!data.events.length) {
+      sel.innerHTML = "<option value=''>— keine Events —</option>";
+      return;
+    }
+    for (const ev of data.events) {
+      const o = document.createElement("option");
+      o.value = ev.event_id;
+      const d = new Date(ev.mtime * 1000).toLocaleString("de-DE");
+      o.textContent = `${ev.event_id.replace(/^[^_]*_/, "")} · ${reasonLabel(ev.reason)} · ${d}`;
+      sel.appendChild(o);
+    }
+  } catch { /* Auswahl bleibt leer */ }
+}
+
+if ($("tl-source")) $("tl-source").onchange = tlModeSichtbar;
+
+if ($("tl-build")) $("tl-build").onclick = async () => {
+  const cam = state.selected;
+  if (!cam) { alert("Erst eine Kamera auswählen."); return; }
+  const src = $("tl-source").value;
+  const body = { source: src };
+  if (src === "hls") {
+    const ev = $("tl-event").value;
+    if (!ev) { alert("Kein Event gewählt."); return; }
+    body.event_id = ev;
+  } else {
+    body.fps = parseInt($("tl-fps").value) || 10;
+    body.limit = 300;
+  }
+  $("tl-build").disabled = true;
+  $("tl-status").textContent = "Baue Video (Hintergrund-Job)…";
+  try {
+    const r = await api("POST", `/api/cameras/${cam}/timelapse`, body);
+    if (tlPoll) clearTimeout(tlPoll);
+    const poll = async () => {
+      try {
+        const st = await api("GET", `/api/cameras/${cam}/timelapse/status?job_id=${r.job_id}`);
+        if (st.running) {
+          $("tl-status").textContent = `Baue… (${st.frames} Teile gelesen)`;
+          tlPoll = setTimeout(poll, 1500);
+          return;
+        }
+        if (st.ok) {
+          const url = `/api/cameras/${cam}/timelapse/download?job_id=${r.job_id}`;
+          $("tl-result").style.display = "";
+          $("tl-video").src = url;
+          $("tl-download").href = url;
+          $("tl-status").textContent = "Fertig — Video unten, Download rechts.";
+        } else {
+          $("tl-status").textContent = "Fehler: " + (st.error || "unbekannt");
+        }
+      } catch (e) {
+        $("tl-status").textContent = "Status-Abfrage fehlgeschlagen: " + e.message;
+      }
+      $("tl-build").disabled = false;
+    };
+    poll();
+  } catch (e) {
+    $("tl-status").textContent = "Start fehlgeschlagen: " + e.message;
+    $("tl-build").disabled = false;
+  }
+};
+
+
+
+// --- Alle Modals per Header verschieben (generisch) --------------------
+(function () {
+  document.querySelectorAll(".panel-modal").forEach((panel) => {
+    if (panel.dataset.dragReady === "1") return;
+    panel.dataset.dragReady = "1";
+    const header = panel.querySelector(":scope > h3");
+    if (!header) return;
+    header.style.cursor = "move";
+    header.style.userSelect = "none";
+    let drag = null;
+    let active = false;
+
+    function start(ev) {
+      if (!panel.classList.contains("open")) return;
+      if (ev.target.classList && ev.target.classList.contains("modal-close")) return;
+      const r = panel.getBoundingClientRect();
+      drag = { offX: ev.clientX - r.left, offY: ev.clientY - r.top };
+      active = true;
+      panel.classList.add("dragging");
+      ev.preventDefault();
+    }
+
+    function move(ev) {
+      if (!active || !drag) return;
+      ev.preventDefault();
+      const r = panel.getBoundingClientRect();
+      const maxX = window.innerWidth - r.width - 8;
+      const maxY = window.innerHeight - 40;
+      let x = ev.clientX - drag.offX;
+      let y = ev.clientY - drag.offY;
+      x = Math.max(8, Math.min(x, maxX));
+      y = Math.max(8, Math.min(y, maxY));
+      panel.style.left = x + "px";
+      panel.style.top = y + "px";
+      panel.style.transform = "none";
+    }
+
+    function end() {
+      if (!active) return;
+      active = false;
+      drag = null;
+      panel.classList.remove("dragging");
+    }
+
+    header.addEventListener("mousedown", start);
+    header.addEventListener("touchstart", (e) => start(e.touches[0]), {passive: false});
+    document.addEventListener("mousemove", move);
+    document.addEventListener("touchmove", (e) => { if (active) move(e.touches[0]); }, {passive: false});
+    document.addEventListener("mouseup", end);
+    document.addEventListener("touchend", end);
+  });
+
+  // Re-Zentrieren beim Öffnen (Capture-Phase: läuft VOR dem toggle-onclick)
+  document.querySelectorAll(".panel-bar-btn").forEach((btn) => {
+    if (btn.dataset.centerReady === "1") return;
+    btn.dataset.centerReady = "1";
+    btn.addEventListener("click", () => {
+      const panel = document.querySelector("." + btn.dataset.panel);
+      if (panel && !panel.classList.contains("open")) {
+        panel.style.left = "";
+        panel.style.top = "";
+        panel.style.transform = "";
+      }
+    }, true);
+  });
+})();
+
+
+
+// --- DVR-Modus (23.11., Mike): Timeline-Video auf das Rolling-Buffer umschalten ---
+// Clip-Modus: einzelne MP4-Clips abspielen.
+// DVR-Modus: das KOMPLETTE Rolling-Buffer-Fenster (alle Segmente auf der
+// Platte, aktuell 7-15 min) als seekbare VOD - nicht nur das 60s-HLS-
+// Live-Fenster. VOD-Playlist (ENDLIST) vom Server; hls.js spielt ab, der
+// Scrubber ist aktiv, Klick auf die Timeline-Leiste seekt zum Zeitpunkt.
+// Die Playlist ist ein Foto-Moment: neue Segmente fallen erst beim
+// naechsten Umschalten/Reload auf (der Ringpuffer laeuft weiter).
+const tlDvr = { active: false, hls: null, fromTs: 0, toTs: 0, clockTimer: null };
+
+function tlDvrClockUpdate() {
+  const v = $("tl-video");
+  const pos = $("tl-dvr-pos");
+  if (!v || !pos || !tlDvr.active) return;
+  if (isFinite(v.currentTime)) {
+    const t = new Date(tlDvr.fromTs + v.currentTime);
+    pos.textContent = "\u{1F553} " + t.toLocaleTimeString("de-DE");
+  }
+}
+
+async function tlDvrStart() {
+  if (!state.selected) return;
+  const v = $("tl-video");
+  try {
+    const d = await api("GET", `/api/cameras/${state.selected}/dvr`);
+    if (!d.ok) {
+      alert("DVR-Modus: " + (d.error || "nicht verfuegbar"));
+      return;
+    }
+    // Alte Clip-Quelle entfernen
+    v.removeAttribute("src");
+    try { v.load(); } catch {}
+
+    const src = d.playlist_url + "?t=" + Date.now();
+    if (window.Hls && window.Hls.isSupported()) {
+      if (tlDvr.hls) { try { tlDvr.hls.destroy(); } catch {} }
+      const hls = new Hls({ lowLatencyMode: false });
+      tlDvr.hls = hls;
+      hls.loadSource(src);
+      hls.attachMedia(v);
+      hls.on(Hls.Events.ERROR, (ev, data) => {
+        if (data.fatal && data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+          hls.startLoad();
+        }
+      });
+      window._hls = hls;
+    } else if (v.canPlayType("application/vnd.apple.mpegurl")) {
+      v.src = src;
+    } else {
+      alert("HLS nicht unterstuetzt (Safari nativ, sonst hls.js).");
+      return;
+    }
+
+    tlDvr.active = true;
+    tlDvr.fromTs = d.from_ts;
+    tlDvr.toTs = d.to_ts;
+    $("tl-mode-label").textContent =
+      `DVR-Modus \u00b7 ${Math.round(d.window_s / 60)} min Fenster`;
+    const btn = $("tl-dvr-toggle");
+    btn.textContent = "Clip-Modus";
+    btn.classList.add("danger");
+    v.addEventListener("timeupdate", tlDvrClockUpdate);
+    tlDvr.clockTimer = setInterval(tlDvrClockUpdate, 1000);
+    tlDvrClockUpdate();
+    await v.play().catch(() => {});
+  } catch (e) {
+    alert("DVR-Start fehlgeschlagen: " + e.message);
+  }
+}
+
+async function tlDvrStop() {
+  const v = $("tl-video");
+  if (tlDvr.clockTimer) { clearInterval(tlDvr.clockTimer); tlDvr.clockTimer = null; }
+  v.removeEventListener("timeupdate", tlDvrClockUpdate);
+  if (tlDvr.hls) {
+    try { tlDvr.hls.destroy(); } catch {}
+    tlDvr.hls = null;
+    window._hls = null;
+  }
+  tlDvr.active = false;
+  v.removeAttribute("src");
+  try { v.load(); } catch {}
+  $("tl-mode-label").textContent = "Clip-Modus";
+  const pos = $("tl-dvr-pos");
+  if (pos) pos.textContent = "";
+  const btn = $("tl-dvr-toggle");
+  btn.textContent = "DVR-Modus";
+  btn.classList.remove("danger");
+  // Clip-Liste neu laden, damit Play-Buttons wieder funktionieren
+  await tlLoadClips();
+}
+
+// DVR-Seek: Timeline-Position (Wall-Clock-Epoche) ins Fenster uebersetzen.
+// Falls der Ring schon weitergerollt ist (Ziel vor Fenster-Anfang) ->
+// Hinweis statt Silent-No-Op.
+function tlDvrSeek(targetTs) {
+  const v = $("tl-video");
+  if (!tlDvr.active) return;
+  const rel = targetTs - tlDvr.fromTs;
+  if (rel < 0) {
+    $("tl-mode-label").textContent = "DVR-Modus \u00b7 \u26A0 ausserhalb des Fensters";
+    return;
+  }
+  const max = v.duration && isFinite(v.duration) ? v.duration : 1e9;
+  v.currentTime = Math.min(rel, Math.max(0, max - 0.5));
+  v.play().catch(() => {});
+}
+
+if ($("tl-dvr-toggle")) $("tl-dvr-toggle").onclick = async () => {
+  if (tlDvr.active) {
+    await tlDvrStop();
+  } else {
+    await tlDvrStart();
+  }
+};
+
+</script>
+</body>
+</html>

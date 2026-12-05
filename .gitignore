@@ -1,0 +1,61 @@
+# SchorschisDVR — Git-Ignore
+# Laufzeit-Zustand bleibt raus, Quellcode + Doku + Belege rein.
+
+# --- Python ---------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# --- Laufzeit-Zustand (wird von der App geschrieben) ----------------
+# Kamera-Liste wird per API gepflegt (save_config) — keine Quelle.
+app/config.json
+
+# Aufnahmen, Ringpuffer, HLS-Segmente
+recordings/
+buffer/
+hls/
+events/
+*.ts
+*.mp4
+
+# Logs
+*.log
+
+# Motion-Snapshots (Laufzeit-Artefakte, nirgends referenziert)
+app/motion-snapshot-erkennung.jpg
+
+# --- Editor-Müll ----------------------------------------------------
+*.swp
+*.swo
+*~
+.DS_Store
+
+# --- Container/OS ---------------------------------------------------
+.docker/
+
+# --- Secrets (maschine-spezifisch, nie publizieren) -------------
+.env
+
+# --- Public-Repo-Hygiene (5.12.): Persönliches/Evidence/Vendor raus ----
+# Persönliche Tagesnotizen (gehören in den Workspace, nicht ins Repo)
+memory/
+# PTZ-/Kamera-Forensik (de-kompilierte APK-Klassen, V380-IP) — interne Evidenz
+rea-evidence/
+# Vendor-Firmware-Downloads (mehrere MB, kein Quellcode)
+tapo-c500-fw/
+# UI-Screenshots mit echten Kameranamen/IPs — lokal bleiben
+shots/
+# Dev-Tools & -Notizen (kein Produktinventar)
+BOX-BUG-NOTIZ.md
+doku-recherche.md
+HLS-NOTIZ.md
+camdlg_e2e.py
+make_fuzo_video.py
+kitest_img.jpg
+kitest169_img.jpg
+# A0-Container-Tooling (intern, nicht Public-Repo-Material)
+deploy.sh
+deploy-test.sh
+ensure-supervisor.sh

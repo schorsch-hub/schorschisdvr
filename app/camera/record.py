@@ -1,0 +1,475 @@
+"""Alarm-Aufzeichnung (Baustein 3 des SchorschisDVR).
+
+Design: Ein durchlaufender Segment-Schreiber hält einen Ringpuffer aus
+MPEG-TS-Segmenten (Pre-Buffer). Beim Alarm-Trigger werden die
+fertigen Segmente als Pre-Buffer ins Event-Verzeichnis kopiert, ein
+zweiter FFmpeg-Lauf nimmt die Post-Buffer-Zeit als MP4 auf, und ein
+Concat-Schritt fügt Pre + Post zu einem Gesamtclip zusammen.
+
+Liefert: Event-ID, Pre-Segmente, Post-MP4, gemergten MP4, Dauer, Größe.
+"""
+
+import asyncio
+import json
+import logging
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Dict, List, Optional
+
+logger = logging.getLogger("record")
+
+FFMPEG = "ffmpeg"
+
+
+@dataclass
+class RecordConfig:
+    segment_time: int = 2      # Segmentlänge in Sekunden
+    pre_segments: int = 12     # Vorhaltezeit = segment_time × pre_segments
+    post_buffer_s: int = 10    # Nachlaufzeit nach Alarm
+
+
+@dataclass
+class ActiveRecording:
+    event_id: str
+    cam_id: str
+    started_at: float
+    post_s: float
+    process: Optional[asyncio.subprocess.Process] = None
+    finished_at: Optional[float] = None
+    post_file: Optional[str] = None
+    pre_files: List[str] = field(default_factory=list)
+    merged_file: Optional[str] = None
+    error: Optional[str] = None
+
+
+def _ffmpeg_base(rtsp_url: str, rtsp_args: Optional[List[str]] = None) -> List[str]:
+    return [
+        FFMPEG, "-hide_banner", "-loglevel", "error",
+    ] + list(rtsp_args or ["-rtsp_transport", "tcp"]) + [
+        "-i", rtsp_url,
+    ]
+
+
+class RecordingManager:
+    """Segment-Ringpuffer + Alarm-Aufzeichnung mit Pre/Post-Puffer."""
+
+    def __init__(self, recordings_dir: Path):
+        self.root = Path(recordings_dir)
+        self.buffer_dir = self.root / "buffer"
+        self.events_dir = self.root / "events"
+        self.buffer_dir.mkdir(parents=True, exist_ok=True)
+        self.events_dir.mkdir(parents=True, exist_ok=True)
+
+        self.configs: Dict[str, RecordConfig] = {}
+        self.segmenters: Dict[str, asyncio.subprocess.Process] = {}
+        self.rolling: Dict[str, bool] = {}
+        self.active: Dict[str, ActiveRecording] = {}
+        self.completed: List[ActiveRecording] = []
+        self._merge_workers: List[asyncio.Task] = []
+        # Kontext-Regeln (22.11.): optional — taggt Events mit dem gültigen
+        # Zeitfenster-Label (wird in app.py gesetzt, analog motion.rule_engine).
+        self.rule_engine = None
+        # Transport-Fallback-Callback (24.11.): wird von app.py gesetzt,
+        # persistiert den gelernten Transport in die Kamera-Config, damit
+        # Motion/KI/MJPEG/Probe automatisch mitziehen.
+        self.on_transport_change: Optional[Callable] = None
+
+    # --- Verwaltung -----------------------------------------------------
+
+    def configure(self, cam_id: str, config: RecordConfig) -> None:
+        self.configs[cam_id] = config
+
+    def cam_buffer_dir(self, cam_id: str) -> Path:
+        p = self.buffer_dir / cam_id
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    def cam_events_dir(self, cam_id: str) -> Path:
+        p = self.events_dir / cam_id
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    def rolling_active(self, cam_id: str) -> bool:
+        proc = self.segmenters.get(cam_id)
+        return bool(proc and proc.returncode is None)
+
+    def is_recording(self, cam_id: str) -> bool:
+        return cam_id in self.active
+
+    # --- Ringpuffer-Segmentierer ----------------------------------------
+
+    # --- Transport-Fallback (24.11., Mikes .61-Zicken) ---------------------
+    # GLY/NAV-Kameras wechseln nach Reboot/Stromkick die Funktion des
+    # Transports (24.11.: nach dem Kick lief nur TCP, davor UDP) — hart
+    # konfiguriert = toter Buffer mit laufendem, aber datenlosem ffmpeg.
+    # Deshalb: Segmentierer mit dem konfigurierten Transport starten und
+    # kurz VERIFIZIEREN (Prozess lebt + erstes Segment an?). Fällt er,
+    # nächster Transport; der Gewinner wird über on_transport_change
+    # in die Kamera-Config persistiert (alle anderen Konsumenten —
+    # Motion/KI/MJPEG/Probe — nutzen cam.rtsp_transport via rtsp_args).
+    VERIFY_S = 12.0
+    TRANSPORTS = ("tcp", "udp")
+
+    async def _try_segmenter(self, cam_id: str, rtsp_url: str,
+                             cfg: RecordConfig, transport: str) -> tuple:
+        """Segmentierer mit EINEM Transport starten und verifizieren.
+
+        Liefert (ok, proc, error). ok=True heißt: Prozess übersteht das
+        Fenster UND schreibt Segmente. Bei ok=False ist der Prozess
+        sauber beendet (kein Zombie, kein halbes Segment im Ring).
+        """
+        buf = self.cam_buffer_dir(cam_id)
+        for old in buf.glob("seg_*.ts"):
+            old.unlink(missing_ok=True)
+        cmd = _ffmpeg_base(rtsp_url, ["-rtsp_transport", transport]) + [
+            "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
+            "-g", "48", "-pix_fmt", "yuv420p",
+            "-c:a", "aac",
+            "-f", "segment",
+            "-segment_time", str(cfg.segment_time),
+            "-segment_format", "mpegts",
+            "-reset_timestamps", "1",
+            "-strftime", "0",
+            str(buf / "seg_%06d.ts"),
+        ]
+        proc = await asyncio.create_subprocess_exec(
+            *cmd, stdout=asyncio.subprocess.DEVNULL,
+            # stderr als PIPE (nicht DEVNULL wie im Dauerbetrieb): hier
+            # müssen wir die Fehlermeldung haben — und das Fenster ist
+            # kurz genug, dass die Pipe (loglevel error) nicht voll läuft.
+            stderr=asyncio.subprocess.PIPE)
+
+        async def _drain():
+            try:
+                while True:
+                    line = await proc.stderr.readline()
+                    if not line:
+                        break
+                    t = line.decode(errors="replace").strip()
+                    if t:
+                        err_lines.append(t)
+                        if len(err_lines) > 200:   # Cap: Dauerrun ist
+                            err_lines.pop(0)       # kein Speicher-Leak
+            except Exception:
+                pass
+
+        err_lines: List[str] = []
+        drain = asyncio.create_task(_drain())
+        deadline = time.time() + self.VERIFY_S
+        ok = False
+        try:
+            while time.time() < deadline:
+                if proc.returncode is not None:
+                    break                      # tot (Invalid data & Co.)
+                if list(buf.glob("seg_*.ts")):
+                    ok = True                  # erstes Segment da
+                    break
+                await asyncio.sleep(0.5)
+            if not ok and proc.returncode is None:
+                # Läuft weiter, liefert aber kein Segment im Fenster
+                await asyncio.sleep(max(0.0, deadline - time.time()))
+        finally:
+            if not ok:
+                if proc.returncode is None:
+                    try:
+                        proc.kill()
+                    except ProcessLookupError:
+                        pass
+                try:
+                    await proc.wait()
+                except ProcessLookupError:
+                    pass
+                # Fehlerzeilen kurz flushen (Pipe ist leer, sobald ffmpeg tot)
+                try:
+                    await asyncio.wait_for(drain, timeout=2.0)
+                except (asyncio.TimeoutError, Exception):
+                    pass
+            # ok=True: drain läuft im Hintergrund WEITER (nicht awaiten!
+            # sonst würde start_rolling auf den Prozess-Tod warten). Samml
+            # die stderr-Zeilen bis der Segmentierer stirbt — bei Bedarf
+            # per err_lines-/Log-Extension lesbar.
+        return ok, proc, " | ".join(err_lines[-3:])
+
+    async def start_rolling(self, cam_id: str, rtsp_url: str,
+                            config: Optional[RecordConfig] = None,
+                            rtsp_args: Optional[List[str]] = None) -> bool:
+        if self.rolling_active(cam_id):
+            return True
+        if config is not None:
+            self.configs[cam_id] = config
+        cfg = self.configs.setdefault(cam_id, RecordConfig())
+
+        # Transport-Reihenfolge: konfiguriert zuerst, dann der andere.
+        preferred = "tcp"
+        if rtsp_args:
+            for i, a in enumerate(rtsp_args):
+                if a == "-rtsp_transport" and i + 1 < len(rtsp_args):
+                    preferred = rtsp_args[i + 1]
+        order = [preferred] + [t for t in self.TRANSPORTS if t != preferred]
+
+        for transport in order:
+            ok, proc, err = await self._try_segmenter(
+                cam_id, rtsp_url, cfg, transport)
+            if ok:
+                self.segmenters[cam_id] = proc
+                logger.info("Ringpuffer-Segmentierer gestartet: %s "
+                            "(transport=%s)", cam_id, transport)
+                if transport != preferred and self.on_transport_change:
+                    logger.warning("Transport-Fallback %s: %s statt %s "
+                                   "gewonnen — persistiere in Kamera-Config",
+                                   cam_id, transport, preferred)
+                    try:
+                        await self.on_transport_change(cam_id, transport)
+                    except Exception as exc:
+                        logger.warning("on_transport_change fehlgeschlagen: %s", exc)
+                return True
+            logger.warning("Segmentierer-Versuch %s (%s) fehlgeschlagen: %s",
+                           cam_id, transport, err or "keine Ausgabe")
+        logger.error("Segmentierer %s: ALLE Transport-Versuche fehlgeschlagen",
+                     cam_id)
+        return False
+
+    async def stop_rolling(self, cam_id: str) -> None:
+        proc = self.segmenters.pop(cam_id, None)
+        self.rolling.pop(cam_id, None)
+        if proc and proc.returncode is None:
+            try:
+                proc.kill()
+                await proc.wait()
+            except ProcessLookupError:
+                pass
+        logger.info("Ringpuffer gestoppt: %s", cam_id)
+
+    def _buffer_segments(self, cam_id: str, count: int) -> List[Path]:
+        buf = self.cam_buffer_dir(cam_id)
+        segs = sorted(buf.glob("seg_*.ts"))
+        # Nur abgeschlossene Segmente: ein Segment ist "fertig", wenn ein
+        # neueres existiert (das aktive wird vom Schreiber evtl. noch befüllt).
+        return segs[:-1][-count:] if len(segs) > 1 else []
+
+    def get_dvr_segments(self, cam_id: str) -> List[dict]:
+        """Rolling-Buffer-Segmente, chronologisch (23.11., DVR-Modus).
+
+        Für den Timeline-DVR-Modus: das komplette Roll-Fenster als
+        seekbare VOD (statt nur des 60s-HLS-Live-Fensters). Liefert
+        [{name, mtime}] — das aktiv geschriebene Segment (letztes) wird
+        wie in _buffer_segments ausgeschlossen, weil es unvollständig sein
+        kann. mtime = Zeitstempel am Ende des Segments (ffmpeg schreib-
+        zeitpunkt), die Basis für Fenster-Anfang/-Ende im API-Report.
+        """
+        buf = self.cam_buffer_dir(cam_id)
+        out: List[dict] = []
+        if not buf.is_dir():
+            return out
+        try:
+            segs = sorted(buf.glob("seg_*.ts"), key=lambda p: p.stat().st_mtime)
+        except OSError:
+            return out
+        if len(segs) > 1:
+            segs = segs[:-1]
+        for p in segs:
+            try:
+                out.append({"name": p.name, "mtime": p.stat().st_mtime})
+            except OSError:
+                continue
+        return out
+
+    # --- Alarm-Aufzeichnung ----------------------------------------------
+
+    async def trigger(self, cam_id: str, rtsp_url: str, reason: str = "motion",
+                      post_buffer_s: Optional[float] = None,
+                      rtsp_args: Optional[List[str]] = None) -> dict:
+        cfg = self.configs.setdefault(cam_id, RecordConfig())
+        post = float(post_buffer_s if post_buffer_s is not None else cfg.post_buffer_s)
+
+        if self.is_recording(cam_id):
+            return {"ok": False, "reason": "Aufnahme läuft bereits",
+                    "event_id": self.active[cam_id].event_id}
+
+        # Ringpuffer muss laufen, sonst gibt es keinen Pre-Buffer
+        if not self.rolling_active(cam_id):
+            await self.start_rolling(cam_id, rtsp_url, cfg, rtsp_args=rtsp_args)
+
+        ts = time.strftime("%Y%m%d_%H%M%S", time.localtime())
+        event_id = f"{cam_id}_{ts}_{int(time.time())}"
+        ev_dir = self.cam_events_dir(cam_id) / event_id
+        ev_dir.mkdir(parents=True, exist_ok=True)
+
+        # Pre-Buffer: letzte N fertige Segmente kopieren
+        pre_files: List[str] = []
+        for seg in self._buffer_segments(cam_id, cfg.pre_segments):
+            target = ev_dir / f"pre_{seg.name}"
+            try:
+                target.write_bytes(seg.read_bytes())
+                pre_files.append(target.name)
+            except OSError as exc:
+                logger.warning("Pre-Buffer-Kopie fehlgeschlagen %s: %s", seg, exc)
+
+        rec = ActiveRecording(
+            event_id=event_id, cam_id=cam_id, started_at=time.time(),
+            post_s=post, pre_files=pre_files,
+        )
+
+        # Metadaten: Auslöser (motion/ki/manual) für spätere Auswertung
+        meta = {
+            "event_id": event_id,
+            "cam_id": cam_id,
+            "reason": reason,
+            "started_at": rec.started_at,
+            "post_s": post,
+        }
+        # Kontext-Regeln (22.11.): gültiges Zeitfenster-Label mitspeichern
+        # (z. B. "Nachtmodus") — erscheint in Historie & UI.
+        if self.rule_engine is not None:
+            labels = self.rule_engine.evaluate(cam_id).labels
+            if labels:
+                meta["rule_labels"] = labels
+        (ev_dir / "meta.json").write_text(json.dumps(
+            meta, indent=2, ensure_ascii=False), encoding="utf-8")
+
+        # Post-Buffer als MP4 aufnehmen
+        post_name = "post_buffer.mp4"
+        cmd = _ffmpeg_base(rtsp_url, rtsp_args) + [
+            "-t", str(post),
+            "-c:v", "libx264", "-preset", "veryfast",
+            "-g", "48", "-pix_fmt", "yuv420p",
+            "-c:a", "aac",
+            "-movflags", "+faststart",
+            str(ev_dir / post_name),
+        ]
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *cmd, stdout=asyncio.subprocess.DEVNULL,
+                # stderr DEVNULL: siehe Ringpuffer-Kommentar oben
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            rec.process = proc
+            self.active[cam_id] = rec
+            asyncio.create_task(self._watch(cam_id, rec, ev_dir))
+            logger.info("Aufnahme gestartet: %s (post=%ss, pre=%s Segmente)",
+                        event_id, post, len(pre_files))
+            return {
+                "ok": True, "event_id": event_id, "cam_id": cam_id,
+                "post_s": post, "pre_segments": len(pre_files),
+                "pre_seconds": len(pre_files) * cfg.segment_time,
+            }
+        except Exception as exc:
+            rec.error = str(exc)
+            logger.error("Aufnahme-Start fehlgeschlagen %s: %s", cam_id, exc)
+            return {"ok": False, "reason": str(exc)}
+
+    async def _watch(self, cam_id: str, rec: ActiveRecording, ev_dir: Path) -> None:
+        proc = rec.process
+        if not proc:
+            return
+        try:
+            await proc.wait()
+        except Exception as exc:
+            rec.error = str(exc)
+        rec.finished_at = time.time()
+        rec.post_file = "post_buffer.mp4"
+        post_path = ev_dir / rec.post_file
+        # Mindestgröße für gültigen MP4-Container (~2 KB; leere = 48 Bytes)
+        if post_path.exists() and post_path.stat().st_size > 2048:
+            # Pre + Post zu einem Clip zusammenfügen
+            task = asyncio.create_task(self._merge(cam_id, rec, ev_dir))
+            self._merge_workers.append(task)
+        else:
+            rec.error = "Post-Buffer ungültig/leer (Stream brach ab)"
+            logger.warning("Event %s: leerer Post-Buffer (%s Bytes)",
+                           rec.event_id, post_path.stat().st_size if post_path.exists() else 0)
+            # Pre-Buffer allein ist kein Event: Verzeichnis als failed markieren
+            marker = ev_dir / "FAILED.txt"
+            marker.write_text(rec.error, encoding="utf-8")
+        self.active.pop(cam_id, None)
+        self.completed.append(rec)
+
+    async def _merge(self, cam_id: str, rec: ActiveRecording, ev_dir: Path) -> None:
+        """Concat: Pre-Segmente + Post-MP4 → ein MP4 (best effort)."""
+        try:
+            post_ts = ev_dir / "post_buffer.ts"
+            # Post-MP4 → TS (gleicher Codec → copy)
+            conv = await asyncio.create_subprocess_exec(
+                FFMPEG, "-hide_banner", "-loglevel", "error",
+                "-i", str(ev_dir / rec.post_file),
+                "-c", "copy", "-bsf:v", "h264_mp4toannexb", "-f", "mpegts",
+                str(post_ts),
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            await conv.wait()
+
+            list_file = ev_dir / "concat.txt"
+            lines = [f"file '{ev_dir / name}'" for name in rec.pre_files]
+            lines.append(f"file '{post_ts}'")
+            list_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+            merged = ev_dir / "event_full.mp4"
+            m = await asyncio.create_subprocess_exec(
+                FFMPEG, "-hide_banner", "-loglevel", "error",
+                "-f", "concat", "-safe", "0",
+                "-i", str(list_file),
+                "-c", "copy", "-movflags", "+faststart",
+                str(merged),
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            rc = await m.wait()
+            if rc == 0 and merged.exists():
+                rec.merged_file = merged.name
+                logger.info("Event-Clip gemergt: %s/%s", cam_id, rec.event_id)
+            else:
+                logger.warning("Merge fehlgeschlagen für %s (rc=%s)", rec.event_id, rc)
+            # Temporärdatei aufräumen
+            post_ts.unlink(missing_ok=True)
+        except Exception as exc:
+            logger.warning("Merge-Fehler %s: %s", rec.event_id, exc)
+
+    # --- Abfragen --------------------------------------------------------
+
+    def list_events(self, cam_id: Optional[str] = None, limit: int = 30) -> List[dict]:
+        entries: List[dict] = []
+        dirs = self.events_dir.glob("*/*")
+        for d in dirs:
+            if not d.is_dir() or (cam_id and d.parent.name != cam_id):
+                continue
+            files = {f.name: f.stat().st_size for f in d.iterdir() if f.is_file()}
+            # Auslöser aus Metadaten (Default "motion" für Alt-Events)
+            reason = "motion"
+            rule_labels: List[str] = []
+            meta_file = d / "meta.json"
+            if meta_file.exists():
+                try:
+                    meta = json.loads(meta_file.read_text(encoding="utf-8"))
+                    reason = meta.get("reason", "motion")
+                    rule_labels = meta.get("rule_labels", [])
+                except Exception as exc:
+                    logger.warning("meta.json unlesbar %s: %s", d.name, exc)
+            entries.append({
+                "cam_id": d.parent.name,
+                "event_id": d.name,
+                "reason": reason,
+                "rule_labels": rule_labels,
+                "pre_segments": sum(1 for f in files if f.startswith("pre_")),
+                "post": "post_buffer.mp4" in files,
+                "merged": "event_full.mp4" in files,
+                "size_bytes": sum(files.values()),
+                "files": files,
+                "mtime": int(d.stat().st_mtime),
+            })
+        entries.sort(key=lambda e: e["mtime"], reverse=True)
+        return entries[:limit]
+
+    async def stop_all(self) -> None:
+        for cam_id in list(self.segmenters.keys()):
+            await self.stop_rolling(cam_id)
+        for rec in list(self.active.values()):
+            if rec.process and rec.process.returncode is None:
+                try:
+                    rec.process.kill()
+                except ProcessLookupError:
+                    pass
+        for t in self._merge_workers:
+            if not t.done():
+                t.cancel()

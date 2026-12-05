@@ -1,0 +1,39 @@
+# MediaMTX — minimaler Test-RTSP-Server für den Nachbau
+logLevel: info
+logDestinations: [stdout]
+# 1.12.: API (nur loopback) — WebRTC-Relay legt Kamera-Pfade DYNAMISCH an
+# (POST /v3/config/paths/add), statt Config editieren + mediamtx-Restart.
+api: true
+apiAddress: 127.0.0.1:9997
+rtspAddress: :8554
+rtspTransports: [tcp]
+# 29.11., WebRTC-Option A (host-Netz): die Box hat searxng auf Host-:8888 —
+# im Bridge-Modus stört das nichts, im host-Modus kühlt MediaMTX ab.
+# HLS-Adresse daher auf den freien Host-Port 8898 (Produktion nutzt ihn
+# nicht — die App-HLS kommt aus den eigenen cam_hls-Dateien).
+hlsAddress: :8898
+# 2.12.: Host-Netz — MediaMTX advertised sonst 127.0.0.1 als local
+# candidate. Mit der WAN-IP (92.211.1.250) kommt ICE im Garten-LAN
+# und ueber Pangolin direkt zustande, statt ueber prflx/relayed.
+webrtcAdditionalHosts: [92.211.1.250]
+protocols: [tcp]
+paths:
+  test:
+    source: publisher
+  test2:
+    source: publisher
+  # Testquelle fuer Kamera 'kitest' (KI-Nachweis, E2E-Tests).
+  # WICHTIG: Diese Pfade entstanden im Container (KI-Debugging) und wurden
+  # einmal von einem Deploy ueberschrieben, weil sie hier im Quellbaum
+  # fehlten. Folge war: mediamtx kennt den Pfad nicht, der Publisher bekommt
+  # "400 Bad Request" und jede Kamera-Pruefung scheitert mit rc=8.
+  # Darum: Aenderungen an dieser Datei gehoeren in den Quellbaum.
+  kitest:
+    source: publisher
+  kitest169:
+    source: publisher
+  # Fuzo-Testquelle (17.11.): KI-generierte Fußgängerzone als MP4-Loop —
+  # realistische Bewegung für Motion/KI-Tests (statische Testbilder
+  # triggern Motion nur künstlich).
+  fuzo:
+    source: publisher

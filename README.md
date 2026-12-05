@@ -1,0 +1,163 @@
+# 📹 SchorschisDVR
+
+**Self-hosted Network Video Recorder (NVR/DVR) mit Web-UI** — RTSP-Kameras, Motion-Erkennung, YOLO-Objekterkennung, Aufnahmen, Timeline, Zonen und Speicherverwaltung. Ein Docker-Container, eine Kamera-Leiste, fertig.
+
+> Self-hosted DVR with Web UI for RTSP cameras: motion detection, YOLO object detection (80 COCO classes), rolling & event recording, timeline, zones, storage management. Single Docker container.
+
+![Status](https://img.shields.io/badge/status-produktiv-brightgreen)
+![Python](https://img.shields.io/badge/python-3.12-blue)
+![Docker](https://img.shields.io/badge/docker-yes-2496ed)
+![License](https://img.shields.io/badge/license-MIT-lightgrey)
+
+---
+
+## Was kann es?
+
+| Bereich | Details |
+|---|---|
+| **Kameras** | RTSP (TCP/UDP), ONVIF-Autodiscovery (Scan → Identifikation → Stream-URL), Token-basierte URIs mit Auto-Refresh, Credentials pro Kamera (Datei, `chmod 600`) |
+| **Streaming** | MJPEG-Relay (Ansicht) + HLS (VHS, zeitversetzt), Idle-Freigabe: unbeobachtete Streams geben die Kamera automatisch frei |
+| **Motion** | Bildvergleich pro Kamera, Konfiguration (Schwelle, Bereiche), Snapshot-Events |
+| **KI (YOLO)** | 80 COCO-Klassen (Person, Auto, Hund …), Live-Overlay auf dem Kamerabild, konfigurierbare Confidence/Cooldown/FPS, Alarm-Aufnahmen (Pre/Post-Buffer), Auslöser-Klassen, parallele Slots mit CPU-Budget |
+| **Aufnahme** | Rolling-Recording (Buffer, rotierend) + Event-Trigger (Pre/Post), Merged-Clips, Download |
+| **Timeline** | Tägliche Slot-Ansicht, Clips navigieren, Zeitorf-Export |
+| **Zonen** | Polygon-Zonen pro Kamera, Zonen-basierte Auswertung |
+| **Speicher** | Speicherverwaltung mit Policy (Retention), Storage-Übersicht, Cleanup |
+| **Regeln** | Ereignis-Regeln (z. B. Zeitfenster, Kamera-Kopplung) |
+| **PTZ** | ONVIF-PTZ (Preset, Bewegung, Zoom) — inkl. Special-Cases wie GLY/NAV |
+| **Bild** | ONVIF-Imaging: Helligkeit/Kontrast/Sättigung/Gamma live justierbar |
+| **Ton** | RTSP-Audio (AAC) per WebSocket-Relay, Live-Waveform |
+| **UI** | Dunkle Web-UI (SPA, Vanilla-JS), Panels als Modals, Versions-Badge mit Auto-Reload bei Updates |
+
+## Architektur
+
+```
+RTSP-Kameras ──→ ffmpeg (Relay) ──→ MJPEG (Ansicht) ──→ Browser
+                    │
+                    ├──→ MediaMTX (HLS) ──→ VHS-Player
+                    │
+                    ├──→ Motion-/YOLO-Analyse (OpenCV + onnxruntime)
+                    │
+                    └──→ Aufnahmen (.ts-Segmente, Buffer/Events)
+```
+
+- **Backend:** Python 3.12, FastAPI + Uvicorn, async
+- **Frontend:** einzelne HTML-SPA (Jinja2-Templat) + Vanilla JS + hls.js
+- **KI:** YOLO-ONNX-Modell (COCO 80), CPU-optimiert (ONNX Runtime), Framerate-Limitierung per ffmpeg-`fps`-Filter
+- **Container:** `python:3.12-slim` + ffmpeg; Code im Image, **Daten als Bind-Mounts** (überleben Rebuilds/Recreates)
+- **API:** 78 REST-Endpunkte — vollständig dokumentiert in [`API.md`](API.md) (aus dem OpenAPI-Schema generiert)
+
+## Installation
+
+### Voraussetzungen
+
+- Docker + Docker Compose
+- LAN-Erreichbarkeit der RTSP-Kameras
+- ~1 GB für das Image, Restplatz für Aufnahmen
+
+### Start
+
+```bash
+git clone <repo-url> schorschisdvr
+cd schorschisdvr/standalone
+
+# Konfiguration anpassen (Pfade, Ports, KI-Budget)
+cp .env.example .env
+$EDITOR .env
+
+# Datenverzeichnis anlegen
+mkdir -p "$DVR_DATA_DIR"/{recordings,creds,models}
+
+# Build + Start
+docker compose up -d --build
+```
+
+Die Web-UI liegt dann unter `http://<host>:8091`.
+
+### Erste Kamera
+
+1. **Kamera-Menü → „Kamera hinzufügen"** → ONVIF-Scan im Subnetz
+2. Gefundene Kamera auswählen → **RTSP prüfen** (Credentials-Dialog bei Bedarf)
+3. **„Übernehmen"** — die Kamera erscheint in der Leiste
+
+Oder manuell: Kamera direkt mit RTSP-URL anlegen (ONVIF-optional).
+
+### Konfiguration (`.env`)
+
+| Variable | Default | Bedeutung |
+|---|---|---|
+| `DVR_HOST_PORT` | `8091` | *(legacy — ohne Wirkung, Container läuft im Host-Netz, siehe unten)* |
+| `DVR_DATA_DIR` | — | Datenverzeichnis auf dem Host (Bind-Mounts: `config.json`, `creds/`, `recordings/`, `models/`) |
+| `DVR_KI_CPU_BUDGET` | `2` | KI-CPU-Budget (Kerne) |
+| `DVR_KI_MAX_CONCURRENT` | `2` | Parallele KI-Instanzen |
+| `DVR_CPU_LIMIT` | `3.5` | CPU-Obergrenze des Containers |
+| `DVR_RTSPPORT` | `8554` | *(legacy — ohne Wirkung, Container läuft im Host-Netz)* |
+
+**Netzwerk: Host-Modus** (29.11., WebRTC). Der Container teilt die Host-Netzwerk-Schnittstelle — dadurch sind die WebRTC-ICE-Candidates mit der echten LAN-IP erreichbar (im Docker-Bridge-Modus hätte MediaMTX nur `127.0.0.1` + Bridge-IP offeriert; MediaMTX v1.12.3 hat keinen Config-Key, um die Advertised-IP zu überschreiben). **Offene Host-Ports:**
+
+| Port | Protokoll | Dienst |
+|---|---|---|
+| `8091` | TCP | Web-UI + REST-API |
+| `8554` | TCP | MediaMTX RTSP (Fixture-Relay fuzo/kitest) |
+| `1935` | TCP | MediaMTX RTMP |
+| `8898` | TCP | MediaMTX HLS (8888 ist bei uns searxng) |
+| `8889` | TCP | **WebRTC-WHEP-Signalisierung** (`POST /<pfad>/whep` mit SDP-Offer) |
+| `8189` | UDP | **WebRTC-ICE-Media** |
+| `8890` | UDP | MediaMTX SRT |
+
+Alle Kamera-Settings (URLs, Streams, Zonen, Motion, KI, PTZ) werden zur Laufzeit über UI/API gepflegt und in `config.json` persistiert.
+
+## Projekt-Struktur
+
+```
+app/
+  camera/     # Kamera-Logik: RTSP, Motion, YOLO, Recording, Timeline,
+              #              Zonen, Storage, ONVIF (Scan/PTZ/Imaging/Token), Creds
+  web/        # FastAPI-App (app.py), SPA-Template, CSS, hls.js
+standalone/
+  Dockerfile  # Python 3.12 + ffmpeg, Pfade /app, /data
+  docker-compose.yml
+  docker-entrypoint.sh   # MediaMTX + Uvicorn, App-Log teeing
+  prepare-data.sh        # Daten-Verzeichnis anlegen
+  .env.example
+API.md          # Generierte REST-API-Doku (78 Endpoints)
+ROADMAP.md      # Feature-Roadmap und Status
+RELEASE-NOTES.md
+deploy.sh       # Deploy-Pipeline (Commit → Backup → Docker-Copy → Health → Rollback)
+```
+
+## Datensicherheit & Design-Notizen
+
+- **Credentials** liegen in `<data>/creds/<cam_id>.env` (`USER=`/`PW=`, `chmod 600`) — nie im Git-Repo, nie in `config.json`, nie im Log (nur der Dateiname + User).
+- **Token-basierte Stream-URIs** (z. B. GLY/NAV) werden vor jedem ffmpeg-Start per ONVIF `GetStreamUri` erneuert.
+- **Idle-Freigabe:** ein MJPEG-/HLS-Stream ohne Client wird nach ~60 s beendet, um die begrenzten RTSP-Sessions der Kamera freizugeben — der Stream startet beim nächsten Client automatisch neu.
+- **Daten überleben Deploy:** Code lebt im Image, Daten in Bind-Mounts. `deploy.sh` baut ein Backup + Rollback pro Deploy.
+
+## Dokumentation
+
+- [`API.md`](API.md) — vollständige REST-API (aus dem OpenAPI-Schema generiert)
+- [`ROADMAP.md`](ROADMAP.md) — Feature-Roadmap und Status
+- [`RELEASE-NOTES.md`](RELEASE-NOTES.md) — Versionen und Änderungen
+- [`standalone/CUTOVER.md`](standalone/CUTOVER.md) — Hintergrund zum eigenständigen Container
+
+## Entwicklung
+
+```bash
+# Lokale Entwicklung ohne Docker
+cd standalone
+pip install -r requirements.txt
+RECORDINGS_DIR=/tmp/dvr-data/recordings CONFIG_PATH=/tmp/dvr-data/config.json \
+  python -m uvicorn app.web.app:app --port 8091
+
+# API-Doku neu generieren (läuft gegen eine live Instanz)
+python3 standalone/gen_api_docs.py --base-url http://localhost:8091 --out API.md
+```
+
+Python-Änderungen: `python3 -c "import ast; ast.parse(open('<datei>').read())"` als Schnellcheck.
+CSS: Klammer-Balance prüfen. Inline-JS im Template: `node --check`.
+
+## Lizenz
+
+[MIT](LICENSE) — see [LICENSE](LICENSE).
+
+Entwickelt in einem Homelab (Sonneberg, Deutschland). Abspaltung/Nachbau von [AgentDVR](https://github.com/ispysoftware/agentdvr) (Closed Source) als eigenes Projekt — der Name ist Programm: gebaut von Schorsch (KI-Assistent) für Mike.

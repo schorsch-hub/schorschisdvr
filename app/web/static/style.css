@@ -1,0 +1,1778 @@
+:root {
+  --bg: #0f1216;
+  --panel: #171c22;
+  --panel-2: #1e242c;
+  --border: #2a323c;
+  --text: #e6ebf1;
+  --muted: #8a97a6;
+  --accent: #00b4d8;
+  --ok: #2ecc71;
+  --warn: #f1c40f;
+  --err: #e74c3c;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 14px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Versions-Badge (21.11.): Git-Commit + Datum vom Server geliefert */
+.version-badge {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--accent);
+  background: rgba(0, 170, 255, .08);
+  border: 1px solid rgba(0, 170, 255, .35);
+  padding: 1px 8px;
+  border-radius: 10px;
+  letter-spacing: .3px;
+}
+
+/* „developed by Schorsch“ (21.11., Mikes Wunsch) */
+.developed-by {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.developed-by strong { color: var(--text); font-weight: 600; }
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 20px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+}
+
+.brand { font-weight: 600; font-size: 16px; }
+
+.badge {
+  font-size: 11px;
+  background: var(--accent);
+  color: #04222b;
+  border-radius: 10px;
+  padding: 2px 8 px;
+  padding: 2px 8px;
+  margin-left: 8px;
+  vertical-align: middle;
+}
+
+.health { color: var(--muted); font-size: 12px; }
+
+.layout {
+  display: grid;
+  grid-template-columns: 340px 1fr;
+  gap: 16px;
+  padding: 16px;
+  height: calc(100vh - 57px);
+}
+
+section {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 16px;
+  overflow: auto;
+}
+
+h2 { font-size: 14px; margin: 0 0 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; }
+h2:not(:first-child) { margin-top: 20px; }
+
+.camera-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin-bottom: 8px;
+  cursor: pointer;
+  background: var(--panel-2);
+}
+
+.camera-row:hover { border-color: var(--accent); }
+
+.camera-row.selected { border-color: var(--accent); background: rgba(0,180,216,0.1); }
+
+.camera-row .muted { display: block; }
+
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--muted); }
+.dot.running { background: var(--ok); }
+.dot.connecting { background: var(--warn); }
+.dot.error { background: var(--err); }
+
+/* Online-Badge im Kamera-Menü (20.11.): grün = eingeschaltet
+   (enabled/Autostart), grau = ausgeschaltet. Der kleine Punkt neben dem
+   Kamenamen — getrennt vom Stream-State (der zeigt, ob ffmpeg läuft). */
+.cam-online {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+
+.cam-online.on { background: var(--ok); box-shadow: 0 0 4px var(--ok); }
+.cam-online.off { background: var(--muted); opacity: .55; }
+.cam-online.err { background: var(--err); box-shadow: 0 0 4px var(--err); }
+.cam-online.on.off { background: transparent; border: 1px solid var(--ok); box-shadow: none; }
+.dot.stopped { background: var(--muted); }
+
+/* --- Watchdog-Indikatoren in der Kamera-Liste --- */
+.wd-badge {
+  display: inline-block;
+  margin-left: 4px;
+  font-size: 11px;
+  opacity: 0.85;
+  cursor: help;
+}
+
+.wd-restarts {
+  display: inline-block;
+  margin-left: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--warn);
+  background: rgba(241, 196, 15, 0.12);
+  border: 1px solid rgba(241, 196, 15, 0.4);
+  border-radius: 10px;
+  padding: 0 5px;
+  cursor: help;
+}
+
+.state { display: flex; flex-direction: column; align-items: flex-end; font-size: 12px; }
+
+/* --- Kamera hinzufügen (linkes Menü, 9.11.) --- */
+.btn-add-camera {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 10px;
+  padding: 9px 12px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s;
+}
+
+/* --- Event-Historie (19.11.) --- */
+.history-panel .hist-controls {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.hist-controls select {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font: inherit;
+  font-size: 12px;
+}
+
+.hist-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.hist-item {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.hist-thumb img {
+  width: 128px;
+  height: auto;
+  border-radius: 6px;
+  display: block;
+  background: var(--bg);
+}
+
+.hist-thumb {
+  flex: 0 0 auto;
+  min-width: 128px;
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+}
+
+.hist-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.hist-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 20px;
+  align-self: flex-start;
+  border: 1px solid var(--border);
+}
+
+.hist-badge-motion { color: var(--accent); }
+.hist-badge-alarm { color: var(--err); }
+.hist-badge-ki { color: var(--ok); }
+
+.hist-actions a {
+  font-size: 12px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+/* Jump-Button in der Historie (22.11.) */
+.hist-jump {
+  font-size: 11px;
+  padding: 1px 8px;
+  margin-right: 6px;
+  color: var(--accent);
+  background: rgba(0, 180, 216, .1);
+  border: 1px solid rgba(0, 180, 216, .4);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.hist-jump:hover { background: rgba(0, 180, 216, .25); }
+
+/* Kontext-Regeln (22.11., REA-Idee 4) --------------------------------- */
+.rules-panel .rules-preview { margin: 6px 0; }
+.rules-pv-line { padding: 1px 0; }
+.rules-list { max-height: 320px; overflow-y: auto; }
+.rules-item {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+}
+.rules-item.off { opacity: .5; }
+.rules-item-head { display: flex; justify-content: space-between; align-items: center; }
+.rules-en { font-size: 12px; color: var(--muted); cursor: pointer; }
+.rules-item-body { margin: 4px 0; }
+.rules-tag {
+  display: inline-block;
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 9px;
+  margin-right: 4px;
+  border: 1px solid var(--border);
+}
+.rules-tag.up { color: var(--ok); border-color: var(--ok); }
+.rules-tag.down { color: #e67e22; border-color: #e67e22; }
+.rules-tag.kclass { color: #9b59b6; border-color: #9b59b6; }
+.rules-tag.suppress { color: var(--err); border-color: var(--err); }
+.rules-tag.label { color: var(--accent); border-color: var(--accent); }
+.rules-item-actions { margin-top: 6px; display: flex; gap: 6px; }
+.rules-item-actions button { font-size: 12px; padding: 2px 8px; }
+.rules-controls { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+.rules-editor {
+  margin-top: 10px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  padding: 10px;
+  background: rgba(0, 180, 216, .04);
+}
+.rules-editor h4 { margin: 0 0 8px; }
+.rules-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+.rules-form label { font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 3px; }
+.rules-form input, .rules-form select { font-size: 13px; }
+.rules-check { flex-direction: row !important; align-items: center; gap: 6px !important; }
+.rules-days { grid-column: 1 / -1; display: flex; gap: 5px; flex-wrap: wrap; }
+.rules-day {
+  font-size: 12px;
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.rules-day.on { color: var(--accent); border-color: var(--accent); background: rgba(0, 180, 216, .12); }
+.rules-actions { margin-top: 8px; display: flex; gap: 8px; align-items: center; }
+
+/* --- Zeitraffer / Zeitaum-Export (19.11.) --- */
+.tl-panel .tl-controls {
+  display: flex;
+  gap: 12px;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.tl-controls label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.tl-controls select,
+.tl-controls input {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 13px;
+}
+
+.tl-result {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.tl-result a {
+  align-self: flex-start;
+  font-size: 13px;
+}
+
+/* Grid-Sync (20.11.): Canvas liegt absolut über dem Kachel-Bild */
+.cam-tile-stage {
+  position: relative;
+  display: block;
+}
+
+.cam-tile-stage img { display: block; width: 100%; }
+
+.grid-ki-canvas {
+  position: absolute;
+  display: none;
+  pointer-events: none;
+}
+
+.grid-sync-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.grid-sync-label input { cursor: pointer; }
+
+.btn-add-camera:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  border-style: solid;
+}
+
+/* --- Kamera-Dialog (15.11., v2): Ein/Aus + Stream-Auswahl --- */
+.cam-panel .camdlg-power {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 4px 0 14px;
+}
+
+.camdlg-power-btn,
+.camdlg-streams button {
+  padding: 7px 14px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.camdlg-power-btn:hover:not(:disabled),
+.camdlg-streams button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.camdlg-power-btn:disabled,
+.camdlg-streams button:disabled {
+  opacity: .5;
+  cursor: wait;
+}
+
+.camdlg-streams {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.camdlg-streams select {
+  flex: 1;
+  padding: 7px 8px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+/* --- App-Log-Panel (9.11.) --- */
+.log-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: flex-end;
+  margin-bottom: 10px;
+}
+
+.log-controls label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.log-controls select {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font: inherit;
+  font-size: 12px;
+}
+
+/* Log-Ausgabe: dunkler Block, fester Zeilenabstand, eigenes Scrolling.
+   Wichtig: NICHT umbrechen (pre) — sonst ist ein Log nicht lesbar. */
+.log-output {
+  background: #05070a;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #b8c4cc;
+  white-space: pre;
+  overflow: auto;
+  max-height: 55vh;
+  margin: 0;
+  tab-size: 2;
+}
+
+.add-form { display: flex; flex-direction: column; gap: 8px; }
+
+/* --- Auto-Discovery (9.11.) --- */
+.disc-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.disc-controls input {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font: inherit;
+  font-size: 12px;
+}
+
+/* Passwort-Feld + 👁-Toggle (16.11.): Wrapper hält beide zusammen, das
+   Feld wird im Klartext-Modus etwas schmaler gegen die Zeile gedrückt */
+.disc-pass-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.disc-pass-eye {
+  padding: 3px 6px;
+  font-size: 13px;
+  line-height: 1;
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.disc-pass-eye:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.disc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.disc-item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: flex-start;
+  justify-content: space-between;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+
+/* Nicht identifizierte Geräte (FritzBox, Host selbst …) — deutlich
+   abgeschwächt, damit sie nicht wie Kameras wirken (9.11.) */
+.disc-item.disc-weak {
+  opacity: 0.62;
+  border-style: dashed;
+}
+
+.disc-uri.err { color: var(--err); }
+.disc-uri.ok  { color: var(--ok); }
+
+.disc-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.disc-info .disc-uri {
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  word-break: break-all;
+}
+
+.disc-actions {
+  display: flex;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.disc-actions button {
+  padding: 4px 10px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.disc-check.ok { color: var(--ok); border-color: var(--ok); }
+.disc-check.err { color: var(--err); border-color: var(--err); }
+
+/* User/Pass-Dialog in der Device-Zeile, bei „RTSP prüfen" (24.11.) —
+   nimmt durch flex-wrap die ganze Breite ein. */
+.disc-cred {
+  /* Schluessel-Button (3.12.): Dialog ohne Check — nur Zugang aendern. */
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 2px 8px;
+  cursor: pointer;
+  line-height: 1.4;
+}
+.disc-cred:hover { border-color: var(--accent); }
+
+/* Erklaerung WARUM der Cred-Dialog auftaucht (3.12.): nach gescheitertem
+   Auto-Check ohne Auth — der Grund steht über den Eingabefeldern. */
+.disc-credbox .cred-why {
+  flex: 1 1 100%;
+  font-size: 11px;
+}
+
+.disc-credbox {
+  flex: 1 1 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  padding: 6px 8px;
+  background: var(--bg, #0a0d12);
+  border: 1px solid var(--accent, #2a6);
+  border-radius: 6px;
+}
+.disc-credbox input {
+  padding: 4px 8px;
+  font-size: 11px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+}
+.disc-credbox .cred-u { width: 160px; }
+.disc-credbox .cred-p { width: 140px; }
+/* 👁 Klartext-Toggle im RTSP-Prüf-Dialog (5.12., Mikes Wunsch):
+   Wrapper hält Passwort-Feld + Auge zusammen (wie .disc-pass-wrap im
+   add-panel, 16.11.). Dialog ist schmal — das Auge sitzt direkt nebenan. */
+.disc-credbox .cred-pw-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.disc-credbox .cred-pw-eye {
+  padding: 3px 6px;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.disc-credbox .cred-pw-eye:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+.disc-credbox button {
+  padding: 4px 10px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.add-form input {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 13px;
+}
+
+button {
+  font: inherit;
+  font-weight: 600;
+  padding: 8px 14px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text);
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+button:disabled { opacity: 0.4; cursor: not-allowed; }
+button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err); }
+
+.viewer { display: flex; flex-direction: column; }
+.viewer-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.viewer-actions { display: flex; gap: 6px; }
+
+.stage {
+  flex: 1;
+  min-height: 320px;
+  background: #05070a;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  position: relative;
+}
+
+.stage img, .stage video { max-width: 100%; max-height: 100%; object-fit: contain; }
+
+/* Jump-to-event-Banner (22.11., REA-Idee 3): oben über dem Player, wenn
+   ein Event-Fenster (VOD) abspielt statt Live. */
+#jump-banner {
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  background: rgba(0, 40, 60, .85);
+  border-bottom: 1px solid var(--accent);
+  backdrop-filter: blur(4px);
+  z-index: 5;
+}
+#jump-banner .jump-label { color: var(--accent); font-weight: 600; font-size: 13px; }
+#jump-banner #btn-jump-live { margin-left: auto; padding: 3px 10px; font-size: 12px; }
+
+.placeholder { color: var(--muted); font-size: 14px; }
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.muted { color: var(--muted); }
+.small { font-size: 11px; }
+.error { color: var(--err); }
+
+.motion-panel {
+  margin-top: 14px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+.motion-panel h3 {
+  font-size: 13px;
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.badge.live { background: var(--ok); color: #04222b; }
+
+.motion-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: center;
+  margin-bottom: 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.motion-controls label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.motion-controls input {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font: inherit;
+  font-size: 12px;
+  width: 90px;
+}
+
+.motion-controls input[type="range"] { width: 120px; padding: 0; }
+
+.motion-events {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.motion-event {
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.motion-event img { width: 100%; display: block; }
+
+.motion-event-info {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 10px;
+  gap: 2px;
+}
+
+.record-panel {
+  margin-top: 14px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+.record-panel h3 {
+  font-size: 13px;
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.record-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.record-events {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.record-event {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+
+.record-event-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.record-event-actions {
+  display: flex;
+  gap: 10px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.record-event-actions a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.record-event-actions a:hover {
+  text-decoration: underline;
+}
+
+.muted-btn {
+  color: var(--muted);
+}
+
+.timeline-panel {
+  margin-top: 14px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+.timeline-panel h3 {
+  font-size: 13px;
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.tl-strip {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 90px;
+  background: #05070a;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px;
+  overflow-x: auto;
+}
+
+.tl-bar {
+  flex: 0 0 auto;
+  min-width: 26px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  cursor: pointer;
+  position: relative;
+  padding: 0;
+}
+
+.tl-bar:hover {
+  border-color: var(--accent);
+}
+
+.tl-bar-count {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--accent);
+  margin-bottom: 2px;
+}
+
+.tl-bar-label {
+  font-size: 8px;
+  color: var(--muted);
+}
+
+.tl-actions,
+.tl-pager {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.tl-viewer {
+  margin-top: 12px;
+  background: #05070a;
+  border-radius: 8px;
+  min-height: 180px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tl-viewer video {
+  width: 100%;
+  max-height: 360px;
+}
+
+.tl-clips {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.tl-clip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+
+.tl-clip-play {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 12px;
+}
+
+.tl-clip-time {
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+
+.zones-panel {
+  margin-top: 14px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+.zones-panel h3 {
+  font-size: 13px;
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.zones-canvas-wrap {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: #0a0d12;
+  line-height: 0;
+}
+
+#zones-canvas {
+  width: 100%;
+  height: auto;
+  cursor: crosshair;
+  display: block;
+}
+
+.zones-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 10px;
+}
+
+.zones-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.zones-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+
+.zones-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  flex: 0 0 auto;
+}
+
+.zones-swatch.on { background: var(--accent); }
+.zones-swatch.off { background: #555; }
+
+.zones-name {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font: inherit;
+  font-size: 12px;
+  flex: 1;
+  min-width: 80px;
+}
+
+.zones-row button {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.grid-panel {
+  margin-top: 14px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+.grid-panel h3 {
+  font-size: 13px;
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.cam-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 10px;
+}
+
+.cam-tile {
+  background: #05070a;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.cam-tile:hover {
+  border-color: var(--accent);
+}
+
+.cam-tile-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 10px;
+  font-size: 12px;
+  background: var(--panel-2);
+}
+
+.cam-tile img {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  display: block;
+  background: #05070a;
+}
+
+.grid-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 10px;
+}
+
+/* --- KI-Objekterkennung --- */
+.ki-panel {
+  margin-top: 14px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+.ki-panel h3 {
+  font-size: 13px;
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.ki-panel h4 {
+  font-size: 12px;
+  margin: 12px 0 6px;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.ki-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: flex-end;
+  margin-bottom: 10px;
+}
+
+/* 28.11., Mikes Wunsch: Confidence/Cooldown/KI-FPS immer in einer Reihe */
+.ki-controls.ki-params {
+  flex-wrap: nowrap;
+}
+
+.ki-controls label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.ki-controls input[type="number"] {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font: inherit;
+  font-size: 13px;
+  width: 80px;
+}
+
+/* Alarm-Kopplung: Checkbox/Auslöser-Klassen */
+.ki-alarm-label {
+  flex-direction: row !important;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.ki-alarm-label input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  accent-color: #00e5ff;
+  cursor: pointer;
+}
+
+.ki-alarm-label input[type="text"],
+.ki-alarm-label select {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font: inherit;
+  font-size: 12px;
+  margin-left: 2px;
+  max-width: 190px;
+}
+
+/* Auslöser-Klassen: Dropdown-Auswahl als Chips (9.11.) */
+.ki-trigger-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  width: 100%;
+}
+
+.ki-trigger-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(0, 229, 255, 0.15);
+  border: 1px solid rgba(0, 229, 255, 0.4);
+  color: #00e5ff;
+  border-radius: 20px;
+  padding: 2px 6px 2px 10px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.ki-trigger-chip button {
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 2px;
+  opacity: 0.65;
+}
+
+.ki-trigger-chip button:hover { opacity: 1; }
+
+.ki-events {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.ki-event {
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  align-items: center;
+  gap: 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+.ki-chip {
+  background: rgba(0, 229, 255, 0.15);
+  border: 1px solid rgba(0, 229, 255, 0.4);
+  color: #00e5ff;
+  border-radius: 20px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  margin-right: 4px;
+}
+
+/* Canvas-Overlay im Viewer */
+#ki-overlay {
+  position: absolute;
+  pointer-events: none;
+  z-index: 5;
+}
+
+/* --- Unter-Panels als Modal-Fenster ------------------------------- */
+/* Button-Leiste über den Panels */
+.panel-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 12px 0 4px;
+  padding: 8px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.panel-bar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 20px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color .15s ease, color .15s ease;
+}
+
+.panel-bar-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.pb-icon { font-size: 14px; }
+
+/* Panels: standardmäßig versteckt, als Modal wenn .open */
+.add-panel,
+.ptz-panel,
+.motion-panel,
+.record-panel,
+.timeline-panel,
+.zones-panel,
+.grid-panel,
+.storage-panel,
+.log-panel,
+.ki-panel,
+.cam-panel,
+.history-panel,
+.tl-panel,
+.rules-panel,
+.imaging-panel {
+  display: none;
+}
+
+/* Modal-Zustand: schwebt über der Seite */
+.panel-modal.open {
+  display: block;
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(720px, calc(100vw - 32px));
+  max-height: calc(100vh - 80px);
+  overflow-y: auto;
+  z-index: 105;
+  margin: 0;
+  border: 1px solid var(--accent);
+  border-radius: 12px;
+  box-shadow: 0 18px 60px rgba(0, 0, 0, .6);
+  padding: 16px;
+}
+
+/* Backdrop: fängt nur Klicks unter sich auf (kein eigenes Pointer-Ziel) */
+#panel-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(3, 5, 8, .72);
+  backdrop-filter: blur(2px);
+  z-index: 90;
+  display: none;
+}
+
+#panel-backdrop.on { display: block; }
+
+/* 26.11., Mikes Wunsch: Add-Panel 10% breiter als die übrigen Modals
+   (720px -> 792px) — die neuen Port-Felder brauchen die Zeile. */
+.panel-modal.open.add-panel {
+  width: min(792px, calc(100vw - 32px));
+}
+
+/* 27.11.: Bildparameter-Panel (ONVIF-Imaging, A0-Mehrwert) */
+.imaging-panel label {
+  display: grid;
+  grid-template-columns: 120px 1fr 34px;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0;
+}
+.imaging-panel input[type=range] { width: 100%; }
+.imaging-panel .img-val {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  font-size: .85em;
+  opacity: .8;
+}
+.img-actions { margin-top: 10px; }
+
+/* 26.11.: Audio-Waveform unter dem Live-Bild — schmaler Streifen zwischen
+   Stage und Button-Leiste. display:none default; audioVizStart() zeigt ihn. */
+.audio-viz {
+  width: 100%;
+  height: 48px;
+  margin-top: 6px;
+  background: rgba(0, 0, 0, .35);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  display: block;
+}
+
+/* Button-Leiste und Backdrop-Interaktion: Leiste liegt über dem
+   Backdrop, damit Buttons auch bei offenem Modal funktionieren. */
+.panel-bar {
+  position: relative;
+  z-index: 110;
+}
+
+/* Modal-Kopfzeile: Titel + Schließen */
+.panel-modal.open > h3,
+.panel-modal.open > h4:first-child {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  position: sticky;
+  top: -16px;
+  margin: -16px -16px 12px;
+  padding: 12px 16px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  border-radius: 12px 12px 0 0;
+  z-index: 2;
+}
+
+.modal-close {
+  margin-left: auto;
+  font-size: 22px;
+  line-height: 1;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+
+.modal-close:hover {
+  color: var(--err);
+  background: rgba(231, 76, 60, .12);
+}
+
+/* Panels im Modal brauchen ihren oberen Abstand nicht */
+.panel-modal.open {
+  border-top: 1px solid var(--accent) !important;
+}
+
+.panel-modal.open.storage-panel,
+.panel-modal.open.record-panel {
+  padding-top: 16px !important;
+}
+
+/* 27.11.: Bild-Panel als Modal schmaler (4 Regler brauchen keinen 720px-Kasten) */
+.panel-modal.open.imaging-panel {
+  width: min(440px, calc(100vw - 32px));
+}
+
+/* 28.11., Mikes Wunsch: KI-Panel ~20% breiter (720px -> 864px) */
+.panel-modal.open.ki-panel {
+  width: min(864px, calc(100vw - 32px));
+}
+
+/* --- Speicherverwaltung --- */
+.storage-panel {
+  margin-top: 0;
+  border-top: none;
+  padding-top: 0;
+}
+
+.storage-panel h3 {
+  font-size: 13px;
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.storage-panel h4 {
+  font-size: 12px;
+  margin: 14px 0 8px;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.storage-usage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  margin-bottom: 10px;
+}
+
+.usage-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.usage-item strong {
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.storage-bar {
+  height: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  overflow: hidden;
+  margin-bottom: 14px;
+}
+
+.storage-bar-fill {
+  height: 100%;
+  background: var(--ok);
+  transition: width 0.3s ease;
+}
+
+.storage-bar-fill.warn { background: var(--warn); }
+.storage-bar-fill.danger { background: var(--err); }
+
+.storage-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.storage-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.storage-form input[type="number"] {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 13px;
+  width: 100%;
+}
+
+.storage-form label.checkbox {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.storage-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.storage-events {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.st-event {
+  display: grid;
+  grid-template-columns: 24px 1fr auto 1fr auto auto;
+  align-items: center;
+  gap: 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+/* Auslöser-Badge: ki / motion / manual */
+.reason-badge {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 20px;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.reason-badge.reason-ki {
+  background: rgba(0, 229, 255, 0.15);
+  border-color: rgba(0, 229, 255, 0.4);
+  color: #00e5ff;
+}
+
+.reason-badge.reason-motion {
+  background: rgba(255, 179, 0, 0.12);
+  border-color: rgba(255, 179, 0, 0.35);
+  color: #ffb300;
+}
+
+.reason-badge.reason-manual {
+  background: rgba(160, 160, 160, 0.12);
+  border-color: rgba(160, 160, 160, 0.3);
+  color: #b0b0b0;
+}
+
+.st-lock {
+  font-size: 14px;
+  text-align: center;
+}
+
+.st-lock-btn {
+  padding: 4px 10px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.badge.ok { background: var(--ok); color: #04222b; }
+.badge.warn { background: var(--warn); color: #2b2204; }
+.badge.err { background: var(--err); color: #fff; }
+
+@media (max-width: 900px) {
+  .layout { grid-template-columns: 1fr; height: auto; }
+}
+
+/* --- PTZ-Steuerung --- */
+.ptz-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: flex-start;
+  margin-bottom: 10px;
+}
+
+/* Steuerkreuz: 3x3 Grid, Richtungs-Buttons belegen Kanten + Mitte */
+.ptz-pad {
+  display: grid;
+  grid-template-columns: repeat(3, 46px);
+  grid-template-rows: repeat(3, 46px);
+  gap: 4px;
+}
+
+.ptz-dir {
+  padding: 0;
+  font-size: 18px;
+  border-radius: 8px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  cursor: pointer;
+  user-select: none;
+  transition: border-color .12s ease, background .12s ease;
+}
+
+.ptz-dir:hover {
+  border-color: var(--accent);
+  background: rgba(0, 180, 216, 0.12);
+}
+
+.ptz-dir:active {
+  background: rgba(0, 180, 216, 0.3);
+}
+
+.ptz-dir.up    { grid-area: 1 / 2; }
+.ptz-dir.left  { grid-area: 2 / 1; }
+.ptz-dir.home  { grid-area: 2 / 2; font-size: 16px; }
+.ptz-dir.right { grid-area: 2 / 3; }
+.ptz-dir.down  { grid-area: 3 / 2; }
+
+.ptz-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ptz-actions label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.ptz-actions input[type="range"] { width: 140px; }
+
+.ptz-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.ptz-preset-btn {
+  padding: 6px 12px;
+  font-size: 12px;
+  border-radius: 16px;
+}
+
+/* 25.11.: Preset-Anfahr-Feedback. "✓ angefahren" = ok,
+   "⚠ (0,0)" = Kamera speicherte die Position nicht (Firmware). */
+.ptz-preset-btn.ptz-preset-ok   { color: var(--ok, #4caf50); border-color: var(--ok, #4caf50); }
+.ptz-preset-btn.ptz-preset-warn { color: var(--warn, #ff9800); border-color: var(--warn, #ff9800); }
+
+.ptz-save-preset {
+  display: flex;
+  gap: 8px;
+}
+
+.ptz-save-preset input {
+  flex: 1;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 6px 10px;
+  font: inherit;
+  font-size: 13px;
+}
+
+/* PTZ-Panel: 25% schmaler als die anderen Modals (720px -> 540px) */
+.ptz-panel.open {
+  width: min(540px, calc(100vw - 32px));
+}
+
+/* Verschiebbar per Header (Drag & Drop) */
+.ptz-panel > h3 {
+  cursor: move;
+  user-select: none;
+}
+
+.ptz-panel.dragging {
+  user-select: none;
+}
+
+.ptz-panel.dragging > h3 {
+  cursor: grabbing;
+}
+
+/* Kamera-Liste + Button-Leiste bleiben bei offenem Modal bedienbar
+   (sonst fängt der Backdrop die Klicks; Wechsel der Kamera wäre nur
+   nach Schließen des Panels möglich). */
+.cameras,
+.panel-bar {
+  position: relative;
+  z-index: 110;
+}
+
+/* --- DVR-Scrubbing: Viewer-Bar --- */
+.tl-viewer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 6px 6px 0 0;
+  border-bottom: none;
+}
+
+.tl-viewer-bar .muted-btn {
+  padding: 4px 12px;
+  font-size: 12px;
+  border-radius: 16px;
+}
+
+.tl-viewer video {
+  border-radius: 0 0 6px 6px;
+}
