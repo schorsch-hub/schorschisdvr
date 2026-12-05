@@ -1670,9 +1670,10 @@ if ($("btn-jump-live")) $("btn-jump-live").onclick = exitJumpToLive;
 async function probe() {
   if (!state.selected) return;
   const info = await api("POST", `/api/cameras/${state.selected}/probe`);
+  const src = info.source === "sub" ? " <span class='muted small'>(Hauptstream belegt → Substream)</span>" : "";
   $("meta").innerHTML = `
     <span>Codec: ${info.codec || "?"}</span>
-    <span>Auflösung: ${info.width || "?"}x${info.height || "?"}</span>
+    <span>Auflösung: ${info.width || "?"}x${info.height || "?"}${src}</span>
     <span>FPS: ${info.fps || "?"}</span>
     <span>Bitrate: ${info.bitrate_kbps || "?"} kbps</span>
     <span>Audio: ${info.has_audio ? "ja" : "nein"}</span>`;

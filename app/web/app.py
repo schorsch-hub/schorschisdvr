@@ -30,7 +30,7 @@ from fastapi.staticfiles import StaticFiles
 
 from camera.rtsp import (CameraManager, probe_stream, StreamState,
                        rtsp_args, rtsp_url_with_creds,
-                       resolve_background_url,
+                       resolve_background_url, probe_fallback_urls,
                        camera_credentials)
 from camera.webrtc import WebRTCRelayManager
 from camera import creds_store
@@ -543,6 +543,21 @@ async def probe_camera(cam_id: str):
     if not cam:
         raise HTTPException(404, "Kamera nicht gefunden")
     info = await probe_stream(rtsp_url_with_creds(cam))
+    source = "main"
+    # 5.12. (Garten .252): Kameras wie die Hikvision-Klasse erlauben auf dem
+    # HAUPTstream (stream=0) nur eine RTSP-Session — hält die Vorschau
+    # (MJPEG/HLS) ihn, wird der Probe mit „Operation not permitted"
+    # abgewiesen und liefert null Infos (bewiesen 5.12.: stream=0 scheitert,
+    # stream=1 liefert 640x720 HEVC). Fallback auf den Substream: der ist
+    # frei, und Codec/Auflösung reichen für die Anzeige. "source" kennzeichnet,
+    # woraus die Infos kommen (substream ≠ Hauptstream-Auflösung).
+    if not info.codec or not info.width:
+        for alt in probe_fallback_urls(cam):
+            info_sub = await probe_stream(rtsp_url_with_creds(cam, url=alt))
+            if info_sub.codec and info_sub.width:
+                info = info_sub
+                source = "sub"
+                break
     cam.info = info
     return {
         "id": cam_id,
@@ -552,6 +567,7 @@ async def probe_camera(cam_id: str):
         "fps": info.fps,
         "bitrate_kbps": info.bitrate_kbps,
         "has_audio": info.has_audio,
+        "source": source,
     }
 
 

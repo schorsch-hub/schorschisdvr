@@ -279,6 +279,29 @@ def sub_stream_url(cam: "Camera") -> Optional[str]:
     return None
 
 
+def probe_fallback_urls(cam: "Camera") -> list:
+    """Alternative URLs für den Probe-Fallback (5.12., Garten .252).
+
+    Kameras wie die Hikvision-Klasse (`.252`) erlauben auf dem HAUPTstream
+    (stream=0) nur eine RTSP-Session: hält die Vorschau (MJPEG/HLS) ihn,
+    wird jede weitere Verbindung mit „Operation not permitted" abgewiesen
+    (bewiesen: ffprobe stream=0 scheitert, stream=1 liefert 640x720 HEVC).
+    Der Probe muss dann den Substream fragen, sonst liefert er null Infos.
+
+    Quellen (in Reihenfolge):
+    1. sub_stream_url() — Tapo/NV-Notation (streams[]-Eintrag, /stream2)
+    2. Hikvision-Notation: stream=0 → stream=1 in der Haupt-URL
+    """
+    urls: list = []
+    sub = sub_stream_url(cam)
+    if sub:
+        urls.append(sub)
+    main = cam.rtsp_url or ""
+    if "stream=0" in main:
+        urls.append(main.replace("stream=0", "stream=1", 1))
+    return urls
+
+
 def resolve_background_url(cam: "Camera") -> str:
     """URL für ALLE Hintergrund-Consumer (KI, Rolling, Alarm, Ton).
 
