@@ -231,6 +231,30 @@ def camera_credentials(cam: "Camera") -> Tuple[Optional[str], Optional[str]]:
     return None, None
 
 
+def _url_has_query_credentials(url: str) -> bool:
+    """Stecken die Credentials schon als Query-Parameter in der URL?
+
+    Hikvision/XM535-Klasse (Garten-.252, 6.12.):
+    rtsp://host/user=NAME_password=PASS_channel=0_stream=0&onvif=0.sdp?real_stream
+    Solche Kameras kennen KEIN user:pw@-Userinfo — blindes Vorsetzen
+    macht die URL kaputt ("Operation not permitted").
+
+    ACHTUNG Fallstrick (eigener Unit-Test hat es bewiesen): Die Creds
+    können im PFAD stehen, das echte Query-Trennzeichen kommt DANACH
+    (…&onvif=0.sdp?real_stream). Deshalb nicht nur hinter dem ? suchen,
+    sondern den ganzen String nach rtsp://<host>:/<port> durchsuchen.
+    """
+    if not url:
+        return False
+    tail = url.lower()
+    # Host+Port abtrennen, dann im Rest (Pfad+Query) suchen — so kann das
+    # Trennzeichen sitzen wo es will.
+    m = re.match(r"rtsp://[^/]+/(.*)", tail)
+    if m:
+        tail = m.group(1)
+    return ("user=" in tail and "password=" in tail)
+
+
 def rtsp_url_with_creds(cam: "Camera", url: Optional[str] = None) -> str:
     """Stream-URI einer Kamera, bei Bedarf mit Credentials als Userinfo.
 
@@ -248,6 +272,15 @@ def rtsp_url_with_creds(cam: "Camera", url: Optional[str] = None) -> str:
     """
     url = url if url is not None else (cam.rtsp_url or "")
     if (not cam.cred_file and not cam.token_cred_file) or "@" in url:
+        return url
+    # 6.12. (Garten-.252, Live-Test): Credentials können schon IN der URL
+    # stecken — Hikvision/XM-Klasse nimmt sie als Query-Parameter
+    # (user=…&password=…), nicht als user:pw@-Userinfo. Wer dann trotzdem
+    # user:pw@ vorsetzt, baut eine Kamel-URL, die die Kamera ablehnt
+    # ("Operation not permitted" — bewiesen: ffprobe mit Query-Form läuft,
+    # Segmentierer mit @-Form stirbt; Rolling/Motion/KI traf es alle).
+    # Erkennung: urlquery-Form ⟹ unverändert lassen.
+    if _url_has_query_credentials(url):
         return url
     user, passwd = camera_credentials(cam)
     if not user or not passwd:
@@ -296,10 +329,26 @@ def probe_fallback_urls(cam: "Camera") -> list:
     sub = sub_stream_url(cam)
     if sub:
         urls.append(sub)
+    # 6.12.: gleiche Hikvision-Notation wie resolve_background_url —
+    # eine Helfer-Funktion statt zweier Kopien.
+    sub = _hikvision_substream(cam)
+    if sub:
+        urls.append(sub)
+    return urls
+
+
+def _hikvision_substream(cam: "Camera") -> Optional[str]:
+    """Substream per Hikvision-Notation (stream=0 → stream=1).
+
+    Garten-.252 (6.12.): Die Auto-Discovery hat keinen streams[]-Eintrag
+    mit /stream2 gefunden, die URL trägt aber stream=0. Der Substream
+    existiert real (live gemessen: hevc 640x720 @ 12 fps) und hat Platz
+    für weitere Sessions. None, wenn die URL die Notation nicht hat.
+    """
     main = cam.rtsp_url or ""
     if "stream=0" in main:
-        urls.append(main.replace("stream=0", "stream=1", 1))
-    return urls
+        return main.replace("stream=0", "stream=1", 1)
+    return None
 
 
 def resolve_background_url(cam: "Camera") -> str:
@@ -313,6 +362,14 @@ def resolve_background_url(cam: "Camera") -> str:
     if explicit:
         return rtsp_url_with_creds(cam, url=explicit)
     auto = sub_stream_url(cam)
+    if auto:
+        return rtsp_url_with_creds(cam, url=auto)
+    # 6.12. (Garten-.252): Kameras ohne streams[]-Eintrag, deren URL aber
+    # die Hikvision-Notation stream=0 trägt, haben real einen Substream
+    # (stream=1, live gemessen: hevc 640x720). Background-Consumer
+    # (Rolling/Motion/KI) sollen den nehmen — sonst beißen sie sich mit
+    # der Vorschau um die EINZELNE Hauptstream-Session.
+    auto = _hikvision_substream(cam)
     if auto:
         return rtsp_url_with_creds(cam, url=auto)
     return rtsp_url_with_creds(cam)
