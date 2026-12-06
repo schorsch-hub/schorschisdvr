@@ -36,6 +36,12 @@ services:
       CONFIG_PATH: /data/config.json
       CREDS_DIR: /data/creds
       STREAM_MAX_WIDTH: "1280"
+      # Zeitzone (6.12., Mikes Auftrag): OHne das läuft der Container auf
+      # UTC (Image-Default) und jede UI-Zeit (Timeline-Slots, Event-Listen,
+      # Log-Zeitstempel) war 1 h gegenüber der Wanduoche zurück. Env für
+      # Python/uvicorn; die /etc/localtime-Mounts (unten) holen dieselbe
+      # Zone für C-Programme (ffmpeg) rein.
+      TZ: "${TZ:-Europe/Berlin}"
       # KI-Ressourcen (4-Kern-Box, AgentZero läuft daneben) — bewusst
       # beschränkt, damit die DVR die Box nicht allein frisst.
       KI_CPU_BUDGET: "${DVR_KI_CPU_BUDGET:-2}"
@@ -43,6 +49,11 @@ services:
     volumes:
       # Alle Daten sind Bind-Mounts — überleben jeden Rebuild/Recreate
       # (dieselbe Lektion wie 15.11.: nie Daten in den Writable-Layer).
+      # Zeitzone vom Host (6.12.): ffmpeg/MediaMTX sind C-Programme und
+      # lesen /etc/localtime, nicht das TZ-Env. Beides zusammen, sonst
+      # hat die Application Localtime = Host, die Binaries aber UTC.
+      - /etc/localtime:/etc/localtime:ro
+      - /etc/timezone:/etc/timezone:ro
       - ${DVR_DATA_DIR}/recordings:/data/recordings
       # ACHTUNG (30.11., Garten-Lektion): config.json muss VOR dem ersten
       # compose-up als DATEI existieren — Docker legt einen fehlenden
