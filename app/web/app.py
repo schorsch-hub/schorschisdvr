@@ -410,8 +410,15 @@ async def index():
     # Die /tmp-Datei kommt nur noch aus Alt-Deploys (deploy.sh) — wenn
     # beide fehlen, lieber ehrlich "dev" als ein irreführendes Datum.
     version = _app_version()
+    # Build-Datum daneben (6.12., Mikes Wunsch): Badge zeigt
+    # "TT.MM.JJJJ (Version)". Quelle = mtime der index.html im Image —
+    # also genau das Build-Datum dieser Version, KEIN Laufzeit-Datum.
+    # (Vorher war mtime der IRREFÜHRENDE Fallback für die Version
+    # selbst — jetzt hat das Datum seinen echten Platz.)
+    version_date = _build_date()
     html = (BASE_DIR / "templates" / "index.html").read_text(encoding="utf-8")
     html = html.replace("{{ version }}", version)
+    html = html.replace("{{ version_date }}", version_date)
     return Response(
         content=html,
         media_type="text/html",
@@ -446,6 +453,22 @@ def _app_version() -> str:
     except Exception:
         pass
     return "dev"
+
+
+def _build_date() -> str:
+    """Build-Datum der laufenden App als TT.MM.JJJJ (lokale Zeit).
+
+    Quelle = mtime der index.html **im Image** — der Build hat sie dort
+    hingeschrieben, das Datum gehört also genau zu dieser Version (kein
+    Laufzeit-Datum, das sich bei jedem Reload mitbewegen würde).
+    Zeitzone: Container-TZ (Europe/Berlin seit 6.12.).
+    """
+    try:
+        import time as _t
+        return _t.strftime("%d.%m.%Y", _t.localtime(
+            (BASE_DIR / "templates" / "index.html").stat().st_mtime))
+    except Exception:
+        return ""
 
 
 @app.get("/api/version")

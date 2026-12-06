@@ -10,7 +10,7 @@
 </head>
 <body>
 <header class="topbar">
-  <div class="brand">📹 SchorschisDVR <span class="version-badge" title="App-Version (Git-Commit) — vom Server geliefert">{{ version }}</span> <span class="badge">Streaming · Motion · Aufnahme · Timeline · Zonen · Speicher</span> <span class="developed-by" title="Entwickelt von Schorsch, dem KI-Assistenten von Mike">developed by <strong>Schorsch</strong> (KI-Assistent)</span></div>
+  <div class="brand">📹 SchorschisDVR <span class="version-badge" data-version="{{ version }}" title="Build-Datum der laufenden App · in Klammern die Version (Git-Commit)">{{ version_date }} ({{ version }})</span> <span class="badge">Streaming · Motion · Aufnahme · Timeline · Zonen · Speicher</span> <span class="developed-by" title="Entwickelt von Schorsch, dem KI-Assistenten von Mike">developed by <strong>Schorsch</strong> (KI-Assistent)</span></div>
   <div class="health" id="health">verbinde…</div>
 </header>
 
@@ -3607,9 +3607,11 @@ setInterval(kiRefresh, 5000);
 // anders bedient. Abhilfe: alle 60 s Versionsfrage; abweichend → Reload.
 (function versionWatch() {
   const badge = document.querySelector(".version-badge");
-  const mine = badge ? badge.textContent.trim() : "?";
-  if (mine === "?") return;  // Fallback-Datum: Vergleich unzuverlässig? Nein —
-                             // beides serverseitig gleich → läuft trotzdem.
+  // 6.12.: Badge-Text ist "TT.MM.JJJJ (Version)" — für den Vergleich
+  // NICHT den Text lesen (der-paced formatiert ist), sondern das
+  // data-version-Attribut. Sonst feuert der Reload bei JEDEM Tick.
+  const mine = badge ? (badge.dataset.version || "").trim() : "";
+  if (!mine) return;
   setInterval(async () => {
     try {
       const r = await fetch("/api/version");
