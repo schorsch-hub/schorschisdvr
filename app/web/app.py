@@ -2771,11 +2771,23 @@ async def ki_config(cam_id: str, payload: Optional[dict] = None):
     # 1) YoloManager (RAM + laufender Detektor)
     yolo_mgr.set_config(cam_id, **payload)
     # 2) Kamera-Felder (→ config.json)
+    # Key-Mapping payload → Camera-Feld. ACHTUNG Fallstrick (eigener
+    # Live-Test hat ihn bewiesen): "ki_" + key ergibt für ki_fps
+    # "ki_ki_fps" — das Feld existiert nicht, der Wert verschwindet
+    # sang- und klanglos aus der config.json. Deshalb explizit.
+    field_of = {
+        "conf": "ki_conf",
+        "classes": "ki_classes",
+        "cooldown_s": "ki_cooldown_s",
+        "auto_record": "ki_auto_record",
+        "trigger_classes": "ki_trigger_classes",
+        "ki_fps": "ki_fps",
+        "post_buffer_s": "ki_post_buffer_s",
+    }
     for key in known:
         if key not in payload:
             continue
-        v = payload[key]
-        setattr(cam, "ki_" + key, v)
+        setattr(cam, field_of[key], payload[key])
     # 3) Persistieren
     save_config([camera_config(c) for c in manager.list_cameras()])
     return {"ok": True, "saved": sorted(payload.keys()),

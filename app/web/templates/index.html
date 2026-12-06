@@ -3127,29 +3127,28 @@ async function kiRefresh() {
     const cfg = st.config || {};
     const fromServer = st.running || isCamSwitch;
     const ar = $("ki-auto-record");
-    if (ar && fromServer && typeof cfg.auto_record === "boolean") {
-      ar.checked = cfg.auto_record;
-    }
+    if (ar && fromServer) ar.checked = !!cfg.auto_record;
     const pb = $("ki-post-buffer");
-    if (pb && fromServer && Number.isFinite(cfg.post_buffer_s)) {
-      pb.value = cfg.post_buffer_s;
+    if (pb && fromServer) {
+      pb.value = Number.isFinite(cfg.post_buffer_s) ? cfg.post_buffer_s : 10;
     }
     const tc = $("ki-trigger-classes");
-    if (tc && fromServer && Array.isArray(cfg.trigger_classes)) {
-      tc.value = cfg.trigger_classes.join(", ");
+    if (tc && fromServer) {
+      tc.value = Array.isArray(cfg.trigger_classes)
+        ? cfg.trigger_classes.join(", ") : "";
     }
     // conf/cooldown/fps: gleiche Regel — bisher gab es da GAR keine
     // Server-Übernahme, die Felder zeigten immer die HTML-Defaults.
-    if (fromServer && Number.isFinite(cfg.conf)) {
-      $("ki-conf").value = cfg.conf;
+    // WICHTIG (eigener UI-Test hat es bewiesen): null (keine gespeicherte
+    // Config für DIESE Kamera) muss auf den DEFAULT zurücksetzen, sonst
+    // bleiben die Werte der vorher ausgewählten Kamera stehen.
+    if (fromServer) {
+      $("ki-conf").value = Number.isFinite(cfg.conf) ? cfg.conf : 0.4;
+      $("ki-cool").value = Number.isFinite(cfg.cooldown_s) ? cfg.cooldown_s : 5;
+      // ki_fps: null = „voll" (altes Verhalten) — Feld leer lassen.
+      $("ki-fps").value = Number.isFinite(cfg.ki_fps) ? cfg.ki_fps : "";
     }
-    if (fromServer && Number.isFinite(cfg.cooldown_s)) {
-      $("ki-cool").value = cfg.cooldown_s;
-    }
-    if (fromServer && cfg.ki_fps !== null
-        && Number.isFinite(cfg.ki_fps)) {
-      $("ki-fps").value = cfg.ki_fps;
-    }
+    if (fromServer) kiRenderTriggerChips();
     kiRenderTriggerChips();
     const count = $("ki-event-count");
     if (count) count.textContent = `${st.event_count} Events`;
@@ -3274,6 +3273,11 @@ if (typeof select === "function" || select) {
         const st = await api("GET", `/api/cameras/${camId}/ki/status`);
         if (st.running) kiOverlayLoopStart();
       } catch {}
+      // 6.12. (Mikes Auftrag, eigener UI-Test hat es bewiesen): OHNE
+      // diesen Refresh zeigte das KI-Panel nach dem Kamerawechsel die
+      // Werte der VORHERIGEN Kamera — es updatete erst 5 s später per
+      // Poll, und der Wechsel selbst blieb unsichtbar. Jetzt sofort.
+      kiRefresh();
     }
   };
 }
