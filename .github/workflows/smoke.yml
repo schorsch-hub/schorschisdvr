@@ -14,6 +14,14 @@ on:
   pull_request:
     branches: [main]
 
+# BuildKit braucht das Recht, im Build-Schritt host-Netz zu nutzen — die
+# Compose-Build-Sektion setzt network: host (apt/pip sollen die Host-
+# Resolver nutzen, Lektion vom Homelab). Ohne das scheitert jeder
+# Runner-Build mit "additional privileges requested" . Das Environment
+# gilt für ALLE Jobs.
+env:
+  BUILDKIT_ALLOW_NETWORK_HOST: "1"
+
 jobs:
   build-and-smoke:
     runs-on: ubuntu-latest
