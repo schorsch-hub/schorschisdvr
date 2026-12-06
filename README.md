@@ -83,6 +83,18 @@ docker compose up -d --build
 
 Die Web-UI liegt dann unter `http://<host>:8091`.
 
+**Update einer bestehenden Installation** (Badge zeigt dann den echten
+Commit statt `dev`):
+
+```bash
+git pull
+APP_VERSION=$(git rev-parse --short HEAD) docker compose up -d --build
+```
+
+Die Variable wird beim **Build** ins Image gebackt (Build-Arg
+`APP_VERSION`); das Versions-Badge im Kopf liest sie zur Laufzeit. Ohne
+die Angabe backt der Default `dev` — ehrlich, aber un aussagekräftig.
+
 ### Erste Kamera
 
 1. **Kamera-Menü → „Kamera hinzufügen"** → ONVIF-Scan im Subnetz

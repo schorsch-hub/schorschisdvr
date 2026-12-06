@@ -405,9 +405,10 @@ async def index():
     # FileResponse selbst setzt ETag/Last-Modified; dazu no-store, damit
     # bedingte Requests (If-None-Match/304) gar nicht erst greifen.
     #
-    # Version (21.11., Mikes Wunsch): Git-Short-Hash der laufenden App —
-    # beim Deploy in /tmp geschrieben (deploy.sh Stufe 2 kennt den Commit),
-    # hier gelesen. Fallback: Build-Datum der Datei.
+    # Version (21.11., Mikes Wunsch): Git-Short-Hash der laufenden App.
+    # Quelle (6.12.): Build-Arg APP_VERSION → Image-ENV (überlebt Recreate).
+    # Die /tmp-Datei kommt nur noch aus Alt-Deploys (deploy.sh) — wenn
+    # beide fehlen, lieber ehrlich "dev" als ein irreführendes Datum.
     version = _app_version()
     html = (BASE_DIR / "templates" / "index.html").read_text(encoding="utf-8")
     html = html.replace("{{ version }}", version)
@@ -424,19 +425,27 @@ async def health():
     return {"status": "ok", "cameras": len(manager.cameras), "time": time.time()}
 
 def _app_version() -> str:
-    """Git-Short-Hash der laufenden App (Deploy schreibt /tmp-Datei)."""
+    """Git-Short-Hash der laufenden App.
+
+    Reihenfolge (6.12.):
+      1. APP_VERSION aus dem Image (Build-Arg, siehe Dockerfile) — der
+         normale Standalone-Weg.
+      2. /tmp/schorschisdvr-version — Alt-Deploy-Pfad (privates deploy.sh).
+      3. "dev" statt Datei-Fallback: ein Datum IST KEINE VERSION und hat
+         Mike schon einmal in die Irre geführt (Badge zeigte 06.12.26).
+    """
+    v = os.environ.get("APP_VERSION", "").strip()
+    if v:
+        return v[:12]
     try:
         vfile = Path("/tmp/schorschisdvr-version")
         if vfile.exists():
-            return vfile.read_text(encoding="utf-8").strip()[:12]
+            t = vfile.read_text(encoding="utf-8").strip()
+            if t:
+                return t[:12]
     except Exception:
         pass
-    try:
-        import time as _t
-        return _t.strftime("%d.%m.%y", _t.localtime(
-            (BASE_DIR / "templates" / "index.html").stat().st_mtime))
-    except Exception:
-        return "?"
+    return "dev"
 
 
 @app.get("/api/version")

@@ -25,6 +25,14 @@ services:
       # Build-Schritte (apt-get) brauchen DNS — BuildKit-Sandbox hat keins,
       # host-Netz nutzt die Host-Resolver.
       network: host
+      # App-Version fürs UI-Badge (6.12.): Compose liest ${APP_VERSION}
+      # aus der Shell-Umgebung (oder .env). Der Git-Hash kommt deshalb
+      # über das Deploy-Kommando:
+      #   APP_VERSION=$(git rev-parse --short HEAD) docker compose up -d --build
+      # Ohne Angabe backt der Dockerfile-Default "dev" (ehrlich: lokal
+      # gebaut, kein Commit bekannt).
+      args:
+        APP_VERSION: ${APP_VERSION:-dev}
     image: schorschisdvr:local
     container_name: schorschisdvr
     restart: unless-stopped

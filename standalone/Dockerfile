@@ -14,9 +14,17 @@
 
 FROM python:3.12-slim
 
+# App-Version als Build-Arg (6.12., Mikes Auftrag): das Badge in der UI
+# zeigte ein DATUM, weil die alte Quelle (/tmp/schorschisdvr-version aus
+# dem inzwischen privaten deploy.sh) im Standalone-Deploy fehlt. Jetzt
+# backt der Build den Commit mit rein — überlebt jeden Recreate.
+# Default "dev", Compose/CLI überschreibt mit dem echten kurzen Hash.
+ARG APP_VERSION=dev
+
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONDONTWRITEBYTECODE=1 \
-    PATH="/opt/venv/bin:$PATH"
+    PATH="/opt/venv/bin:$PATH" \
+    APP_VERSION=${APP_VERSION}
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ffmpeg \
