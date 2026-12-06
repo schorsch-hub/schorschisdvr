@@ -30,13 +30,25 @@
 5. **Falschalarm-Review** — KI-Events mit Konfidenz + Daumen-Runter, daraus Zonen-Empfehlungen.
 6. **Speicher-Traffic-Licht** — Belegung + Resttage-Projektion im Storage-Panel (`/api/storage/usage` existiert).
 7. **Kamera-Gesundheits-Ticker** — Stillstands-Alert pro Kamera (> 10 min ohne Frame).
-8. **Container-Zeitzone** — Kosmetik: Zeitanzeige im Container passt nicht zum Host.
+8. ~~**Container-Zeitzone**~~ — ✅ **erledigt 6.12.** (eigene Zeile unten; Mikes Auftrag): `TZ=Europe/Berlin` + localtime-Mount.
 9. **WebRTC-Optimierungen** — H264-Quellen per `-c:v copy` durchreichen (spart CPU); Audio im WebRTC-Pfad.
 
 ### Klein / kosmetisch
 
 - `kitest169`-Publisher läuft ad hoc (nicht per Supervisor) — nur relevant, wenn der Pfad öfter gebraucht wird.
 - Echter Browser-Test hinter SSO für WebRTC (Kette per aiortc-Client bewiesen, UI-Klick nicht selbst gemacht).
+
+---
+
+## ✅ Erledigt 6.12.: Container-Zeitzone (Mikes Auftrag)
+
+**Problem:** Das Image bringt UTC mit — alle UI-Zeiten (Timeline-Slots, Event-Listen, Log-Panel-Zeitstempel) waren 1 h gegenüber der Wanduhr zurück.
+
+**Fix (`5b0e99a`) — zwei Stellen, weil zwei Leser:**
+1. `TZ=Europe/Berlin` als Compose-Env (per `.env` überschreibbar) — Python/uvicorn
+2. `/etc/localtime` + `/etc/timezone` als read-only-Mounts — ffmpeg/MediaMTX sind C-Programme und kennen kein `TZ`-Env
+
+**Abgenommen:** Homelab + Garten-PC — Container-Datum → CET, `time.tzname` `('CET','CEST')`, `/etc/timezone` → Europe/Berlin, Health ok.
 
 ---
 
