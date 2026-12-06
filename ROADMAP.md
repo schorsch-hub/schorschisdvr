@@ -1892,9 +1892,18 @@ _6.12.: Public-Release abgenommen — frisches Repo mit sauberer 1-Commit-Histor
       Host-Key `~/.ssh/id_ed25519_github`; **Remote heißt `github`,
       nicht `origin`**).
 - [x] `API.md` als Doku-Verweis im README (ist schon da).
-- [ ] Optional: GitHub-Actions Smoke-Test (docker compose build + health).
-- [ ] Optional: neutrale UI-Screenshots (ohne echte Kameranamen/IPs) für
-      README/`docs/screenshots/` — `shots/` bleibt privat.
+- [x] Optional: GitHub-Actions Smoke-Test — **läuft grün** (6.12.):
+      Image baut, Container startet mit leerer Test-config, Health-Endpoint
+      antwortet. Lief dabei über drei echte Runner-Funde:
+      (1) BuildKit „additional privileges requested“ → Build über
+      `docker buildx build --allow network.host` statt Compose-Build;
+      (2) Image-Tag muss auf `schorschisdvr:local` zeigen (Compose-Sektion);
+      (3) Prüfung im Container (Host-Netz — kein Runner-Port).
+- [x] Optional: neutrale UI-Screenshots — **2 Stück** in
+      `docs/screenshots/` (Live-View + KI-Panel), aufgenommen gegen die
+      laufende Instanz mit laufender MediaMTX-Test-Fixture. Echte Kamera-
+      Namen/IPs (5 registrierte Kameras rendern immer mit) wurden per
+      JS-Treewalker neutralisiert. OCR-Abnahme: null echte Werte drin.
 
 ### Abgrenzung
 

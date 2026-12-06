@@ -9,6 +9,15 @@
 ![Docker](https://img.shields.io/badge/docker-yes-2496ed)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 
+## Screenshots
+
+Kamera-Leiste mit Stream-Zuständen, KI-Panel mit Konfidenz, Klassen und Auslöser-Regeln
+(alle Namen hier neutralisierte Test-Fixtures):
+
+![Live-View](docs/screenshots/live-view.png)
+
+![KI-Panel](docs/screenshots/ki-panel.png)
+
 ---
 
 ## Was kann es?
