@@ -4,23 +4,20 @@ name: Smoke-Test
 # baut, der Container startet und die App ihren Health-Endpoint bedient —
 # ohne echte Kameras (der Runner hat keine).
 #
-# Bewusst KEINE Ports gemappt: der Container läuft im Host-Netz (WebRTC-
-# Option A, siehe standalone/docker-compose.yml). Prüfung daher über den
-# In-Container-Health, nicht über den Runner-Host.
+# Zwei Runner-Besonderheiten, die der erste Lauf gelehrt hat:
+#   1. Die Compose-Build-Sektion nutzt network: host (apt/pip sollen die
+#      Host-Resolver nutzen, Lektion vom Homelab). BuildKit verweigert das
+#      im Runner-Sandbox ("additional privileges requested") — deshalb der
+#      Build über einen buildx-Builder mit --allow network.host.
+#   2. Bewusst KEINE Ports gemappt: der Container läuft im Host-Netz
+#      (WebRTC-Option A, siehe standalone/docker-compose.yml). Prüfung
+#      daher im Container, nicht über den Runner-Host.
 
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
-
-# BuildKit braucht das Recht, im Build-Schritt host-Netz zu nutzen — die
-# Compose-Build-Sektion setzt network: host (apt/pip sollen die Host-
-# Resolver nutzen, Lektion vom Homelab). Ohne das scheitert jeder
-# Runner-Build mit "additional privileges requested" . Das Environment
-# gilt für ALLE Jobs.
-env:
-  BUILDKIT_ALLOW_NETWORK_HOST: "1"
 
 jobs:
   build-and-smoke:
@@ -36,11 +33,22 @@ jobs:
           mkdir -p "${{ runner.temp }}/dvr-data"/{recordings,creds,models,mediamtx,testsrc}
           touch "${{ runner.temp }}/dvr-data/config.json"
 
-      - name: Image bauen + Container starten
-        working-directory: standalone
+      # Build separatim mit buildx (host-Netz erlaubt), danach compose up
+      # OHNE --build — sonst würde compose den Build selbst anwerfen und
+      # wieder an derselben BuildKit-Restriktion scheitern.
+      # Tag bewusst 'schorschisdvr:local' (das erwartet die Compose-'image:'-Sektion).
+      - name: Image bauen (buildx, host-Netz erlaubt)
         run: |
-          DVR_DATA_DIR="${{ runner.temp }}/dvr-data" \
-            docker compose up -d --build --wait
+          docker buildx create --driver docker-container --name cihost 2>/dev/null || true
+          docker buildx build --builder cihost --load --allow network.host \
+            -f standalone/Dockerfile -t schorschisdvr:local . 2>&1 | tail -5
+          docker buildx rm cihost 2>/dev/null || true
+
+      - name: Container starten
+        working-directory: standalone
+        env:
+          DVR_DATA_DIR: ${{ runner.temp }}/dvr-data
+        run: docker compose up -d --wait
 
       # Der Container heißt im Compose "dvr" (Service) / "schorschisdvr"
       # (container_name). --wait nutzt den Healthcheck; falls der doch
