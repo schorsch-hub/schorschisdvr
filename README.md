@@ -45,7 +45,7 @@ RTSP-Kameras ──→ ffmpeg (Relay) ──→ MJPEG (Ansicht) ──→ Browse
 - **Frontend:** einzelne HTML-SPA (Jinja2-Templat) + Vanilla JS + hls.js
 - **KI:** YOLO-ONNX-Modell (COCO 80), CPU-optimiert (ONNX Runtime), Framerate-Limitierung per ffmpeg-`fps`-Filter
 - **Container:** `python:3.12-slim` + ffmpeg; Code im Image, **Daten als Bind-Mounts** (überleben Rebuilds/Recreates)
-- **API:** 78 REST-Endpunkte — vollständig dokumentiert in [`API.md`](API.md) (aus dem OpenAPI-Schema generiert)
+- **API:** 85 REST-Endpunkte — vollständig dokumentiert in [`API.md`](API.md) (aus dem OpenAPI-Schema generiert)
 
 ## Installation
 
@@ -77,10 +77,12 @@ Die Web-UI liegt dann unter `http://<host>:8091`.
 ### Erste Kamera
 
 1. **Kamera-Menü → „Kamera hinzufügen"** → ONVIF-Scan im Subnetz
-2. Gefundene Kamera auswählen → **RTSP prüfen** (Credentials-Dialog bei Bedarf)
+2. Gefundene Kamera auswählen → **RTSP prüfen** (Credentials-Dialog bei Bedarf; das Passwort-Feld hat einen 👁-Klartext-Toggle)
 3. **„Übernehmen"** — die Kamera erscheint in der Leiste
 
-Oder manuell: Kamera direkt mit RTSP-URL anlegen (ONVIF-optional).
+Oder manuell: Kamera direkt mit RTSP-URL anlegen (ONVIF-optional). Der Prüf-Dialog
+probiert ohne Auth und fragt nur nach, wenn die Kamera wirklich Credentials braucht;
+bei belegtem Hauptstream fällt der Check automatisch auf den Substream zurück.
 
 ### Konfiguration (`.env`)
 
@@ -110,20 +112,25 @@ Alle Kamera-Settings (URLs, Streams, Zonen, Motion, KI, PTZ) werden zur Laufzeit
 ## Projekt-Struktur
 
 ```
+install.sh       # Installation (Docker oder native + systemd), inkl. KI-Modell-Setup
+uninstall.sh     # Rückstandsfrei entfernen (Daten bleiben per Default)
+installer/
+  dialog.sh      # Dialog-Routinen für die Installation
 app/
-  camera/     # Kamera-Logik: RTSP, Motion, YOLO, Recording, Timeline,
-              #              Zonen, Storage, ONVIF (Scan/PTZ/Imaging/Token), Creds
-  web/        # FastAPI-App (app.py), SPA-Template, CSS, hls.js
+  camera/        # Kamera-Logik: RTSP, Motion, YOLO, Recording, Timeline,
+                 #              Zonen, Storage, ONVIF (Scan/PTZ/Imaging/Token), WebRTC, Creds
+  web/           # FastAPI-App (app.py), SPA-Template, CSS, hls.js
 standalone/
-  Dockerfile  # Python 3.12 + ffmpeg, Pfade /app, /data
+  Dockerfile     # Python 3.12 + ffmpeg, Pfade /app, /data
   docker-compose.yml
   docker-entrypoint.sh   # MediaMTX + Uvicorn, App-Log teeing
   prepare-data.sh        # Daten-Verzeichnis anlegen
   .env.example
-API.md          # Generierte REST-API-Doku (78 Endpoints)
+  gen_api_docs.py        # API.md aus dem Live-OpenAPI-Schema erzeugen
+docker-compose.yml  # Wrapper (include auf standalone/) — Deploy aus dem Repo-Root
+API.md          # Generierte REST-API-Doku (85 Endpoints)
 ROADMAP.md      # Feature-Roadmap und Status
-RELEASE-NOTES.md
-deploy.sh       # Deploy-Pipeline (Commit → Backup → Docker-Copy → Health → Rollback)
+RELEASE-NOTES.md # Versionsstände und Änderungen
 ```
 
 ## Datensicherheit & Design-Notizen
@@ -131,7 +138,7 @@ deploy.sh       # Deploy-Pipeline (Commit → Backup → Docker-Copy → Health 
 - **Credentials** liegen in `<data>/creds/<cam_id>.env` (`USER=`/`PW=`, `chmod 600`) — nie im Git-Repo, nie in `config.json`, nie im Log (nur der Dateiname + User).
 - **Token-basierte Stream-URIs** (z. B. GLY/NAV) werden vor jedem ffmpeg-Start per ONVIF `GetStreamUri` erneuert.
 - **Idle-Freigabe:** ein MJPEG-/HLS-Stream ohne Client wird nach ~60 s beendet, um die begrenzten RTSP-Sessions der Kamera freizugeben — der Stream startet beim nächsten Client automatisch neu.
-- **Daten überleben Deploy:** Code lebt im Image, Daten in Bind-Mounts. `deploy.sh` baut ein Backup + Rollback pro Deploy.
+- **Daten überleben Deploy:** Code lebt im Image, Daten in Bind-Mounts. Ein Update ist damit `git pull` + `docker compose up -d --build`; die Konfiguration (`config.json`), Credentials und Aufnahmen bleiben liegen.
 
 ## Dokumentation
 

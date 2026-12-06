@@ -1,6 +1,50 @@
 # ROADMAP — SchorschisDVR
 
-Stand: 24. November 2026, ~04:00 — DVR fährt für heute runter (Mike); alle 3 Kameras liefen stabil, .61-Fall gelöst, Transport-Fallback live
+**Stand: 6. Dezember 2026** — Standalone-Release läuft produktiv auf zwei Boxen (Homelab + Garten-PC), Public-Repo sauber.
+
+> Für Einsteiger: erst [`README.md`](README.md) lesen. Diese Roadmap hält fest, **was läuft**, **was offen** ist und **wie es dazu kam**.
+
+---
+
+## 📍 Aktueller Stand (Dezember 2026)
+
+### Läuft produktiv
+
+| Baustelle | Zustand |
+|---|---|
+| **Deployment** | Standalone-Container (Host-Netz), `install.sh`/`uninstall.sh`, Docker oder native + systemd |
+| **Zwei Boxen** | Homelab + Garten-PC, beide per SSH-Deploy-Key aktuell zu halten |
+| **Streaming** | MJPEG + HLS + **WebRTC** (WHEP) mit automatischem Fallback |
+| **Kameras** | 5 registriert; ONVIF-Discovery, Token-Refresh, Idle-Freigabe, Probe-Substream-Fallback |
+| **KI** | YOLO11n (onnxruntime, CPU), Live-Overlay + Alarm-Aufnahmen; Modell wird beim Install eingerichtet |
+| **Aufnahme/Timeline** | Rolling + Event-Recording, Slot-Timeline, Zeitraffer-Export, DVR-Scrubbing |
+| **Steuerung** | PTZ (inkl. GLY/NAV-Sonderfälle), ONVIF-Imaging, Audio-WebSocket |
+| **Public-Repo** | `schorsch-hub/schorschisdvr` — saubere Historie, keine echten Geräte-Daten |
+
+### 🟡 Offene Ideen (nicht beauftragt, priorisiert)
+
+1. **Benachrichtigungen bei Alarm** (Telegram/Push/Webhook) — `on_event`-Callback existiert, Verdrahtung fehlt.
+2. **Kamera-Rückkehr-Restart** — Kamera nach LAN-Ausfall automatisch neu starten (Watchdog-Fall „Power zurück, DVR merkt nix“).
+3. **KI-Slot-Priorität** — bei knappem CPU-Budget: welche Kamera inferiert zuerst.
+4. **Home/Away-Schaltung** — zu Hause stumm, unterwegs scharf (manuell oder per WLAN-Pickup).
+5. **Falschalarm-Review** — KI-Events mit Konfidenz + Daumen-Runter, daraus Zonen-Empfehlungen.
+6. **Speicher-Traffic-Licht** — Belegung + Resttage-Projektion im Storage-Panel (`/api/storage/usage` existiert).
+7. **Kamera-Gesundheits-Ticker** — Stillstands-Alert pro Kamera (> 10 min ohne Frame).
+8. **Container-Zeitzone** — Kosmetik: Zeitanzeige im Container passt nicht zum Host.
+9. **WebRTC-Optimierungen** — H264-Quellen per `-c:v copy` durchreichen (spart CPU); Audio im WebRTC-Pfad.
+
+### Klein / kosmetisch
+
+- `kitest169`-Publisher läuft ad hoc (nicht per Supervisor) — nur relevant, wenn der Pfad öfter gebraucht wird.
+- Echter Browser-Test hinter SSO für WebRTC (Kette per aiortc-Client bewiesen, UI-Klick nicht selbst gemacht).
+
+---
+
+## 🗂️ Verlauf — Detail-Protokoll (Chronik, 11.–12/2026)
+
+> Ab hier die Entstehungsgeschichte mit Datums-Köpfen. Neue Erkenntnisse kamen immer an das jeweilige Tagesdatum unten dran; dieser Block ist bewusst **nicht** umsortiert — er zeigt, wie die Roadmap gewachsen ist.
+
+---
 
 > **Neu (24.11. — .61-Bekämpfung + Features):**
 > - **Transport-Auto-Fallback (UDP↔TCP)** im Recorder: `start_rolling`
@@ -50,9 +94,10 @@ Stand: 24. November 2026, ~04:00 — DVR fährt für heute runter (Mike); alle 3
 >   `standalone/docker-compose.yml` — Deploy geht direkt aus dem
 >   Projekt-Root. Standalone-Compose auf Cutover-Stand aktualisiert.
 >
-> **Historische Standzeilen (vor 23.11.)** stehen weiter unten;
-> die 16.11.-Übersicht (KI-Dauerbetrieb, Kamera-Dialog, Credentials) bleibt
-> referenzierbar, ist aber überholt durch die Abschnitte ab 19.–24.11.
+> **Hinweis:** Diese Chronik beginnt am 24.11.-Stand; ältere Tagesstände
+> (16.–23.11.) stehen weiter unten und sind durch die späteren Abschnitte
+> überholt. Die 16.11.-Übersicht (KI-Dauerbetrieb, Kamera-Dialog,
+> Credentials) bleibt referenzierbar.
 
 > **Neu (16.11. abends):**
 > - **KI-Dauerbetrieb gelöst:** `ki_fps`-Parameter (ffmpeg fps-Filter vor
@@ -1770,11 +1815,11 @@ Ablauf + Verifikation: `standalone/CUTOVER-LOG.md` (durchgeführt 23.11. ~01:00�
 - [x] A0-Image auf v2.16 neu committet (20261123) + Compose-Punkt —
       Recreate-Rückfall auf v2.14 damit behoben
 
-## 📌 Offen: SchorschisDVR auf GitHub veröffentlichen (25.11., Mikes GO)
+## ✅ Abgeschlossen: SchorschisDVR auf GitHub veröffentlichen (25.11. GO → 6.12. fertig)
 
 _Ziel: öffentliches GitHub-Repo — sauber, sicher, für andere installierbar._
-_Datum: 2026-11-25. Stand: Repo-Inventur gemacht, Secrets-Scan gelaufen,
-install/uninstall geschrieben. PUSH passiert erst, wenn alle Punkte grün sind._
+_Datum 2026-11-25: Inventur, Secret-Scan, Install-/Uninstall-Routinen._
+_6.12.: Public-Release abgenommen — frisches Repo mit sauberer 1-Commit-Historie._
 
 ### ✅ Erledigt: Install-/Uninstall-Routinen (25.11.)
 
