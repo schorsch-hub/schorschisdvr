@@ -136,6 +136,17 @@ class Camera:
     # Global-Default (max_width) bzw. volle Quell-Framerate.
     view_width: Optional[int] = None
     view_fps: Optional[float] = None
+    # --- KI-Panel-Einstellungen (6.12., Mikes Auftrag) -----------------
+    # Pro Kamera persistiert — vorher lebten conf/Trigger/Alarm-Record
+    # nur im RAM des YoloManagers und starben mit jedem Neustart. Die UI
+    # zeigte danach Defaults statt der eingestellten Werte.
+    ki_conf: Optional[float] = None
+    ki_classes: Optional[List[str]] = None
+    ki_cooldown_s: Optional[float] = None
+    ki_auto_record: Optional[bool] = None
+    ki_trigger_classes: Optional[List[str]] = None
+    ki_fps: Optional[float] = None
+    ki_post_buffer_s: Optional[float] = None
 
     @property
     def host(self) -> Optional[str]:
@@ -530,7 +541,14 @@ class CameraManager:
                    view_width: Optional[int] = None,
                    view_fps: Optional[float] = None,
                    onvif_port: Optional[int] = None,
-                   background_stream_url: Optional[str] = None) -> Camera:
+                   background_stream_url: Optional[str] = None,
+                   ki_conf: Optional[float] = None,
+                   ki_classes: Optional[List[str]] = None,
+                   ki_cooldown_s: Optional[float] = None,
+                   ki_auto_record: Optional[bool] = None,
+                   ki_trigger_classes: Optional[List[str]] = None,
+                   ki_fps: Optional[float] = None,
+                   ki_post_buffer_s: Optional[float] = None) -> Camera:
         cam = Camera(id=cam_id, name=name, rtsp_url=rtsp_url,
                      token_ip=token_ip, token_port=token_port,
                      token_cred_file=token_cred_file,
@@ -541,7 +559,14 @@ class CameraManager:
                      cred_file=cred_file,
                      view_width=view_width,
                      view_fps=view_fps,
-                     background_stream_url=background_stream_url)
+                     background_stream_url=background_stream_url,
+                     ki_conf=ki_conf,
+                     ki_classes=list(ki_classes) if ki_classes else None,
+                     ki_cooldown_s=ki_cooldown_s,
+                     ki_auto_record=ki_auto_record,
+                     ki_trigger_classes=list(ki_trigger_classes) if ki_trigger_classes else None,
+                     ki_fps=ki_fps,
+                     ki_post_buffer_s=ki_post_buffer_s)
         self.cameras[cam_id] = cam
         return cam
 

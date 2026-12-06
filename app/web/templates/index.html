@@ -145,6 +145,11 @@
       <div class="ki-controls">
         <button id="ki-start">KI starten</button>
         <button id="ki-stop" disabled class="muted-btn">KI stoppen</button>
+        <!-- 6.12. (Mikes Auftrag): Einstellungen PRO KAMERA speichern —
+             gilt sofort im laufenden Detektor UND überlebt den Neustart.
+             Vorher lebten die Werte nur bis zum nächsten Reload. -->
+        <button id="ki-save" class="muted-btn" title="Einstellungen für diese Kamera speichern (gilt sofort und überlebt den Neustart)">Einstellungen speichern</button>
+        <span id="ki-save-state" class="muted small"></span>
         <span id="ki-inference" class="muted small"></span>
       </div>
       <div class="ki-controls">
@@ -2895,7 +2900,7 @@ refresh();
 setInterval(refresh, 5000);
 
 // --- KI-Objekterkennung (YOLO11) — am Skriptende, damit select/api fertig sind
-const kiState = { timer: null, modelReady: false };
+const kiState = { timer: null, modelReady: false, lastCam: null, dirty: false };
 
 async function kiInit() {
   try {
@@ -3107,27 +3112,43 @@ async function kiRefresh() {
     }
     $("ki-start").disabled = st.running;
     $("ki-stop").disabled = !st.running;
-    // Nur im laufenden Betrieb vom Server überschreiben. Im Stop-Zustand
-    // ist das Feld eine Einstellung für den nächsten Start — der 5-Sekunden-
-    // Refresh würde die Checkbox sonst wegwischen (Mike 9.11.: "setzt sich
-    // ständig zurück"). Gleicher Bug wie beim Auslöser-Klassen-Feld, das
-    // ich damals mitgefing und hier vergass.
+    // 6.12. (Mikes Auftrag): gespeicherte Einstellungen PRO KAMERA laden.
+    // Z We Regeln, die jetzt gelten:
+    //  1) Beim KAMERAWECHSEL (erkennungs_session): Felder aus der Config
+    //     dieser Kamera befüllen — auch im Stop-Zustand, sonst zeigt das
+    //     Panel die Defaults statt dem, was für diese Kamera gilt.
+    //  2) Im LAUFENDEN Betrieb: vom Server überschreiben (dort gilt das
+    //     Gespeicherte gerade aktiv).
+    //  3) Im Stop-Zustand OHNE Wechsel: NICHT überschreiben — der Refresh
+    //     würde manuelle Änderungen wegwischen (Mike 9.11.: "setzt sich
+    //     ständig zurück").
+    const isCamSwitch = kiState.lastCam !== state.selected;
+    kiState.lastCam = state.selected;
+    const cfg = st.config || {};
+    const fromServer = st.running || isCamSwitch;
     const ar = $("ki-auto-record");
-    if (ar && st.running && st.config
-        && typeof st.config.auto_record === "boolean") {
-      ar.checked = st.config.auto_record;
+    if (ar && fromServer && typeof cfg.auto_record === "boolean") {
+      ar.checked = cfg.auto_record;
     }
     const pb = $("ki-post-buffer");
-    if (pb && st.running && st.config
-        && Number.isFinite(st.config.post_buffer_s)) {
-      pb.value = st.config.post_buffer_s;
+    if (pb && fromServer && Number.isFinite(cfg.post_buffer_s)) {
+      pb.value = cfg.post_buffer_s;
     }
     const tc = $("ki-trigger-classes");
-    // Nur im laufenden Betrieb vom Server überschreiben. Im Stop-Zustand
-    // ist das Feld eine Einstellung für den nächsten Start — das 5-Sekunden-
-    // Refresh würde manuelle Änderungen sonst wegwischen.
-    if (tc && st.running && st.config && Array.isArray(st.config.trigger_classes)) {
-      tc.value = st.config.trigger_classes.join(", ");
+    if (tc && fromServer && Array.isArray(cfg.trigger_classes)) {
+      tc.value = cfg.trigger_classes.join(", ");
+    }
+    // conf/cooldown/fps: gleiche Regel — bisher gab es da GAR keine
+    // Server-Übernahme, die Felder zeigten immer die HTML-Defaults.
+    if (fromServer && Number.isFinite(cfg.conf)) {
+      $("ki-conf").value = cfg.conf;
+    }
+    if (fromServer && Number.isFinite(cfg.cooldown_s)) {
+      $("ki-cool").value = cfg.cooldown_s;
+    }
+    if (fromServer && cfg.ki_fps !== null
+        && Number.isFinite(cfg.ki_fps)) {
+      $("ki-fps").value = cfg.ki_fps;
     }
     kiRenderTriggerChips();
     const count = $("ki-event-count");
@@ -3168,24 +3189,58 @@ if ($("ki-trigger-select")) $("ki-trigger-select").onchange = (ev) => {
   ev.target.value = "";   // zurücksetzen: dieselbe Klasse nochmal wählbar
 };
 
-if ($("ki-start")) $("ki-start").onclick = async () => {
+if ($("ki-save")) $("ki-save").onclick = async () => {
   if (!state.selected) return;
-  $("ki-start").disabled = true;
+  const say = $("ki-save-state");
   try {
     const tcRaw = ($("ki-trigger-classes").value || "").trim();
     const triggerClasses = tcRaw
       ? tcRaw.split(",").map(s => s.trim()).filter(Boolean)
       : null;
-    await api("POST", `/api/cameras/${state.selected}/ki/start`, {
+    const body = {
       conf: parseFloat($("ki-conf").value) || 0.4,
       cooldown_s: parseFloat($("ki-cool").value) || 5.0,
       auto_record: $("ki-auto-record").checked,
       post_buffer_s: parseFloat($("ki-post-buffer").value) || 10,
       trigger_classes: triggerClasses,
-      // KI-FPS (16.11.): 0/leer = null = altes Verhalten (volle Rate,
-      // jeder 5. Frame). Sonst Ziel-Framerate für den fps-Filter.
       ki_fps: parseFloat($("ki-fps").value) || null,
-    });
+    };
+    const r = await api("POST", `/api/cameras/${state.selected}/ki/config`, body);
+    kiState.dirty = false;
+    if (say) {
+      say.textContent = `✅ gespeichert für ${state.selected}`;
+      setTimeout(() => { say.textContent = ""; }, 3000);
+    }
+    // Keine Client-Nachpflege nötig: Overlay/Labels lesen alles vom
+    // Server (/ki/last), der zeichnet mit der frisch gespeicherten conf.
+  } catch (err) {
+    if (say) say.textContent = "❌ " + err.message;
+    alert("Speichern fehlgeschlagen: " + err.message);
+  }
+  kiRefresh();
+};
+
+if ($("ki-start")) $("ki-start").onclick = async () => {
+  if (!state.selected) return;
+  $("ki-start").disabled = true;
+  try {
+    // 6.12.: Einstellungen VOR dem Start persistieren — der Start-
+    // Button impliziert „genau SO soll diese Kamera laufen". Sonst
+    // landet conf/Cooldown/FPS wieder nur im RAM.
+    const tcRaw = ($("ki-trigger-classes").value || "").trim();
+    const triggerClasses = tcRaw
+      ? tcRaw.split(",").map(s => s.trim()).filter(Boolean)
+      : null;
+    const kiBody = {
+      conf: parseFloat($("ki-conf").value) || 0.4,
+      cooldown_s: parseFloat($("ki-cool").value) || 5.0,
+      auto_record: $("ki-auto-record").checked,
+      post_buffer_s: parseFloat($("ki-post-buffer").value) || 10,
+      trigger_classes: triggerClasses,
+      ki_fps: parseFloat($("ki-fps").value) || null,
+    };
+    await api("POST", `/api/cameras/${state.selected}/ki/config`, kiBody);
+    await api("POST", `/api/cameras/${state.selected}/ki/start`, kiBody);
     kiOverlayLoopStart();
   } catch (err) { alert("KI-Start fehlgeschlagen: " + err.message); }
   kiRefresh();

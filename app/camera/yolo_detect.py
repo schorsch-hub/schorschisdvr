@@ -308,26 +308,47 @@ class YoloManager:
             self.processes.pop(c, None)
         return len(tot)
 
-    def configure(self, cam_id: str, conf: float = 0.4,
-                  classes: Optional[List[str]] = None,
-                  cooldown_s: float = 5.0,
-                  auto_record: bool = False,
-                  trigger_classes: Optional[List[str]] = None,
-                  ki_fps: Optional[float] = None) -> dict:
-        cfg = {
-            "conf": float(conf),
-            "classes": list(classes) if classes else None,
-            "cooldown_s": float(cooldown_s),
-            "auto_record": bool(auto_record),
-            "trigger_classes": list(trigger_classes) if trigger_classes else None,
-            # Ziel-Framerate für den KI-Loop (16.11., Dauerbetrieb): ffmpeg
-            # liefert via fps-Filter nur noch so viele Frames — Dekodierung,
-            # Pipe-Traffic und Inferenzrate sinken VOR dem Loop. None/0 =
-            # jedes empfangene Frame inferieren (altes Verhalten).
-            "ki_fps": float(ki_fps) if ki_fps else None,
-        }
-        self.configs[cam_id] = cfg
+    def set_config(self, cam_id: str, **values) -> dict:
+        """KI-Config einer Kamera MERGEN (6.12., Mikes Auftrag).
+
+        NUR die übergebenen Keys überschreiben — der Rest bleibt.
+        Vorher (configure()) wurde die Config KOMPLETT ersetzt, jeder
+        nicht angegebene Wert flog auf den Default zurück. Genau das
+        passierte, wenn die UI nur ein Feld (z. B. conf) schickte.
+        None wird als „nicht gesetzt" respektiert (kein Reset).
+        """
+        cfg = self.configs.setdefault(cam_id, {
+            "conf": 0.4, "classes": None, "cooldown_s": 5.0,
+            "auto_record": False, "trigger_classes": None,
+            "ki_fps": None, "post_buffer_s": None,
+        })
+        for key in ("conf", "cooldown_s", "ki_fps", "post_buffer_s"):
+            if key in values and values[key] is not None:
+                try:
+                    cfg[key] = float(values[key])
+                except (TypeError, ValueError):
+                    pass  # ungültiger Wert: alten beibehalten
+        for key in ("classes", "trigger_classes"):
+            if key in values:
+                v = values[key]
+                cfg[key] = list(v) if isinstance(v, list) else None
+        if "auto_record" in values:
+            cfg["auto_record"] = bool(values["auto_record"])
+        # Laufenden Detektor direkt nachziehen: die Änderung soll OHNE
+        # Neustart der KI greifen (Mikes Erwartung an ein Panel).
+        det = self.detectors.get(cam_id)
+        if det is not None:
+            d = getattr(det, "cfg", None)
+            if isinstance(d, dict):
+                d["conf"] = cfg["conf"]
+                d["cooldown_s"] = cfg["cooldown_s"]
+                d["classes"] = cfg["classes"]
+                d["trigger_classes"] = cfg["trigger_classes"]
         return cfg
+
+    # Rückwärtskompatibler Alias (wird noch von /api/cameras/…/ki/start
+    # über den payload-Pfad benutzt; start() baut intern anders).
+    configure = set_config
 
     # --- Disk-Persistenz (19.11.) ---------------------------------------
     # JSONL: eine Zeile je Event, append-only. Lesen beim Start: die

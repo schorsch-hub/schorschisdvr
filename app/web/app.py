@@ -193,6 +193,24 @@ def camera_config(cam) -> dict:
         entry["view_width"] = int(cam.view_width)
     if cam.view_fps:
         entry["view_fps"] = float(cam.view_fps)
+    # KI-Panel-Einstellungen (6.12., Mikes Auftrag): pro Kamera
+    # persistieren — gleiche Lektion wie onvif_port/view_width: Feld muss
+    # WIEDER gespeichert werden, sonst verliert es sich beim nächsten
+    # save_config. None-Werte bleiben weg (Defaults, kompatibel).
+    if cam.ki_conf is not None:
+        entry["ki_conf"] = float(cam.ki_conf)
+    if cam.ki_classes is not None:
+        entry["ki_classes"] = list(cam.ki_classes)
+    if cam.ki_cooldown_s is not None:
+        entry["ki_cooldown_s"] = float(cam.ki_cooldown_s)
+    if cam.ki_auto_record is not None:
+        entry["ki_auto_record"] = bool(cam.ki_auto_record)
+    if cam.ki_trigger_classes is not None:
+        entry["ki_trigger_classes"] = list(cam.ki_trigger_classes)
+    if cam.ki_fps is not None:
+        entry["ki_fps"] = float(cam.ki_fps)
+    if cam.ki_post_buffer_s is not None:
+        entry["ki_post_buffer_s"] = float(cam.ki_post_buffer_s)
     return entry
 
 
@@ -331,7 +349,30 @@ async def lifespan(app: FastAPI):
                            view_width=entry.get("view_width"),
                            view_fps=entry.get("view_fps"),
                            onvif_port=entry.get("onvif_port"),
-                           background_stream_url=entry.get("background_stream_url"))
+                           background_stream_url=entry.get("background_stream_url"),
+                           ki_conf=entry.get("ki_conf"),
+                           ki_classes=entry.get("ki_classes"),
+                           ki_cooldown_s=entry.get("ki_cooldown_s"),
+                           ki_auto_record=entry.get("ki_auto_record"),
+                           ki_trigger_classes=entry.get("ki_trigger_classes"),
+                           ki_fps=entry.get("ki_fps"),
+                           ki_post_buffer_s=entry.get("ki_post_buffer_s"))
+        # 6.12. (Mikes Auftrag): persistierte KI-Einstellungen in den
+        # YoloManager heben — sonst zeigt das Panel nach einem Neustart
+        # Defaults, obwohl die Config was anderes sagt.
+        if any(k in entry for k in
+               ("ki_conf", "ki_classes", "ki_cooldown_s", "ki_auto_record",
+                "ki_trigger_classes", "ki_fps", "ki_post_buffer_s")):
+            yolo_mgr.set_config(
+                entry["id"],
+                conf=entry.get("ki_conf"),
+                classes=entry.get("ki_classes"),
+                cooldown_s=entry.get("ki_cooldown_s"),
+                auto_record=entry.get("ki_auto_record"),
+                trigger_classes=entry.get("ki_trigger_classes"),
+                ki_fps=entry.get("ki_fps"),
+                post_buffer_s=entry.get("ki_post_buffer_s"),
+            )
         logger.info("Kamera geladen: %s (enabled=%s)",
                     entry.get("name", entry["id"]),
                     bool(entry.get("enabled", True)))
@@ -430,6 +471,23 @@ async def index():
 @app.get("/api/health")
 async def health():
     return {"status": "ok", "cameras": len(manager.cameras), "time": time.time()}
+
+def ki_config_dict(cfg: dict) -> dict:
+    """KI-Config für die UI/API (6.12.): nur gesetzte Felder.
+
+    ki_fps fehlte vorher im Status — die UI konnte also nicht zeigen,
+    was eingestellt war. Jetzt vollständig.
+    """
+    return {
+        "conf": cfg.get("conf"),
+        "classes": cfg.get("classes"),
+        "cooldown_s": cfg.get("cooldown_s"),
+        "auto_record": cfg.get("auto_record", False),
+        "post_buffer_s": cfg.get("post_buffer_s"),
+        "trigger_classes": cfg.get("trigger_classes"),
+        "ki_fps": cfg.get("ki_fps"),
+    }
+
 
 def _app_version() -> str:
     """Git-Short-Hash der laufenden App.
@@ -2690,6 +2748,40 @@ async def ki_classes():
     return {"classes": COCO_CLASSES}
 
 
+@app.post("/api/cameras/{cam_id}/ki/config")
+async def ki_config(cam_id: str, payload: Optional[dict] = None):
+    """KI-Einstellungen einer Kamera speichern (6.12., Mikes Auftrag).
+
+    Pro Kamera persistiert (config.json) UND im laufenden Detektor
+    nachgezogen — eine Änderung im Panel gilt sofort und überlebt den
+    Neustart. Vorher gab es keinen Weg: Einstellungen lebten nur im
+    RAM von YoloManager und waren beim nächsten Start weg.
+
+    Teil-Payloads ok: nur die geschickten Felder ändern sich.
+    """
+    cam = manager.get_camera(cam_id)
+    if not cam:
+        raise HTTPException(404, "Kamera nicht gefunden")
+    payload = payload or {}
+    known = ("conf", "classes", "cooldown_s", "auto_record",
+             "trigger_classes", "ki_fps", "post_buffer_s")
+    unknown = sorted(set(payload) - set(known))
+    if unknown:
+        raise HTTPException(400, f"Unbekannte Felder: {', '.join(unknown)}")
+    # 1) YoloManager (RAM + laufender Detektor)
+    yolo_mgr.set_config(cam_id, **payload)
+    # 2) Kamera-Felder (→ config.json)
+    for key in known:
+        if key not in payload:
+            continue
+        v = payload[key]
+        setattr(cam, "ki_" + key, v)
+    # 3) Persistieren
+    save_config([camera_config(c) for c in manager.list_cameras()])
+    return {"ok": True, "saved": sorted(payload.keys()),
+            "config": ki_config_dict(yolo_mgr.configs.get(cam_id, {}))}
+
+
 @app.post("/api/cameras/{cam_id}/ki/start")
 async def ki_start(cam_id: str, payload: Optional[dict] = None):
     cam = manager.get_camera(cam_id)
@@ -2755,14 +2847,7 @@ async def ki_cam_status(cam_id: str):
         "id": cam_id,
         "running": yolo_mgr.is_running(cam_id),
         "event_count": yolo_mgr.event_count(cam_id),
-        "config": {
-            "conf": cfg.get("conf"),
-            "classes": cfg.get("classes"),
-            "cooldown_s": cfg.get("cooldown_s"),
-            "auto_record": cfg.get("auto_record", False),
-            "post_buffer_s": cfg.get("post_buffer_s"),
-            "trigger_classes": cfg.get("trigger_classes"),
-        },
+        "config": ki_config_dict(cfg),
     }
 
 
