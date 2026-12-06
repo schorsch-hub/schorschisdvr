@@ -1828,27 +1828,28 @@ install/uninstall geschrieben. PUSH passiert erst, wenn alle Punkte grün sind._
       Wenn das Repo Screenshots zeigen soll: 2-3 neutrale UI-Shots neu
       schießen (Testbild-Kameras, ohne echte Kamera-Namen/IPs) nach
       `docs/screenshots/`.
-- [ ] **Commit-Historie: 233 Dev-Commits mit deutschen Debug-Nachrichten
-      sind public — und enthalten in der Historie die echten Werte**
-      (`.61`-Username, GLY-Seriennummer, LAN-IPs, VPN-IP, Tunnel-Domains).
-      Der aktuelle Baum ist sauber, aber `git log`/Alt-Commits bleiben
-      lesbar. Optionen:
-      a) **Frisches Public-Repo** mit clean Initial-Commit (Dev-Historie
-         bleibt privat im Homelab-Repo) — saubere Lösung, kostet ein
-         Repo-Umschreiben + Link-Updates (README, docs).
-      b) Historie behalten (0 Forks/Stars → praktisch niemand hat den
-         Alt-Stand gecacht; GitHub-Suchindex + ggf. eigene Cache-/Clones
-         bleiben trotzdem).
-      → **Mikes Entscheidung.** Empfehlung: (a), weil echte Geräte-Daten
-      (Serial + Camera-User) in der Historie sitzen.
+- [x] **Commit-Historie — ✅ sauber gelöst (6.12., Mikes Wahl „a“):**
+      Das alte Public-Repo (233 Dev-Commits, echte Werte in der Historie)
+      wurde **gelöscht**. Neues Public-Repo `schorsch-hub/schorschisdvr`
+      mit **genau 1 clean Initial-Commit** (`54a0159`, Autor
+      `schorsch-hub <…+schorsch-hub@users.noreply.github.com>`), Baum
+      identisch zum bereinigten Stand (tree-nachweisbar). Die 236
+      Dev-Commits bleiben **privat** im Homelab-Repo auf Branch
+      `dev-full-history` (Stand `0f038b1`). Repo-URL unverändert →
+      keine Link-Updates. Deploy-Key `gartenpc-deploy` im neuen Repo
+      neu registriert, Garten-PC auf `54a0159` umgezogen (Code-Tree
+      funktional identisch → kein Rebuild), Container healthy.
 
 ### 🟢 Der Push
 
-- [x] GitHub-Repo public existiert (`schorsch-hub/schorschisdvr`), Push
-      via Remote `github` (SSH, Host-Key `~/.ssh/id_ed25519_github`;
-      **Remote heißt `github`, nicht `origin`**).
+- [x] GitHub-Repo public existiert (`schorsch-hub/schorschisdvr`, id
+      1485224908, 1 Commit), Push via Remote `github` (SSH,
+      Host-Key `~/.ssh/id_ed25519_github`; **Remote heißt `github`,
+      nicht `origin`**).
 - [x] `API.md` als Doku-Verweis im README (ist schon da).
 - [ ] Optional: GitHub-Actions Smoke-Test (docker compose build + health).
+- [ ] Optional: neutrale UI-Screenshots (ohne echte Kameranamen/IPs) für
+      README/`docs/screenshots/` — `shots/` bleibt privat.
 
 ### Abgrenzung
 
