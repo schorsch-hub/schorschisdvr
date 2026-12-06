@@ -1,0 +1,62 @@
+name: Smoke-Test
+
+# Wofür dieser Workflow ist: bei jedem Push/PR beweisen, dass das Image
+# baut, der Container startet und die App ihren Health-Endpoint bedient —
+# ohne echte Kameras (der Runner hat keine).
+#
+# Bewusst KEINE Ports gemappt: der Container läuft im Host-Netz (WebRTC-
+# Option A, siehe standalone/docker-compose.yml). Prüfung daher über den
+# In-Container-Health, nicht über den Runner-Host.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Daten-Grundgerüst: config.json muss als DATEI existieren, sonst
+      # legt Docker den Bind-Mount-Source als Verzeichnis an und die App
+      # kann nie speichern (30.11.-Lektion, steht auch im Compose).
+      - name: Test-Daten anlegen
+        run: |
+          mkdir -p "${{ runner.temp }}/dvr-data"/{recordings,creds,models,mediamtx,testsrc}
+          touch "${{ runner.temp }}/dvr-data/config.json"
+
+      - name: Image bauen + Container starten
+        working-directory: standalone
+        run: |
+          DVR_DATA_DIR="${{ runner.temp }}/dvr-data" \
+            docker compose up -d --build --wait
+
+      # Der Container heißt im Compose "dvr" (Service) / "schorschisdvr"
+      # (container_name). --wait nutzt den Healthcheck; falls der doch
+      # länger braucht, hier ein zweiter, direkter Poll mit Zeitbudget.
+      - name: Health-Endpoint im Container prüfen
+        working-directory: standalone
+        run: |
+          for i in $(seq 1 12); do
+            if docker compose exec -T dvr \
+                python -c "import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:8091/api/health',timeout=5); sys.exit(0 if r.status==200 else 1)" 2>/dev/null; then
+              echo "✅ Health OK nach $((i*5))s"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "❌ Health-Endpoint antwortet nicht"
+          exit 1
+
+      - name: Logs bei Fehler
+        if: failure()
+        working-directory: standalone
+        run: docker compose logs --tail 50
+
+      - name: Container stoppen
+        if: always()
+        working-directory: standalone
+        run: docker compose down -v
