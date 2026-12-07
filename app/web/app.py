@@ -2724,6 +2724,284 @@ async def storage_event_unlock(cam_id: str, event_id: str):
     return {"ok": True, "locked": False}
 
 
+# ------------------------------------------------------------------
+# Config-Export/Backup (7.12., Mikes Auftrag)
+# ------------------------------------------------------------------
+# Export: alles, was eine Box wiederaufsetzt — config.json (inkl.
+# KI-Pro-Kamera-Einstellungen), Credential-Dateien, Speicher-Policy,
+# mediamtx.yml. Import: validieren, aktuelle Konfiguration vor dem
+# Überschreiben als Auto-Backup sichern, Import anwenden, Service
+# neu starten (stop_all → Config neu laden → Autostart).
+
+CONFIG_BACKUP_DIR = CONFIG_PATH.parent / "config-backups"
+
+
+def _config_backup_filename(ts: str) -> str:
+    # ts ist lokal (TZ-Env gesetzt) — der lesbare Stempel steht im Namen.
+    # Suffix .json: das Auto-Backup ist KEIN nacktes config.json-Snapshot
+    # mehr, sondern ein KOMPLETTES, re-importierbares Export-Paket
+    # (config + creds + policy + mediamtx). Damit ist es ein echter
+    # Restore-Punkt für ALLES, was ein Import überschreibt/entfernt.
+    return f"dvr-backup-auto-{ts.replace(':', '')}.json"
+
+
+def _collect_export(scrub: bool = False) -> dict:
+    """Export-Paket bauen. scrub=True redigiert alle Credentials
+    (Passwörter/Token in URLs + Credential-Datei-Inhalte) — zum
+    Weitergeben, nicht zum Zurückspielen."""
+    import base64
+    import datetime as _dt
+
+    cam_entries = load_config()
+    creds_files: list = []
+    if not scrub:
+        if CREDS_DIR.exists():
+            for f in sorted(CREDS_DIR.iterdir()):
+                if f.is_file():
+                    try:
+                        creds_files.append({
+                            "name": f.name,
+                            "content": base64.b64encode(
+                                f.read_bytes()).decode("ascii"),
+                        })
+                    except OSError:
+                        pass
+    policy = None
+    try:
+        p = storage_mgr.root / "storage-policy.json"
+        if p.exists():
+            policy = json.loads(p.read_text(encoding="utf-8"))
+    except Exception as exc:
+        logger.warning("Export: Policy nicht lesbar: %s", exc)
+
+    # mediamtx.yml: im Container /app/mediamtx.yml (Copy im Image).
+    # Existiert sie nur außerhalb (Test), bleibt der Eintrag null.
+    mediamtx_yml = None
+    _m = BASE_DIR.parent / "mediamtx.yml" if (BASE_DIR.parent / "mediamtx.yml").exists() \
+        else BASE_DIR / "mediamtx.yml"
+    if _m.exists():
+        mediamtx_yml = _m.read_text(encoding="utf-8")
+
+    if scrub:
+        for entry in cam_entries:
+            url = str(entry.get("rtsp_url", "") or "")
+            import re as _re
+            url = _re.sub(r"password=([^&\s]+)", "password=***", url)
+            url = _re.sub(r":([^:/@]+)@", ":***@", url)
+            entry["rtsp_url"] = url
+            if entry.get("background_stream_url"):
+                entry["background_stream_url"] = "***"
+    return {
+        "format": "schorschisdvr-config/v1",
+        "exported_at": _dt.datetime.now().astimezone().isoformat(),
+        "scrubbed": scrub,
+        "cameras": cam_entries,
+        "creds_files": creds_files,
+        "storage_policy": policy,
+        "mediamtx_yml": mediamtx_yml,
+    }
+
+
+@app.get("/api/config/export")
+async def config_export(scrub: bool = False):
+    """Export als JSON-Datei-Download.
+
+    ?scrub=true → Credentials redigiert (zum Weitergeben/Teilen).
+    Standard: vollständiges Backup inklusive Credential-Dateien.
+    """
+    import datetime as _dt
+    pkg = await asyncio.to_thread(_collect_export, scrub)
+    stamp = _dt.datetime.now().strftime("%Y-%m-%d_%H%M%S")
+    name = f"schorschisdvr-config-{stamp}.json"
+    return Response(
+        content=json.dumps(pkg, indent=2, ensure_ascii=False),
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+def _apply_imported(pkg: dict) -> dict:
+    """Import-Paket anwenden (blockiert — im Thread laufen lassen).
+
+    Reihenfolge: Validierung → Auto-Backup der AKTUELLEN config.json →
+    config.json schreiben → Credential-Dateien → Storage-Policy →
+    mediamtx.yml (nur auf dem Host, im Container ist die Copy im
+    Image die ehrliche Quelle — siehe unten).
+    """
+    import base64
+    import datetime as _dt
+
+    if not isinstance(pkg, dict) or pkg.get("format") != "schorschisdvr-config/v1":
+        raise ValueError("Kein SchorschisDVR-Config-Paket (format fehlt/falsch)")
+    cams = pkg.get("cameras")
+    if not isinstance(cams, list) or not cams:
+        raise ValueError("Paket enthält keine Kameras")
+    for c in cams:
+        if not isinstance(c, dict) or not c.get("id") or not c.get("rtsp_url"):
+            raise ValueError(f"Kamera-Eintrag ungültig: {c!r}")
+
+    # VOR-VALIDIERUNG (7.12., evil.json-Test-Fund): das gesamte Paket muss
+    # vor dem ALLERERSTEN Schreiben geprüft sein — sonst kann ein abgelehnter
+    # Import trotzdem die config.json verändert haben (Teil-Auftrag).
+    # Credential-Namen hier schon validieren:
+    new_creds = pkg.get("creds_files") or []
+    if isinstance(new_creds, list):
+        for cf in new_creds:
+            if not isinstance(cf, dict):
+                raise ValueError("Cred-Datei-Eintrag muss Objekt sein")
+            name = str(cf.get("name", "") or "").strip()
+            # Keine Pfad-Komponenten, kein leeres/.., kein NUL. Dotfiles
+            # sind LEGITIM (.okam55.env, .glynav.env — beide echte
+            # Cred-Dateien im Live-Betrieb). Nur der bare Name "."/".."
+            # und Pfad-Trenner sind verboten.
+            if not name or "/" in name or "\\" in name or "\x00" in name \
+                    or name in (".", ".."):
+                raise ValueError(f"Ungültiger Credential-Dateiname: {name!r}")
+    if "creds_files" in pkg and not isinstance(new_creds, list):
+        raise ValueError("creds_files muss eine Liste sein")
+
+    CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+
+    # Auto-Backup VOR dem Überschreiben — ein KOMPLETTES Export-Paket
+    # (config + Credential-Dateien + Speicher-Policy + mediamtx), NICHT
+    # nur config.json. Wichtig, weil der Import Credential-Dateien, die
+    # im Paket nicht mehr vorkommen, ENTFERNT: ohne diese Dateien im
+    # Backup gäbe es für sie keinen Restore-Punkt. Das Auto-Backup ist
+    # damit selbst wieder importierbar (derselbe Format-Vertrag).
+    ts = _dt.datetime.now().strftime("%Y-%m-%d_%H%M%S")
+    if CONFIG_PATH.exists():
+        try:
+            backup_path = CONFIG_BACKUP_DIR / _config_backup_filename(ts)
+            CONFIG_BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+            full = _collect_export(scrub=False)
+            full["auto_backup"] = True
+            full["auto_backup_note"] = (
+                "Automatisch vor dem Restore angelegt — selbst "
+                "re-importierbar (gleicher Format-Vertrag).")
+            backup_path.write_text(
+                json.dumps(full, indent=2, ensure_ascii=False),
+                encoding="utf-8")
+        except OSError as exc:
+            raise RuntimeError(f"Auto-Backup vor dem Import gescheitert: {exc}")
+
+    # config.json: exakt das Format, das save_config() schreibt.
+    save_config(cams)
+
+    # Credential-Dateien: das Paket ist die WAHRHEIT für CREDS_DIR —
+    # alles Schreiben aus dem Paket, alles Benannte wird entfernt.
+    # (Kameras, die im Paket nicht mehr vorkommen, dürfen keine
+    # Credentials mehr zurücklassen.) Namen sind oben VOR-validiert.
+    written_creds = 0
+    if new_creds:
+        CREDS_DIR.mkdir(parents=True, exist_ok=True)
+        new_names = set()
+        for cf in new_creds:
+            name = str(cf.get("name", "") or "").strip()
+            data = base64.b64decode(cf.get("content", ""), validate=False)
+            (CREDS_DIR / name).write_bytes(data)
+            try:
+                os.chmod(CREDS_DIR / name, 0o600)
+            except OSError:
+                pass
+            new_names.add(name)
+            written_creds += 1
+        for f in CREDS_DIR.iterdir():
+            if f.is_file() and f.name not in new_names:
+                f.unlink()
+
+    # Storage-Policy
+    pol = pkg.get("storage_policy")
+    policy_restored = False
+    if isinstance(pol, dict):
+        p = storage_mgr.root / "storage-policy.json"
+        storage_mgr.root.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(pol, indent=2, ensure_ascii=False),
+                     encoding="utf-8")
+        policy_restored = True
+
+    # mediamtx.yml: im Container ist /app/mediamtx.yml die COPY im
+    # Image — ein Schreiben darin landet im Writable-Layer und ist
+    # beim nächsten Container-Recreate weg (stiller Verlust). Auf dem
+    # Host (Dev-Layout) ist BASE_DIR.parent/mediamtx.yml die echte
+    # Quelldatei — die darf updated werden.
+    mediamtx_restored = False
+    yml = pkg.get("mediamtx_yml")
+    in_container = Path("/.dockerenv").exists()
+    if isinstance(yml, str) and yml.strip() and not in_container:
+        target = BASE_DIR.parent / "mediamtx.yml"
+        if target.exists() and os.access(target.parent, os.W_OK):
+            tmp = target.with_suffix(".yml.tmp")
+            tmp.write_text(yml, encoding="utf-8")
+            try:
+                tmp.replace(target)
+                mediamtx_restored = True
+            except OSError:
+                try: tmp.unlink()
+                except OSError: pass
+
+    return {"cameras": len(cams),
+            "creds_files": written_creds,
+            "storage_policy": policy_restored,
+            "mediamtx_yml": mediamtx_restored,
+            "note": ("mediamtx.yml: im Container bleibt die Image-Copy "
+                     "(Restore nur auf Host-Level wirksam)") if in_container else None}
+
+
+@app.post("/api/config/import")
+async def config_import(request: Request):
+    """Config-Paket importieren (RESTORE aus dem Export).
+
+    Body: JSON-Export (vom Export-Endpoint, NICHT der redigierte).
+    Der App-Prozess wird danach sauber neu gestartet: alle Manager
+    stoppen (MJPEG/HLS/KI/Motion/Recorder/Audio — inkl. ffmpeg-Kinder),
+    dann Exit → Prozess-Manager zieht auf:
+      * Standalone-Container: Entry-point wartet auf uvicorn, beendet
+        sich → `restart: unless-stopped` startet den Container neu.
+      * Host-Dev (start.sh): start.sh killt neu / Supervisor delegiert.
+    Ein frischer Prozess liest die neue Konfiguration vollständig —
+    das ist der einzige ehrliche Weg, das Paket in ALLE Manager zu
+    kriegen (Camera/Yolo/Motion/Recorder/Storage/Reachability).
+    """
+    import datetime as _dt
+    try:
+        pkg = await request.json()
+    except Exception:
+        raise HTTPException(400, "Body muss JSON sein")
+    if not isinstance(pkg, dict):
+        raise HTTPException(400, "Body muss ein JSON-Objekt sein")
+    if pkg.get("scrubbed"):
+        raise HTTPException(400, "Paket ist redigiert (scrub) — kein Restore")
+    try:
+        result = await asyncio.to_thread(_apply_imported, pkg)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(500, str(exc))
+
+    logger.info("Config-Import angewendet: %s — Neustart in 2s", result)
+
+    async def _restart_clean():
+        # 2s Puffer, damit die HTTP-Antwort verlässlich rausgeht.
+        await asyncio.sleep(2)
+        logger.info("Config-Import: sauberes Stoppen aller Manager…")
+        # Watchdogs + Streams + KI + Motion + Recorder + Audio beenden —
+        # wichtig: MJPEG/HLS-ffmpeg-Kinder erst hier killen, sonst
+        # überleben sie den Prozess-Exit und halten die Kamera-Streams
+        # am Leben (alte Instanz neben der neuen).
+        for stopper in (yolo_mgr.stop_all, audio_mgr.stop_all,
+                        motion.stop_all, recorder.stop_all,
+                        manager.stop_all):
+            try:
+                await stopper()
+            except Exception as exc:
+                logger.warning("Import-Neustart: %s", exc)
+        logger.info("Config-Import: App-Prozess beendet (Exit 0)")
+        os._exit(0)
+
+    asyncio.create_task(_restart_clean())
+    return {"ok": True, **result, "restarting": True,
+            "at": _dt.datetime.now().isoformat()}
+
+
 # ------------------------------------------------------------------ KI
 # Objekterkennung (YOLO11 via onnxruntime)
 # ------------------------------------------------------------------

@@ -485,6 +485,27 @@
       <div id="st-events-list" class="storage-events">
         <p class="muted">Lade…</p>
       </div>
+
+      <h3>Backup &amp; Restore <span class="badge muted">Config-Export</span></h3>
+      <p class="muted small">
+        Exportiert ALLES, was eine Box wiederaufsetzt: Kamera-Liste (inkl.
+        KI-Einstellungen pro Kamera), Credential-Dateien, Speicher-Policy,
+        MediaMTX-Config. Restore setzt die Import-Konfiguration ein und
+        startet die App neu.
+      </p>
+      <div class="storage-actions">
+        <button id="cfg-export">⬇ Export (Backup) laden</button>
+        <button id="cfg-export-scrub" title="Ohne Passwörter/Token — zum Weitergeben, z. B. an Schorsch fürs Debuggen">⬇ Export redigiert (ohne Secrets)</button>
+        <label class="muted small" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+          ⬆ Restore… <input type="file" id="cfg-import-file" accept="application/json,.json" style="display:none">
+        </label>
+      </div>
+      <div id="cfg-import-preview" class="storage-actions" style="display:none"></div>
+      <p class="muted small">
+        Vor jedem Restore wird die aktuelle config.json automatisch nach
+        <code>config-backups/</code> gesichert. Ein redigierter Export kann
+        NICHT zurückgespielt werden (die App lehnt ihn ab).
+      </p>
     </div>
   </section>
 </main>
@@ -2827,6 +2848,71 @@ $("st-clean-now").onclick = async () => {
     alert(`Fertig: ${r.removed} Events gelöscht, ${r.freed_gb} GB frei geworden.`);
     stRefresh();
   } catch (err) { alert("Aufräumen fehlgeschlagen: " + err.message); }
+};
+
+// --- Backup & Restore (7.12.) -----------------------------------------
+// Export: GET-Endpoint liefert Datei (Content-Disposition attachment) —
+// einfache Links reichen, kein fetch nötig.
+if ($("cfg-export")) {
+  $("cfg-export").onclick = () => {
+    const a = document.createElement("a");
+    a.href = "/api/config/export"; a.download = "";
+    document.body.appendChild(a); a.click(); a.remove();
+  };
+}
+if ($("cfg-export-scrub")) {
+  $("cfg-export-scrub").onclick = () => {
+    const a = document.createElement("a");
+    a.href = "/api/config/export?scrub=true"; a.download = "";
+    document.body.appendChild(a); a.click(); a.remove();
+  };
+}
+const _importFile = $("cfg-import-file");
+const _importPreview = $("cfg-import-preview");
+if (_importFile) _importFile.onchange = async () => {
+  const f = _importFile.files[0];
+  _importPreview.innerHTML = "";
+  if (!f) return;
+  let pkg;
+  try {
+    pkg = JSON.parse(await f.text());
+  } catch (err) {
+    _importPreview.innerHTML = `<span style="color:#d66">Ungültiges JSON: ${err.message}</span>`;
+    return;
+  }
+  if (pkg.format !== "schorschisdvr-config/v1") {
+    _importPreview.innerHTML = `<span style="color:#d66">Kein SchorschisDVR-Config-Paket (format: ${pkg.format || "—"})</span>`;
+    return;
+  }
+  const cams = pkg.cameras || [];
+  const names = cams.map(c => c.name || c.id).join(", ");
+  const scrubWarn = pkg.scrubbed
+    ? `<br><span style="color:#d66">⚠️ Paket ist REDIGIERT — Credentials fehlen, Restore ist nicht sinnvoll.</span>`
+    : "";
+  _importPreview.innerHTML = `
+    <span>Kamera: <b>${cams.length}</b> — ${names}</span> |
+    <span>Cred-Dateien: <b>${(pkg.creds_files || []).length}</b></span> |
+    <span>Export: <b>${(pkg.exported_at || "").replace("T", " ").slice(0, 16)}</b></span>
+    ${scrubWarn}
+    <br><button id="cfg-import-go">✅ Restore durchführen (App-Neustart!)</button>
+    <button id="cfg-import-abort" class="muted">Abbrechen</button>`;
+  $("cfg-import-abort").onclick = () => { _importPreview.innerHTML = ""; _importFile.value = ""; };
+  $("cfg-import-go").onclick = async () => {
+    if (!confirm("Restore durchführen?\n\nDie aktuelle Konfiguration wird automatisch gesichert (config-backups/),\ndann ersetzt und die APP WIRD NEU GESTARTET. Alle Streams fallen kurz weg.")) return;
+    try {
+      const r = await api("POST", "/api/config/import", pkg);
+      _importPreview.innerHTML = `<span style="color:#6a6">✅ Import OK (${r.cameras} Kameras, ${r.creds_files} Cred-Dateien) — App startet neu…</span>`;
+      // Warten bis die App zurück ist (max. ~90s), dann UI neu laden.
+      for (let i = 0; i < 45; i++) {
+        await new Promise(r => setTimeout(r, 2000));
+        try { await fetch("/api/health", { cache: "no-store" }); break; } catch (e) { /* noch weg */ }
+      }
+      location.reload();
+    } catch (err) {
+      alert("Restore fehlgeschlagen: " + err.message);
+      _importPreview.innerHTML = "";
+    }
+  };
 };
 
 // Initial + Refresh im Panel-Zyklus
