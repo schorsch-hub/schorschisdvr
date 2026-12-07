@@ -18,6 +18,11 @@ Kamera-Leiste mit Stream-Zuständen, KI-Panel mit Konfidenz, Klassen und Auslös
 
 ![KI-Panel](docs/screenshots/ki-panel.png)
 
+KI-Einstellungen pro Kamera (Confidence/FPS/Auslöser) — gespeichertes Beispiel, das Panel
+lädt beim Kamerawechsel die Config der jeweiligen Kamera:
+
+![KI-Panel pro Kamera](docs/ki-persist-home.png)
+
 ---
 
 ## Was kann es?
@@ -27,12 +32,13 @@ Kamera-Leiste mit Stream-Zuständen, KI-Panel mit Konfidenz, Klassen und Auslös
 | **Kameras** | RTSP (TCP/UDP), ONVIF-Autodiscovery (Scan → Identifikation → Stream-URL), Token-basierte URIs mit Auto-Refresh, Credentials pro Kamera (Datei, `chmod 600`) |
 | **Streaming** | MJPEG-Relay (Ansicht) + HLS (VHS, zeitversetzt), Idle-Freigabe: unbeobachtete Streams geben die Kamera automatisch frei |
 | **Motion** | Bildvergleich pro Kamera, Konfiguration (Schwelle, Bereiche), Snapshot-Events |
-| **KI (YOLO)** | 80 COCO-Klassen (Person, Auto, Hund …), Live-Overlay auf dem Kamerabild, konfigurierbare Confidence/Cooldown/FPS, Alarm-Aufnahmen (Pre/Post-Buffer), Auslöser-Klassen, parallele Slots mit CPU-Budget |
+| **KI (YOLO)** | 80 COCO-Klassen (Person, Auto, Hund …), Live-Overlay auf dem Kamerabild, konfigurierbare Confidence/Cooldown/FPS/Auslöser-Klassen **pro Kamera** (persistiert in config.json, überlebt Neustart), Alarm-Aufnahmen (Pre/Post-Buffer), parallele Slots mit CPU-Budget |
 | **Aufnahme** | Rolling-Recording (Buffer, rotierend) + Event-Trigger (Pre/Post), Merged-Clips, Download |
 | **Timeline** | Tägliche Slot-Ansicht, Clips navigieren, Zeitorf-Export |
 | **Zonen** | Polygon-Zonen pro Kamera, Zonen-basierte Auswertung |
 | **Speicher** | Speicherverwaltung mit Policy (Retention), Storage-Übersicht, Cleanup |
 | **Regeln** | Ereignis-Regeln (z. B. Zeitfenster, Kamera-Kopplung) |
+| **Backup** | Kompletter Config-Export (Kameras inkl. KI-Einstellungen, Credentials, Policy, MediaMTX) + redigierter Export ohne Secrets; Restore mit Auto-Backup und App-Neustart (UI: „Backup & Restore" im Speicher-Panel) |
 | **PTZ** | ONVIF-PTZ (Preset, Bewegung, Zoom) — inkl. Special-Cases wie GLY/NAV |
 | **Bild** | ONVIF-Imaging: Helligkeit/Kontrast/Sättigung/Gamma live justierbar |
 | **Ton** | RTSP-Audio (AAC) per WebSocket-Relay, Live-Waveform |
@@ -156,7 +162,8 @@ RELEASE-NOTES.md # Versionsstände und Änderungen
 
 ## Datensicherheit & Design-Notizen
 
-- **Credentials** liegen in `<data>/creds/<cam_id>.env` (`USER=`/`PW=`, `chmod 600`) — nie im Git-Repo, nie in `config.json`, nie im Log (nur der Dateiname + User).
+- **Credentials** liegen in `<data>/creds/<cam_id>.env` (`USER=`/`PW=`, `chmod 600`) — nie im Git-Repo, nie im Log (nur der Dateiname + User). *Ausnahme (dokumentiert):* zwei Kameras (`.59`, Tapo `.66`) nutzen weiterhin inline-URL-Credentials in der config.json — funktional, aber Klartext; der Zielpfad ist die `cred_file` wie bei den anderen (siehe ROADMAP).
+- **Config-Export/Backup:** der vollständige Export enthält alle Credentials — er gehört wie ein Schlüsselbund behandelt. Für das Weitergeben (Debugging, Tickets) gibt es den **redigierten Export** (`?scrub=true`): Passwörter/Token werden ersetzt, Credential-Dateien weggelassen; Restore lehnt ein solches Paket ab.
 - **Token-basierte Stream-URIs** (z. B. GLY/NAV) werden vor jedem ffmpeg-Start per ONVIF `GetStreamUri` erneuert.
 - **Idle-Freigabe:** ein MJPEG-/HLS-Stream ohne Client wird nach ~60 s beendet, um die begrenzten RTSP-Sessions der Kamera freizugeben — der Stream startet beim nächsten Client automatisch neu.
 - **Daten überleben Deploy:** Code lebt im Image, Daten in Bind-Mounts. Ein Update ist damit `git pull` + `docker compose up -d --build`; die Konfiguration (`config.json`), Credentials und Aufnahmen bleiben liegen.

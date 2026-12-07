@@ -36,6 +36,7 @@ GROUPS = [
     ("PTZ",                    ["/ptz"]),
     ("ONVIF / Discovery",      ["/onvif", "/discover"]),
     ("Speicherverwaltung",     ["/storage"]),
+    ("Config & Backup",        ["/config/(export|import)"]),
     ("App-Log",                ["/log"]),
 
 ]

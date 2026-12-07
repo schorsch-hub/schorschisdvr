@@ -1,10 +1,10 @@
 # SchorschisDVR — REST-API
 
-> **Version:** 0.1.0 · **Generiert:** 2026-11-24 01:36 UTC  
-> **Grundlage:** Live-OpenAPI-Schema von `http://10.0.0.116:8091/openapi.json` (78 Endpoints, automatisch von FastAPI).  
-> **Neu generieren:** `python3 standalone/gen_api_docs.py --base-url http://10.0.0.116:8091 --out API.md` — die Doku driftet nie vom Code ab, weil sie aus dem Schema gebaut wird.
+> **Version:** 0.1.0 · **Generiert:** 2026-12-07 01:24 UTC  
+> **Grundlage:** Live-OpenAPI-Schema von `http://127.0.0.1:8091/openapi.json` (78 Endpoints, automatisch von FastAPI).  
+> **Neu generieren:** `python3 standalone/gen_api_docs.py --base-url http://127.0.0.1:8091 --out API.md` — die Doku driftet nie vom Code ab, weil sie aus dem Schema gebaut wird.
 
-**Base-URL:** `http://10.0.0.116:8091`  
+**Base-URL:** `http://127.0.0.1:8091`  
 **Authentifizierung:** keine (LAN-Verbund, Port 8091 nicht an den Internet geroutet).  
 **Format:** JSON (außer ausdrücklich angegeben: `text/plain`, `image/jpeg`, `video/mp2t`, `.m3u8`). Fehler: HTTP-Status + `{"detail": "..."}`.
 
@@ -17,7 +17,7 @@
 
 ## Beispielflüsse (curl)
 
-BASE=http://10.0.0.116:8091
+BASE=http://127.0.0.1:8091
 
 ```bash
 # Status & Kameras
@@ -72,6 +72,10 @@ SPA-Index ausliefern (kein Server-Side-Rendering nötig).
 ### `GET /api/health`
 
 Health
+
+### `GET /api/version`
+
+Version
 
 ## App-Log
 
@@ -292,6 +296,70 @@ Mjpeg Stream
 |---|---|---|---|---|
 | `cam_id` | path | `string` | ✅ | – |
 
+## Sonstiges
+
+### `POST /api/cameras/{cam_id}/webrtc/start`
+
+Start Webrtc
+
+| Parameter | Ort | Typ | Pflicht | Beschreibung |
+|---|---|---|---|---|
+| `cam_id` | path | `string` | ✅ | – |
+
+### `POST /api/cameras/{cam_id}/webrtc/stop`
+
+Stop Webrtc
+
+| Parameter | Ort | Typ | Pflicht | Beschreibung |
+|---|---|---|---|---|
+| `cam_id` | path | `string` | ✅ | – |
+
+### `GET /api/cameras/{cam_id}/webrtc/status`
+
+Webrtc Status
+
+| Parameter | Ort | Typ | Pflicht | Beschreibung |
+|---|---|---|---|---|
+| `cam_id` | path | `string` | ✅ | – |
+
+### `POST /api/cameras/{cam_id}/webrtc/whep`
+
+WHEP-Signaling-Proxy: Client-Offer (SDP) an MediaMTX weiterleiten.
+
+<details><summary>Details</summary>
+
+Die UI ist auf HTTPS (Pangolin/SSO) — direktes http://host:8889/whep
+wäre Mixed Content und blockiert. Hier kommt nur das SDP (klein), die
+eigentlichen Medien laufen direkt über die ICE-Candidates.
+
+</details>
+
+| Parameter | Ort | Typ | Pflicht | Beschreibung |
+|---|---|---|---|---|
+| `cam_id` | path | `string` | ✅ | – |
+
+### `GET /api/cameras/{cam_id}/imaging`
+
+Aktuelle Bildparameter (Brightness/Contrast/...), falls die
+
+<details><summary>Details</summary>
+
+Kamera ONVIF-Imaging unterstützt.
+
+</details>
+
+| Parameter | Ort | Typ | Pflicht | Beschreibung |
+|---|---|---|---|---|
+| `cam_id` | path | `string` | ✅ | – |
+
+### `POST /api/cameras/{cam_id}/imaging`
+
+Einen Bildparameter setzen: {field: 'Brightness', value: 0..100}.
+
+| Parameter | Ort | Typ | Pflicht | Beschreibung |
+|---|---|---|---|---|
+| `cam_id` | path | `string` | ✅ | – |
+
 ## Motion-Erkennung
 
 ### `POST /api/cameras/{cam_id}/motion/start`
@@ -332,6 +400,14 @@ Motion Events
 ### `POST /api/cameras/{cam_id}/record/rolling/start`
 
 Record Rolling Start
+
+| Parameter | Ort | Typ | Pflicht | Beschreibung |
+|---|---|---|---|---|
+| `cam_id` | path | `string` | ✅ | – |
+
+### `GET /api/cameras/{cam_id}/record/rolling`
+
+Record Rolling Status
 
 | Parameter | Ort | Typ | Pflicht | Beschreibung |
 |---|---|---|---|---|
@@ -730,6 +806,42 @@ Storage Event Unlock
 | `cam_id` | path | `string` | ✅ | – |
 | `event_id` | path | `string` | ✅ | – |
 
+## Config & Backup
+
+### `GET /api/config/export`
+
+Export als JSON-Datei-Download.
+
+<details><summary>Details</summary>
+
+?scrub=true → Credentials redigiert (zum Weitergeben/Teilen).
+Standard: vollständiges Backup inklusive Credential-Dateien.
+
+</details>
+
+| Parameter | Ort | Typ | Pflicht | Beschreibung |
+|---|---|---|---|---|
+| `scrub` | query | `boolean` |  | Default: `False` |
+
+### `POST /api/config/import`
+
+Config-Paket importieren (RESTORE aus dem Export).
+
+<details><summary>Details</summary>
+
+Body: JSON-Export (vom Export-Endpoint, NICHT der redigierte).
+Der App-Prozess wird danach sauber neu gestartet: alle Manager
+stoppen (MJPEG/HLS/KI/Motion/Recorder/Audio — inkl. ffmpeg-Kinder),
+dann Exit → Prozess-Manager zieht auf:
+  * Standalone-Container: Entry-point wartet auf uvicorn, beendet
+    sich → `restart: unless-stopped` startet den Container neu.
+  * Host-Dev (start.sh): start.sh killt neu / Supervisor delegiert.
+Ein frischer Prozess liest die neue Konfiguration vollständig —
+das ist der einzige ehrliche Weg, das Paket in ALLE Manager zu
+kriegen (Camera/Yolo/Motion/Recorder/Storage/Reachability).
+
+</details>
+
 ## KI-Erkennung
 
 ### `GET /api/ki/status`
@@ -739,6 +851,25 @@ Ki Status
 ### `GET /api/ki/classes`
 
 Ki Classes
+
+### `POST /api/cameras/{cam_id}/ki/config`
+
+KI-Einstellungen einer Kamera speichern (6.12., Mikes Auftrag).
+
+<details><summary>Details</summary>
+
+Pro Kamera persistiert (config.json) UND im laufenden Detektor
+nachgezogen — eine Änderung im Panel gilt sofort und überlebt den
+Neustart. Vorher gab es keinen Weg: Einstellungen lebten nur im
+RAM von YoloManager und waren beim nächsten Start weg.
+
+Teil-Payloads ok: nur die geschickten Felder ändern sich.
+
+</details>
+
+| Parameter | Ort | Typ | Pflicht | Beschreibung |
+|---|---|---|---|---|
+| `cam_id` | path | `string` | ✅ | – |
 
 ### `POST /api/cameras/{cam_id}/ki/start`
 

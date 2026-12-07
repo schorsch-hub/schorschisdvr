@@ -23,20 +23,84 @@
 
 ### 🟡 Offene Ideen (nicht beauftragt, priorisiert)
 
-1. **Benachrichtigungen bei Alarm** (Telegram/Push/Webhook) — `on_event`-Callback existiert, Verdrahtung fehlt.
-2. **Kamera-Rückkehr-Restart** — Kamera nach LAN-Ausfall automatisch neu starten (Watchdog-Fall „Power zurück, DVR merkt nix“).
+1. **Benachrichtigungen bei Alarm** (Telegram/Push/Webhook) — `on_event`-Callback existiert, Verdrahtung fehlt. *A0-Ranking 6.12.: höchste Priorität.*
+2. **Kamera-Rückkehr-Restart** — Kamera nach LAN-Ausfall automatisch neu starten (Watchdog-Fall „Power zurück, DVR merkt nix“). *A0: wichtig für unbetreuten Betrieb.*
 3. **KI-Slot-Priorität** — bei knappem CPU-Budget: welche Kamera inferiert zuerst.
 4. **Home/Away-Schaltung** — zu Hause stumm, unterwegs scharf (manuell oder per WLAN-Pickup).
 5. **Falschalarm-Review** — KI-Events mit Konfidenz + Daumen-Runter, daraus Zonen-Empfehlungen.
 6. **Speicher-Traffic-Licht** — Belegung + Resttage-Projektion im Storage-Panel (`/api/storage/usage` existiert).
-7. **Kamera-Gesundheits-Ticker** — Stillstands-Alert pro Kamera (> 10 min ohne Frame).
+7. **Kamera-Gesundheits-Ticker** — Stillstands-Alert pro Kamera (> 10 min ohne Frame). *A0: einfacher, sofortige Sichtbarkeit bei stummen Ausfällen.*
 8. ~~**Container-Zeitzone**~~ — ✅ **erledigt 6.12.** (eigene Zeile unten; Mikes Auftrag): `TZ=Europe/Berlin` + localtime-Mount.
 9. **WebRTC-Optimierungen** — H264-Quellen per `-c:v copy` durchreichen (spart CPU); Audio im WebRTC-Pfad.
+10. ~~**Config-Export/Backup**~~ — ✅ **erledigt 7.12. (53c6d74)**: Export/Restore mit App-Neustart (A0-Lücken-Auftrag).
 
 ### Klein / kosmetisch
 
 - `kitest169`-Publisher läuft ad hoc (nicht per Supervisor) — nur relevant, wenn der Pfad öfter gebraucht wird.
 - Echter Browser-Test hinter SSO für WebRTC (Kette per aiortc-Client bewiesen, UI-Klick nicht selbst gemacht).
+- Inline-URL-Credentials an zwei Kameras (`.59`, Tapo `.66`) — functional, aber Klartext in der config.json; ideal wäre `cred_file` wie die anderen (A0-Sparring 6.12.).
+
+---
+
+## ✅ Erledigt 7.12.: Config-Export/Backup (Mikes Auftrag, aus A0-Sparring)
+
+**Problem:** Es gab keine Sicherung der Gesamt-Konfiguration. Credentials, KI-Einstellungen,
+Speicher-Policy und mediamtx.yml lagen verstreut; ein Box-Wechsel oder eine fehlerhafte
+Kamera-Änderung hatte keinen Restore-Punkt.
+
+**Fix (`53c6d74`):**
+
+1. `GET /api/config/export` — komplettes Backup als eine JSON-Datei: config.json (inkl.
+   KI-Pro-Kamera-Einstellungen), Credential-Dateien (base64), storage-policy.json, mediamtx.yml.
+   `?scrub=true` redigiert alle Passwörter/Token — zum Weitergeben, Restore verweigert das Paket.
+2. `POST /api/config/import` — Restore: komplettes Vor-Validieren **vor dem allerersten
+   Schreiben** (Format, Kamera-Einträge, Cred-Dateinamen gegen Pfad-Tricks — Dotfiles sind
+   legitim, z. B. `.okam55.env`), dann Auto-Backup der aktuellen Konfiguration als
+   **selbst re-importierbares Export-Paket** (`config-backups/`), dann Schreiben + sauberer
+   App-Neustart (alle Manager stop_all → Exit 0 → Docker/Supervisor zieht neu).
+3. UI: „Backup & Restore"-Sektion im Speicher-Panel — Export, Export redigiert,
+   Restore-Upload mit Vorschau (Kameras/Cred-Dateien/Export-Zeit + Scrub-Warnung).
+
+**Unterwegs gefunden (eigene Tests):**
+
+1. **Teil-Auftrag-Trap:** die Cred-Name-Validierung saß im Schreib-Loop — ein abgelehnter
+   Pfad-Trick-Import hätte die config.json bereits verändert. Fix: Vor-Validierung; md5-
+   Abgleich beweist unveränderte config bei 400.
+2. **Restore-Punkt-Lücke:** der Import ENTFERNT Cred-Dateien, die im Paket fehlen — ein
+   config.json-only-Backup hätte dafür keinen Rückweg. Fix: Auto-Backup ist komplettes Paket.
+
+**Abnahme:** Homelab (5 Kameras) + Garten-PC (1 Kamera) beide: Export/Scrub, 3× abgelehnte
+Imports (scrub/falsches Format/Pfad-Trick), voller Import-Zyklus mit Container-Neustart
+(down ~4 s → up), Credentials `600` intakt, KI-Werte überleben den Restore.
+
+---
+
+## ✅ Erledigt 6.12.: KI-Einstellungen pro Kamera (Mikes Neben-Anmerkung)
+
+**Problem:** KI-Config lebte NUR im RAM von YoloManager — config.json hatte null ki_-Felder,
+Panel zeigte nach Neustart die HTML-Defaults, kein Save-Endpoint bei laufender KI.
+
+**Fix (`01bc259`, `7133ab1`):**
+
+1. Camera-Dataclass ki_*-Felder; `camera_config()` schreibt mit; load hebt in YoloManager
+2. `YoloManager.set_config()`: **Merge statt ersetzen** (configure() setzte jede nicht
+   angegebene Option zurück) + laufenden Detektor nachziehen
+3. `POST /api/cameras/{id}/ki/config`: Teil-Payload ok, Validierung, persistiert + live
+4. UI: Kamerawechsel lädt conf/cooldown/fps/trigger (auch im Stop-Zustand),
+   „Einstellungen speichern"-Button, KI-Start persistiert vorab
+
+**Zwei eigene Testfunde:**
+
+1. `setattr(cam, "ki_" + key)` produzierte für `ki_fps` das Feld `ki_ki_fps` — existiert
+   nicht, der Wert verschwand klanglos aus der config.json (API meldete ok:true).
+   Fix: explizites Key→Feld-Mapping.
+2. Kamerawechsel zeigte die Werte der VORHERIGEN Kamera: der select()-Wrapper rief kein
+   kiRefresh(); und `Number.isFinite(null) === false` ließ das Feld unberührt statt auf
+   Default. Fix: null ⇒ expliziter Default (0.4/5/leer/leer).
+
+**Abnahme:** UI-Playwright A(0.65/8/3/person) → B(Default) → A(0.65/person); API: Save →
+config.json → Container-Neustart → Status zeigt weiter 0.65; Garten-.252: conf 0.75 +
+trigger person persistiert.
 
 ---
 

@@ -1,6 +1,6 @@
 # SchorschisDVR — Release-Notes
 
-**Stand:** 6. Dezember 2026
+**Stand:** 7. Dezember 2026
 **Status:** Produktiv im Einsatz (Homelab + Garten-PC, Docker, Host-Netz)
 **Ursprung:** Funktionaler Nachbau von [AgentDVR](https://github.com/ispysoftware/agentdvr) mit eigener Vertiefung
 
@@ -25,17 +25,23 @@ mit Host-Netzwerk; Code im Image, Daten als Bind-Mounts (überleben Rebuilds).
 | **Audio** | RTSP-Audio (AAC) per WebSocket-Relay mit Live-Waveform |
 | **PTZ/Imaging** | ONVIF-PTZ inkl. Special-Cases (GLY/NAV); ONVIF-Imaging (Helligkeit/Kontrast/Sättigung/Gamma) live justierbar |
 | **Regeln** | Ereignis-Regeln (Zeitfenster, Kamera-Kopplung) |
+| **KI-Einstellungen** | Confidence/Trigger-Klassen/FPS/Cooldown/Auto-Record **pro Kamera** in der config.json persistiert (überleben Neustart), Panel lädt sie beim Kamerawechsel, speichern ohne KI-Neustart |
+| **Config & Backup** | Kompletter Config-Export als eine Datei (Kameras inkl. KI-Einstellungen, Credentials, Speicher-Policy, mediamtx) + redigierter Export ohne Secrets; Restore importiert das Paket und startet die App neu, vorher automatisch Re-Backup |
+| **Zeitzone** | `TZ=Europe/Berlin` (per `.env` überschreibbar) + localtime-Mounts — UI- und ffmpeg-Zeiten stimmen mit der Wanduhr überein |
+| **Streaming-Fix** | Rolling/Motion-URLs übernehmen Query-Parameter-Credentials korrekt; Hikvision-Substream für den Fall, dass der Hauptstream belegt ist (Garten-.252) |
 
-### Verifikation (Stand 6.12.2026)
+### Verifikation (Stand 7.12.2026)
 
 | Prüfung | Ergebnis |
 |---|---|
 | App-Health | ✅ `ok`, 5 Kameras registriert |
-| REST-API | ✅ 85 Pfade im OpenAPI-Schema |
+| REST-API | ✅ 88 Pfade im OpenAPI-Schema |
 | Docker standalone | ✅ Container healthy, Bind-Mounts für config/creds/recordings/models/mediamtx |
 | Frisch-Installation | ✅ `install.sh`-E2E auf einer zweiten Box grün (Modell-Download + Opset inklusive) |
 | Auto-Discovery | ✅ findet Kameras im LAN, Stream-Check mit Credentials-Dialog übernommen |
 | KI-Engine | ✅ YOLO11n onnxruntime (CPU), Live-Overlay + Event-Log |
+| KI pro Kamera | ✅ Save → config.json → Container-Neustart → Panel zeigt gespeicherte Werte; Kamerawechsel lädt pro Kamera die eigene Config (Playwright-Livetest) |
+| Config-Export/Restore | ✅ Export (5 Kameras + Credentials + Policy), redigierter Export ohne Secrets, 3× abgelehnte Imports (scrub/falsches Format/Pfad-Trick) mit unveränderter config; Import-Zyklus mit App-Neustart auf beiden Boxen grün |
 
 ---
 
