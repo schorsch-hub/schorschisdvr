@@ -142,8 +142,8 @@ h2:not(:first-child) { margin-top: 20px; }
   cursor: help;
 }
 
-.wd-badge.rec-badge { color: var(--ok); }
-.wd-badge.ki-badge { color: var(--accent); }
+.wd-badge.rec-badge { color: #3b82f6; }   /* Aufnahme = klar blau (8.12., Mike) */
+.wd-badge.ki-badge { color: var(--accent); }  /* KI bleibt cyan (00b4d8) — unterscheidbar */
 
 .wd-restarts {
   display: inline-block;
