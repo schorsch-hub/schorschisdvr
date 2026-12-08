@@ -584,6 +584,12 @@ async def list_cameras():
             "ready": bool(st.get("ready")),
             "available": bool(st.get("available")),
         }
+        # Kameramenü-Badges (8.12., Mikes Auftrag): wird diese Kamera gerade
+        # rollierend gebuffert (Rolling-Recorder aktiv) und/oder läuft ein
+        # KI-Kanal auf ihr? Beide sind O(1)-Dict-Lookups — kein extra-Poll,
+        # der 5-s-Zyklus von /api/cameras trägt sie mit.
+        c["rolling"] = recorder.rolling_active(c["id"])
+        c["ki_running"] = yolo_mgr.is_running(c["id"])
     return snap
 
 

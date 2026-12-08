@@ -1015,11 +1015,20 @@ function renderList(cams) {
     const wrc = wr.active
       ? `<span class="wd-badge" title="WebRTC-Relay aktiv (MediaMTX-Pfad bereit${wr.ready ? ", streamt" : ""})">📡</span>`
       : "";
+    // Aufnahme-Badges (8.12., Mikes Auftrag): wird gerade rollierend
+    // gebuffert? Und/oder läuft ein KI-Kanal auf der Kamera? Beide kommen
+    // pro 5-s-Poll mit in /api/cameras (rolling/ki_running) — kein extra-Poll.
+    const rb = cam.rolling
+      ? `<span class="wd-badge rec-badge" title="Rolling-Aufnahme aktiv — Stream wird gebuffert">⏺</span>`
+      : "";
+    const kb = cam.ki_running
+      ? `<span class="wd-badge ki-badge" title="KI-Kanal aktiv (YOLO-Detektion läuft)">🧠</span>`
+      : "";
     row.innerHTML = `
       <div>
         <strong>${escapeHtml(cam.name)}</strong>
         <span class="muted small">${escapeHtml(cam.id)}</span>
-        <span class="cam-online ${camBadgeKlasse(cam)}" title="${camBadgeTitel(cam)}"></span>${wrc}
+        <span class="cam-online ${camBadgeKlasse(cam)}" title="${camBadgeTitel(cam)}"></span>${rb}${kb}${wrc}
       </div>
       <div class="state">
         <span class="dot ${cam.state}"></span>${cam.state} ${wd}${rc}${hwd}${hrc}
