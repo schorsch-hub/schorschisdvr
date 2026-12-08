@@ -24,9 +24,19 @@ DEFAULT_POLICY = {
     "buffer_max_age_days": 7, # Buffer-Segments (Rolling) älter als X Tage
                               # löschen (0 = nie) — 23.11.: ohne dieses Limit
                               # wuchs buffer/ endlos (14+ GB)
+    "buffer_max_gb": 2.0,     # 8.12.: RING-Buffer — globale Obergrenze für
+                              # buffer/ (alle Kameras). Älteste Segments
+                              # raus, sobald überschritten (0 = aus, nur Alter).
     "min_free_gb": 5.0,       # Notlauf: nie unter X GB freien Speicher kommen
     "check_interval_s": 300,  # Auto-Check alle 5 Min
 }
+
+# Pro Kamera: so viele JÜNGSTE Buffer-Segments bleiben IMMER stehen, auch
+# wenn das GB-Limit kleiner ist. Schützt den aktiven ffmpeg-Schreiber
+# (das frischste Segment) UND den Pre-Buffer (liest die letzten
+# pre_segments≈12). Events speichern ihre eigene Kopie — der Rolling-
+# Buffer ist nur Lookback, also darf das Limit ihn beschneiden.
+RING_KEEP_RECENT = 30
 
 
 @dataclass
@@ -46,6 +56,7 @@ class StoragePolicy:
     max_total_gb: float = 2.0
     max_age_days: int = 7
     buffer_max_age_days: int = 7
+    buffer_max_gb: float = 2.0
     min_free_gb: float = 5.0
     check_interval_s: int = 300
 
@@ -56,6 +67,7 @@ class StoragePolicy:
             max_total_gb=float(d.get("max_total_gb", 2.0)),
             max_age_days=int(d.get("max_age_days", 7)),
             buffer_max_age_days=int(d.get("buffer_max_age_days", 7)),
+            buffer_max_gb=float(d.get("buffer_max_gb", 2.0)),
             min_free_gb=float(d.get("min_free_gb", 5.0)),
             check_interval_s=int(d.get("check_interval_s", 300)),
         )
@@ -236,6 +248,70 @@ class StorageManager:
                     continue
         return doomed
 
+    def _buffer_ring_doomed(self) -> list:
+        """Ring-Buffer-Trim (8.12., Mikes Auftrag): buffer/ ist ein
+        RING mit einer GLOBALEN Größen-Grenze (buffer_max_gb, alle
+        Kameras zusammen). Solange die Summe über dem Limit liegt,
+        verschwinden die äLTESTEN Segments — aber pro Kamera bleiben die
+        RING_KEEP_RECENT jünsten IMMER stehen (schützt den aktiven
+        ffmpeg-Schreiber + den Pre-Buffer, der die letzten ~12 Segments
+        liest). Events tragen ihre eigene Kopie, also darf der Ring hier
+        beschneidet werden.
+
+        buffer_max_gb <= 0 = aus (nur das Alter-Limit greift).
+        Liefert die zu löschenden Pfade (no-op, solange unter Limit)."""
+        limit_bytes = self.policy.buffer_max_gb * 1024 ** 3
+        if limit_bytes <= 0:
+            return []
+        buf = self.root / "buffer"
+        if not buf.is_dir():
+            return []
+        # Pro Kamera: Segments nach mtime (älter → neuer), mit Größen.
+        cams: dict = {}
+        total = 0
+        for cam_dir in buf.iterdir():
+            if not cam_dir.is_dir():
+                continue
+            entries = []
+            for f in cam_dir.iterdir():
+                if not f.is_file() or not f.name.endswith(".ts"):
+                    continue
+                try:
+                    st = f.stat()
+                except OSError:
+                    continue
+                entries.append((st.st_mtime, f, st.st_size))
+                total += st.st_size
+            entries.sort(key=lambda e: e[0])  # älteste zuerst
+            cams[cam_dir.name] = entries
+        # Nur trimmen, wenn wirklich über dem Limit.
+        if total <= limit_bytes:
+            return []
+        doomed = []
+        while total > limit_bytes:
+            # Globaal ältesten Kandidaten suchen — aber NIEMALS die
+            # RING_KEEP_RECENT jünsten einer Kamera anfassen.
+            victim_cam = None
+            victim_idx = 0
+            victim_key = None
+            for name, entries in cams.items():
+                # Anzahl jünger-geschützter = wie viele dürfen bleiben
+                if len(entries) <= RING_KEEP_RECENT:
+                    continue  # diese Kamera liegt am Boden, nichts zu trimmen
+                # älteste TRIMMBARE = Index 0 (falls > KEEP)
+                idx = 0
+                if victim_key is None or entries[idx][0] < victim_key[0]:
+                    victim_key = entries[idx]
+                    victim_cam = name
+                    victim_idx = idx
+            if victim_cam is None:
+                # Alle Kameras nur noch geschützt → Abbruch (Boden erreicht).
+                break
+            _mt, f, size = cams[victim_cam].pop(victim_idx)
+            total -= size
+            doomed.append(f)
+        return doomed
+
     def cleanup(self, reason: str = "manual") -> dict:
         """Führt Retention aus. Gibt Report zurück."""
         now = self._clock()
@@ -251,12 +327,27 @@ class StorageManager:
             freed += s.size_bytes
             removed += 1
 
-        # Buffer-Aufzeichnung: Segments jenseits von buffer_max_age_days
-        # löschen (23.11. — buffer/ war der unsichtbare Speicherplatzfresser).
-        # Zählt NICHT mit in `removed` (Events), damit der Report/Log sauber
-        # trennt: removed = Events, buffer_removed = Buffer-Segments.
+        # Buffer-Aufzeichnung: (1) Alters-Limit (23.11.) + (2) RING-
+        # Größen-Limit (8.12.) — beides zählt in buf_removed (beides ist
+        # Rolling-Buffer, kein bewahrtes Material).
         buf_doomed = self._buffer_would_clean(now)
         for f in buf_doomed:
+            try:
+                freed += f.stat().st_size
+            except OSError:
+                pass
+            try:
+                f.unlink()
+            except OSError:
+                pass
+            else:
+                buf_removed += 1
+
+        # (2) Ring-Buffer: globale GB-Grenze — älteste raus, jünste pro
+        # Kamera geschützt. Läuft NACH dem Alter-Sweep, scannt live, also
+        # wirkt es auf den aktuellen (bereits age-geräumten) Zustand.
+        ring_doomed = self._buffer_ring_doomed()
+        for f in ring_doomed:
             try:
                 freed += f.stat().st_size
             except OSError:
