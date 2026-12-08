@@ -28,7 +28,7 @@
 3. **KI-Slot-Priorität** — bei knappem CPU-Budget: welche Kamera inferiert zuerst.
 4. **Home/Away-Schaltung** — zu Hause stumm, unterwegs scharf (manuell oder per WLAN-Pickup).
 5. **Falschalarm-Review** — KI-Events mit Konfidenz + Daumen-Runter, daraus Zonen-Empfehlungen.
-6. **Speicher-Traffic-Licht** — Belegung + Resttage-Projektion im Storage-Panel (`/api/storage/usage` existiert).
+6. **Speicher-Traffic-Licht** — Belegung + Resttage-Projektion im Storage-Panel (`/api/storage/usage` existiert; Rolling-Buffer hat seit 8.12. eine GB-Obergrenze `buffer_max_gb`).
 7. **Kamera-Gesundheits-Ticker** — Stillstands-Alert pro Kamera (> 10 min ohne Frame). *A0: einfacher, sofortige Sichtbarkeit bei stummen Ausfällen.*
 8. ~~**Container-Zeitzone**~~ — ✅ **erledigt 6.12.** (eigene Zeile unten; Mikes Auftrag): `TZ=Europe/Berlin` + localtime-Mount.
 9. **WebRTC-Optimierungen** — H264-Quellen per `-c:v copy` durchreichen (spart CPU); Audio im WebRTC-Pfad.
@@ -72,6 +72,34 @@ Kamera-Änderung hatte keinen Restore-Punkt.
 **Abnahme:** Homelab (5 Kameras) + Garten-PC (1 Kamera) beide: Export/Scrub, 3× abgelehnte
 Imports (scrub/falsches Format/Pfad-Trick), voller Import-Zyklus mit Container-Neustart
 (down ~4 s → up), Credentials `600` intakt, KI-Werte überleben den Restore.
+
+---
+
+## ✅ Erledigt 8.12.: Ring-Buffer-Größe (Mikes Auftrag)
+
+**Problem:** Der Rolling-Buffer wuchs unbeschränkt — ffmpeg schreibt
+`seg_%06d.ts` mit endlosem Zuwachs, der einzige Cleanup-Pfad war das
+**Alters**-Limit. Mit `buffer_max_age_days=0` also unendliches Wachstum,
+und selbst mit Alter-Setzen gab es keine **Größe**-Grenze. Mikes Idee:
+"max.buffergrösse … evtl sogar nen ring-buffer, weil bei Events wird ja eh
+nen extra stream gespeichert" (stimmt: Events tragen ihre eigene
+Pre/Post-Kopie, der Rolling-Buffer ist nur Lookback → darf beschneiden).
+
+**Fix (`bad34d6`):**
+1. `StoragePolicy.buffer_max_gb` (Default 2.0, 0 = aus) — globale Obergrenze
+   für `buffer/` (alle Kameras gemischt).
+2. `_buffer_ring_doomed()`: solange über Limit, verschwinden die **global
+   ältesten** Segments — pro Kamera bleiben aber die **30 jünsten IMMER**
+   (`RING_KEEP_RECENT`): schützt den aktiven ffmpeg-Schreiber + den
+   Pre-Buffer (liest die letzten ~12). m3u8/Unterordner ignoriert.
+3. `cleanup()` ruft den Ring-Trim nach dem Alter-Sweep auf.
+4. `/api/storage/policy` + UI-Feld "Buffer-Größe (GB, 0 = aus)".
+5. Migration: alte Policies ohne das Feld laden sauber mit Default 2.0.
+
+**Beweise:** Unit (unter-Limit / Trim / 0=aus / kein-Endlos-Loop),
+**deployed-Code-Proof im Container** (50 Fake-Segments, Limit 30MB →
+älteste 20 weg, jüngste 30 intakt, 2. Lauf 0), Live-E2E (0.005GB →
+Cleanup → 2.0GB), UI-Playwright (Feld lädt 2.0).
 
 ---
 
