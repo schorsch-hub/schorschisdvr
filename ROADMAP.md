@@ -1,6 +1,6 @@
 # ROADMAP — SchorschisDVR
 
-**Stand: 6. Dezember 2026** — Standalone-Release läuft produktiv auf zwei Boxen (Homelab + Garten-PC), Public-Repo sauber.
+**Stand: 10. Dezember 2026** — Standalone-Release läuft produktiv auf zwei Boxen (Homelab + Garten-PC), Public-Repo sauber.
 
 > Für Einsteiger: erst [`README.md`](README.md) lesen. Diese Roadmap hält fest, **was läuft**, **was offen** ist und **wie es dazu kam**.
 
@@ -24,7 +24,7 @@
 ### 🟡 Offene Ideen (nicht beauftragt, priorisiert)
 
 1. **Benachrichtigungen bei Alarm** (Telegram/Push/Webhook) — `on_event`-Callback existiert, Verdrahtung fehlt. *A0-Ranking 6.12.: höchste Priorität.*
-2. **Kamera-Rückkehr-Restart** — Kamera nach LAN-Ausfall automatisch neu starten (Watchdog-Fall „Power zurück, DVR merkt nix“). *A0: wichtig für unbetreuten Betrieb.*
+2. ~~**Kamera-Rückkehr-Restart**~~ — ~~Kamera nach LAN-Ausfall automatisch neu starten (Watchdog-Fall „Power zurück, DVR merkt nix“).~~ ✅ **erledigt 10.12. (8a43fed)**: ReachabilityProber erkennt offline→online und startet den MJPEG-Stream automatisch neu, wenn kein Stream läuft und die Kamera enabled ist.
 3. **KI-Slot-Priorität** — bei knappem CPU-Budget: welche Kamera inferiert zuerst.
 4. **Home/Away-Schaltung** — zu Hause stumm, unterwegs scharf (manuell oder per WLAN-Pickup).
 5. **Falschalarm-Review** — KI-Events mit Konfidenz + Daumen-Runter, daraus Zonen-Empfehlungen.
@@ -72,6 +72,32 @@ Kamera-Änderung hatte keinen Restore-Punkt.
 **Abnahme:** Homelab (5 Kameras) + Garten-PC (1 Kamera) beide: Export/Scrub, 3× abgelehnte
 Imports (scrub/falsches Format/Pfad-Trick), voller Import-Zyklus mit Container-Neustart
 (down ~4 s → up), Credentials `600` intakt, KI-Werte überleben den Restore.
+
+---
+
+## ✅ Erledigt 10.12.: Kamera-Rückkehr-Restart (Mikes Auftrag, heute)
+
+**Problem:** Nach einem LAN/WLAN-Ausfall einer Kamera (z. B. der flatterige
+.61 oder ein Wiederanstecken) startete der DVR den Stream nicht automatisch
+neu. Der Watchdog lief nur für laufende Streams; die Idle-Freigabe beendete
+den Stream bei leerem Zuschauer. Die Kamera war zurück, der DVR merkte nichts.
+
+**Fix (`8a43fed`):**
+
+Der `ReachabilityProber` (bereits da: TCP-Ping je Kamera alle 60s →
+Online-Badge) merkt sich den letzten Reachability-Status pro Kamera. Bei
+dem Übergang **offline → online** prüft er:
+- Ist die Kamera `enabled`? (sonst nichts tun — Respekt vor manuellem Aus)
+- Läuft kein Stream (`state` STOPPED/ERROR, `mjpeg_process` None)?
+
+Wenn ja: automatischer Neustart über `manager.start_mjpeg()` — derselbe
+Pfad wie beim manuellen Play-Klick, inklusive Token-Refresh und Watchdog.
+
+„Power zurück, DVR merkt nix" löst sich damit von selbst.
+
+**Abnahme:** Kommit 8a43fed, Container auf `schorschisdvr:local` neu gebaut
+und recreated (APP_VERSION=8a43fed), `/api/health` grün (`status: ok`),
+neuer Reachability-Code aktiv im Prozess.
 
 ---
 
