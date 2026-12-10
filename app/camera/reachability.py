@@ -11,6 +11,8 @@ import time
 from typing import Optional
 from urllib.parse import urlparse
 
+from camera.rtsp import StreamState
+
 logger = logging.getLogger("reachability")
 
 
@@ -47,6 +49,9 @@ class ReachabilityProber:
         self.interval_s = max(10.0, float(interval_s))
         self._task: Optional[asyncio.Task] = None
         self._wanted = False
+        # Letzter bekannter Reachability-Status pro Kamera (für
+        # Rückkehr-Erkennung: offline -> online triggert Neustart).
+        self._last_reachable: dict[str, Optional[bool]] = {}
 
     def start(self) -> None:
         if self._task and not self._task.done():
@@ -85,8 +90,31 @@ class ReachabilityProber:
             cam.reachable = None          # unbekannt (z. B. localhost ohne IP)
             return
         port = rtsp_port_from_url(cam.rtsp_url)
-        cam.reachable = await ping_port(host, port)
+        erreichbar = await ping_port(host, port)
+        cam.reachable = erreichbar
         cam.last_probe_at = time.time()
-        if not cam.reachable:
+
+        # ---- Fall 5: Kamera-Rückkehr-Restart -----------------------------
+        # War die Kamera zuletzt offline und ist sie jetzt wieder da,
+        # während kein Stream läuft (watchdog aus, Idle-Freigabe)?
+        # Dann automatisch neu starten — „Power zurück, DVR merkt nix"
+        # löst sich von selbst. Bei enabled=False aus Respekt nicht
+        # anrühren (der Nutzer hat die Kamera bewusst ausgeschaltet).
+        vorher = self._last_reachable.get(cam.id)
+        if (vorher is False and erreichbar
+                and cam.enabled
+                and cam.state in (StreamState.STOPPED, StreamState.ERROR)
+                and cam.mjpeg_process is None):
+            logger.info(
+                "Reachability %s: zurückgekommen (%s:%s), starte Stream neu",
+                cam.name, host, port)
+            try:
+                await self.manager.start_mjpeg(cam.id)
+            except Exception as exc:
+                logger.warning(
+                    "Reachability %s: Rückkehr-Start fehlgeschlagen: %s",
+                    cam.id, exc)
+        self._last_reachable[cam.id] = erreichbar
+        if not erreichbar:
             logger.info("Reachability %s: %s:%s offline",
                         cam.name, host, port)
