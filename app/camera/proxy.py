@@ -320,6 +320,11 @@ async def wait_ready(cam_id: str, timeout: float = 12.0, cam=None) -> bool:
             st = await _api_async("GET", f"/v3/paths/get/{path}")
             if st.get("ready"):
                 return True
+            # Einmal pro Wartezyklus debuggen — sonst ist im Log nicht zu
+            # sehen, WARUM der Consumer startet, obwohl der Pfad on-demand
+            # 'nicht bereit' ist.
+            logger.debug("wait_ready %s: noch nicht bereit (%s)", path,
+                         {k: st.get(k) for k in ("ready", "source", "tracks")})
             # Pfad existiert nicht (noch) — 404 kommt als HTTPError
         except urllib.error.HTTPError as exc:
             if exc.code != 404:

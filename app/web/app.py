@@ -274,6 +274,23 @@ def proxy_sync_all_cameras() -> None:
         proxy_sync_camera(cam)
 
 
+async def proxy_sync_all_cameras_async() -> None:
+    """Wie oben, aber parallel und mit Warten auf Bereitschaft (11.12.).
+
+    Problem beim Start: pfad-anlegen ist synchron, die Consumer (Autostart)
+    liefen sofort los und ffmpeg bekam 404, weil MediaMTX den Kamera-Pull
+    noch nicht fertig hatte. Hier: alle Pfade anlegen, dann nebenläufig
+    warten (nicht 5x8s hintereinander) — max ~8s statt bis 40s.
+    """
+    cams = manager.list_cameras()
+    await asyncio.to_thread(
+        lambda: [proxy_sync_camera(c) for c in cams])
+    await asyncio.gather(
+        *(stream_proxy.wait_ready(c.id, timeout=8.0, cam=c)
+          for c in cams if getattr(c, "proxy_enabled", None) is not False),
+        return_exceptions=True)
+
+
 def proxy_drop_camera(cam_id: str) -> None:
     try:
         stream_proxy.remove_proxy_path(cam_id)
@@ -492,7 +509,11 @@ async def lifespan(app: FastAPI):
     # Proxy-Pfade für alle Kameras nachführen (Stufe 2). Fehlt MediaMTX
     # oder ist DVR_PROXY=off, bleiben die Consumer im Direkt-Modus
     # (weicher Fallback, siehe consumer_url/consumer_args).
-    proxy_sync_all_cameras()
+    # Pfade schon jetzt anlegen (nicht blockierend abwarten): das
+    # Bereitschafts-Warten passiert im Autostart-Task GEMEINSAM und
+    # parallel — hier würde ein await den Lifespan um bis zu 8s ziehen
+    # und /api/health (Docker-Healthcheck start_period=20s) verzögern.
+    await asyncio.to_thread(proxy_sync_all_cameras)
     storage_mgr.start()  # Auto-Cleanup mit Retention-Policy
     # Reachability-Prober (20.11.): TCP-Ping je Kamera alle 60s →
     # Online-Badge im Kamera-Menü.
@@ -507,13 +528,22 @@ async def lifespan(app: FastAPI):
     # vom 17.11. 03:47). Die Kamera-Starts sind Hintergrund-Arbeit — sie
     # müssen den Server-Start nicht aufhalten; der Watchdog fängt Fehler.
     async def _autostart():
-        for cam in manager.list_cameras():
-            if cam.enabled:
-                try:
-                    await _await_proxy_ready(cam)
-                    await manager.start_mjpeg(cam.id)
-                except Exception as exc:
-                    logger.warning("Autostart %s fehlgeschlagen: %s", cam.id, exc)
+        cams = [c for c in manager.list_cameras() if c.enabled]
+        # Stufe 2 (11.12.): erst ALLE Pfade bereit werden lassen (parallel,
+        # max 8s) — sonst prallt der erste ffmpeg je Kamera mit 404 ab und
+        # der Watchdog zählt sinnlose Neustarts hoch (log- und CPU-Rauschen).
+        try:
+            await asyncio.gather(
+                *(stream_proxy.wait_ready(c.id, timeout=8.0, cam=c)
+                  for c in cams),
+                return_exceptions=True)
+        except Exception:
+            pass
+        for cam in cams:
+            try:
+                await manager.start_mjpeg(cam.id)
+            except Exception as exc:
+                logger.warning("Autostart %s fehlgeschlagen: %s", cam.id, exc)
     asyncio.create_task(_autostart())
 
     yield

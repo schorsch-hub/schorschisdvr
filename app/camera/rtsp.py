@@ -700,11 +700,16 @@ class CameraManager:
         async with self._lock_for(cam_id):
             await self.stop_mjpeg(cam_id)
             ok = await self._spawn_mjpeg(cam_id)
+            # Auch bei ok=False den Watchdog starten (11.12.): Der Grund ist
+            # in der Regel eine gerade nicht erreichbare Kamera. Der Watchdog
+            # versucht es mit Backoff erneut — sonst bliebe die Kamera bis zum
+            # nächsten manuellen Start 'connecting', obwohl sie längst wieder
+            # online ist. Der Watchdog beendet sich selbst bei Stop/Idle.
+            self._watchdog_wanted[cam_id] = True
             if ok:
-                self._watchdog_wanted[cam_id] = True
                 self._restart_counts[cam_id] = 0
-                self._watchdogs[cam_id] = asyncio.create_task(
-                    self._watchdog(cam_id))
+            self._watchdogs[cam_id] = asyncio.create_task(
+                self._watchdog(cam_id))
             return ok
 
     async def _spawn_mjpeg(self, cam_id: str) -> bool:
@@ -725,7 +730,22 @@ class CameraManager:
         if _proxy_configured(cam_id):
             try:
                 from camera import proxy as _proxy_mod
-                await _proxy_mod.wait_ready(cam_id, timeout=8.0, cam=cam)
+                ready = await _proxy_mod.wait_ready(
+                    cam_id, timeout=8.0, cam=cam)
+                if not ready:
+                    # Kamera nicht erreichbar: KEINEN ffmpeg starten. Der
+                    # Strom an 404-Restarts (alle 1–8 s) plus die Reconnects
+                    # des MediaMTX-Pulls sind reines Rauschen und kosten CPU.
+                    # Zustand 'connecting' + Fehlertext sind ehrlich; der
+                    # Watchdog versucht es mit Backoff erneut.
+                    cam.state = StreamState.CONNECTING
+                    cam.error = ("Proxy-Pfad nicht bereit — Kamera offline "
+                                 "oder liefert keinen Stream")
+                    logger.info(
+                        "MJPEG-Start %s: Proxy-Pfad nicht bereit — ffmpeg "
+                        "nicht gestartet (Watchdog versucht es erneut)",
+                        cam_id)
+                    return False
             except Exception:
                 pass
         try:
