@@ -622,6 +622,9 @@ async def remove_camera(cam_id: str):
         raise HTTPException(404, "Kamera nicht gefunden")
     await manager.stop_mjpeg(cam_id)
     await manager.stop_hls(cam_id)
+    await motion.stop(cam_id)
+    await yolo_mgr.stop(cam_id)
+    await recorder.stop_snapshot(cam_id)
     manager.remove_camera(cam_id)   # entsorgt auch den Watchdog
     # Pro-Kamera-Credentials aufräumen (16.11.): tote .env-Dateien sammeln
     # sonst im Bind-Mount. Failure ist egal — Kamera ist ohnehin weg.
@@ -701,6 +704,7 @@ async def camera_power(cam_id: str, payload: dict):
         await motion.stop(cam_id)
         await yolo_mgr.stop(cam_id)
         await recorder.stop_rolling(cam_id)
+        await recorder.stop_snapshot(cam_id)
     _persist_cameras()
     return {"ok": True, "enabled": enabled, "state": cam.state.value}
 
@@ -1222,12 +1226,6 @@ async def motion_start(cam_id: str, payload: Optional[dict] = None):
             min_area=int(payload.get("min_area", 500)),
             cooldown_s=float(payload.get("cooldown_s", 2.0)),
             snapshot=bool(payload.get("snapshot", True)),
-            # Dauer-Snapshot (20.11.): Sekunden-Intervall, 0 = aus.
-            # Plausibel: 2–3600s. Falsche Werte → 0 (aus), kein 400 —
-            # der Schalter ist optional und soll nie den Start blockieren.
-            timelapse_interval_s=(lambda v: (
-                float(v) if v and 2 <= float(v) <= 3600 else 0.0))(
-                payload.get("timelapse_interval_s")),
         )
     except (TypeError, ValueError) as exc:
         raise HTTPException(400, f"Ungültige Parameter: {exc}")
@@ -1269,7 +1267,8 @@ async def motion_status(cam_id: str):
                 "min_area": cfg.min_area,
                 "cooldown_s": cfg.cooldown_s,
                 "snapshot": cfg.snapshot,
-                "timelapse_interval_s": getattr(cfg, "timelapse_interval_s", 0.0),
+                # Dauer-Snapshot ist seit 11.12. im Aufnahme-Menü
+            # (/record/snapshot) und nicht mehr Teil der Motion-Config.
             }
             if cfg
             else None
@@ -1323,6 +1322,59 @@ async def record_rolling_status(cam_id: str):
     # Start/Stop-Buttons nach Reload/Kamerawechsel den echten Stand
     # zeigen (statt beider Buttons auf "frei").
     return {"rolling": recorder.rolling_active(cam_id)}
+
+
+# ------------------------------------------------------------------
+# Dauer-Snapshot (11.12., Mikes Auftrag)
+# Eigenständige Standbild-Aufnahme im Aufnahme-Menü, unabhängig von der
+# Motion-Erkennung. Schreibt in denselben Store wie Motion
+# (motion/<cam>/<cam>_*.jpg) — Zeitraffer-Export (collect_snapshots) und
+# Historie (camera.timeline) sehen die Bilder ohne Änderung.
+# ------------------------------------------------------------------
+
+@app.post("/api/cameras/{cam_id}/record/snapshot/start")
+async def record_snapshot_start(cam_id: str, payload: Optional[dict] = None):
+    """Dauer-Snapshot starten/Ändern. Intervall 2–3600 s; 0/leer = aus."""
+    cam = manager.get_camera(cam_id)
+    if not cam:
+        raise HTTPException(404, "Kamera nicht gefunden")
+    payload = payload or {}
+    try:
+        interval = float(payload.get("interval_s", 10))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "interval_s muss eine Zahl sein")
+    if interval and not (2 <= interval <= 3600):
+        raise HTTPException(400, "interval_s muss 2–3600 sein (0 = aus)")
+    ok = await recorder.start_snapshot(
+        cam_id, resolve_background_url(cam), interval_s=interval,
+        rtsp_args=rtsp_args(cam))
+    return {"ok": ok, **recorder.snapshot_status(cam_id)}
+
+
+@app.post("/api/cameras/{cam_id}/record/snapshot/stop")
+async def record_snapshot_stop(cam_id: str):
+    await recorder.stop_snapshot(cam_id)
+    return {"ok": True, **recorder.snapshot_status(cam_id)}
+
+
+@app.get("/api/cameras/{cam_id}/record/snapshot")
+async def record_snapshot_status(cam_id: str):
+    if not manager.get_camera(cam_id):
+        raise HTTPException(404, "Kamera nicht gefunden")
+    return {"id": cam_id, **recorder.snapshot_status(cam_id)}
+
+
+@app.post("/api/cameras/{cam_id}/record/snapshot/now")
+async def record_snapshot_now(cam_id: str):
+    """Einmal-Standbild sofort (unabhängig von Motion, kein Dauer-Loop).
+
+    Landet im selben Snapshot-Store — erscheint in Historie + Zeitraffer.
+    """
+    cam = manager.get_camera(cam_id)
+    if not cam:
+        raise HTTPException(404, "Kamera nicht gefunden")
+    return await recorder.snapshot_now(
+        cam_id, resolve_background_url(cam), rtsp_args=rtsp_args(cam))
 
 @app.post("/api/cameras/{cam_id}/record/rolling/stop")
 async def record_rolling_stop(cam_id: str):
@@ -2801,6 +2853,14 @@ def _collect_export(scrub: bool = False) -> dict:
             entry["rtsp_url"] = url
             if entry.get("background_stream_url"):
                 entry["background_stream_url"] = "***"
+    snapshots = []
+    try:
+        for cam_id, interval in recorder.snap_intervals.items():
+            if recorder.snapshot_active(cam_id):
+                snapshots.append({"cam_id": cam_id,
+                                  "interval_s": interval})
+    except Exception:
+        pass
     return {
         "format": "schorschisdvr-config/v1",
         "exported_at": _dt.datetime.now().astimezone().isoformat(),
@@ -2809,6 +2869,7 @@ def _collect_export(scrub: bool = False) -> dict:
         "creds_files": creds_files,
         "storage_policy": policy,
         "mediamtx_yml": mediamtx_yml,
+        "snapshots": snapshots,
     }
 
 
@@ -2918,6 +2979,9 @@ def _apply_imported(pkg: dict) -> dict:
             if f.is_file() and f.name not in new_names:
                 f.unlink()
 
+    # Dauer-Snapshot-Konfiguration (11.12.): nicht verbindlich — der
+    # laufende Dienst wird beim Import nicht gestartet (frischer
+    # Prozess, gleiche Logik wie bei Kameras).
     # Storage-Policy
     pol = pkg.get("storage_policy")
     policy_restored = False

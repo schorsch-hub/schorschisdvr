@@ -28,10 +28,10 @@ class MotionConfig:
     cooldown_s: float = 2.0  # Mindestabstand zwischen Events
     frame_skip: int = 2      # jedes N-te Frame vergleichen
     snapshot: bool = True    # JPEG-Snapshot bei Event speichern
-    # Dauer-Snapshot (20.11., Mikes Wunsch): alle N Sekunden ein Standbild
-    # — unabhängig von Bewegung. 0 = aus (Default). Speicherort identisch
-    # mit Motion-Snapshots → Zeitraffer-Endpoint kann beide Arten nutzen.
-    timelapse_interval_s: float = 0.0
+    # HINWEIS (11.12.): Der Dauer-Snapshot (Zeitraffer-Standbilder) lebt
+    # jetzt im RecordingManager (camera/record.py) und ist ein eigenes
+    # Feature im AUFNAHME-Menü. Er hing früher hier im Motion-Loop —
+    # deshalb funktionierte er nur, wenn Motion lief."
 
 
 @dataclass
@@ -288,7 +288,7 @@ class MotionManager:
         cam_motion_dir = self.motion_dir / cam_id
         buffer = b""
         last_event_ts = 0.0
-        last_tl_ts = 0.0          # letzter Dauer-Snapshot (20.11.)
+
         last_rule_ts = 0.0        # letzter Kontext-Regel-Refresh (22.11.)
         try:
             while proc.returncode is None:
@@ -316,22 +316,6 @@ class MotionManager:
                     )
                     if frame is None:
                         continue
-                    # Dauer-Snapshot (20.11.): alle timelapse_interval_s ein
-                    # Standbild OHNE bbox/Rechteck — reines Szene-Bild für
-                    # den Zeitraffer. VOR der Motion-Prüfung (dann zählt
-                    # auch die Zeit ohne Bewegung ins Video).
-                    if cfg.timelapse_interval_s > 0:
-                        jetzt_tl = time.time()
-                        if jetzt_tl - last_tl_ts >= cfg.timelapse_interval_s:
-                            last_tl_ts = jetzt_tl
-                            tl_name = (f"{cam_id}_"
-                                       f"{time.strftime('%Y%m%d_%H%M%S', time.localtime(jetzt_tl))}"
-                                       f"_{int(jetzt_tl)}.jpg")
-                            try:
-                                cv2.imwrite(str(cam_motion_dir / tl_name), frame)
-                            except OSError as exc:
-                                logger.warning("Dauer-Snapshot %s fehlgeschlagen: %s",
-                                               tl_name, exc)
                     result = detector.process(frame)
                     if result is None:
                         continue

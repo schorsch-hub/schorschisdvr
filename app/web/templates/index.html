@@ -344,9 +344,6 @@
         <label>Empfindlichkeit <input type="range" id="m-sens" min="1" max="100" value="50"><span id="m-sens-v">50</span></label>
         <label>Min. Fläche <input type="number" id="m-area" value="500" min="50" step="50"></label>
         <label>Cooldown <input type="number" id="m-cool" value="2" min="0.5" step="0.5"> s</label>
-        <!-- Dauer-Snapshot (20.11.): alle N Sekunden ein Standbild —
-             unabhängig von Bewegung. Füttert den Zeitraffer (Idee 3). -->
-        <label title="Alle N Sekunden ein Standbild speichern — unabhängig von Bewegung. Füttert den Zeitraffer-Export. 0/leer = aus.">Dauer-Snapshot <input type="number" id="m-tl" value="" min="2" max="3600" step="1" placeholder="aus"> s</label>
       </div>
       <div id="motion-events" class="motion-events">
         <p class="muted">Noch keine Events.</p>
@@ -359,6 +356,16 @@
         <button id="btn-record" disabled>Aufnahme starten</button>
         <button id="btn-record-stop" disabled>Aufnahme stoppen</button>
         <span class="muted small">Pre-Buffer: 12 Segmente · Post: 10 s</span>
+      </div>
+      <div class="record-controls">
+        <label title="Alle N Sekunden ein Standbild — unabhängig von Motion und Alarm. Füttert den Zeitraffer-Export (Quelle „Snapshots“). 0/leer = aus.">Dauer-Snapshot
+          <input type="number" id="snap-interval" min="2" max="3600" step="1" placeholder="aus" style="width:4.5em">
+        </label>
+        <span class="muted small">s</span>
+        <button id="btn-snap-now" disabled title="Einmal-Standbild sofort (unabhängig von Motion)">📸 Jetzt</button>
+        <button id="btn-snap-start" disabled>Dauer-Snapshot an</button>
+        <button id="btn-snap-stop" disabled>Dauer-Snapshot aus</button>
+        <span id="snap-status" class="muted small"></span>
       </div>
       <div id="record-events" class="record-events">
         <p class="muted">Keine Aufnahmen.</p>
@@ -1079,6 +1086,7 @@ async function select(camId) {
   renderList(state.cameras);
   updateMeta(camId);
   for (const id of ["btn-probe","btn-play","btn-hls","btn-stop","btn-delete"]) $(id).disabled = false;
+  updateSnapButtonState();
   $("btn-webrtc").disabled = false;
 }
 
@@ -2144,8 +2152,6 @@ async function startMotion() {
     min_area: parseInt($("m-area").value, 10),
     cooldown_s: parseFloat($("m-cool").value),
     snapshot: true,
-    // Dauer-Snapshot (20.11.): leer/0 = aus, sonst Sekunden
-    timelapse_interval_s: parseFloat($("m-tl").value) || 0,
   };
   try {
     const res = await api("POST", `/api/cameras/${state.selected}/motion/start`, body);
@@ -2280,6 +2286,98 @@ async function recordStop() {
 
 $("btn-record").onclick = recordStart;
 $("btn-record-stop").onclick = recordStop;
+
+// --- Dauer-Snapshot (11.12., Mikes Auftrag) ---------------------------
+// Eigenständiger Standbild-Dienst im Aufnahme-Manager (unabhängig von
+// Motion). Dauer-Snapshots + „Jetzt“-Bilder landen im selben Store wie
+// die Motion-Snapshots — Zeitraffer-Export (Quelle „Snapshots") und
+// Historie sehen sie ohne Änderung.
+let snapState = { active: false, interval_s: 0, count: 0 };
+
+// Button-Enable/Disable für die Snapshot-Steuerung: nur aktiv, wenn eine
+// Kamera ausgewählt ist (Grundsatz wie btn-record/btn-probe).
+function updateSnapButtonState() {
+  const hasCam = !!state.selected;
+  for (const id of ["btn-snap-now", "btn-snap-start", "btn-snap-stop"]) {
+    const el = $(id);
+    if (el) el.disabled = !hasCam;
+  }
+}
+
+async function snapRefresh() {
+  updateSnapButtonState();
+  if (!$("snap-status")) return;
+  if (!state.selected) {
+    $("snap-status").textContent = "";
+    snapState = { active: false, interval_s: 0, count: 0 };
+    return;
+  }
+  try {
+    const st = await api("GET", `/api/cameras/${state.selected}/record/snapshot`);
+    snapState = st;
+    $("snap-interval").value = st.interval_s > 0 ? st.interval_s : "";
+    if (st.active) {
+      const last = st.last ? new Date(st.last * 1000).toLocaleTimeString("de-DE") : "–";
+      $("snap-status").textContent =
+        `📸 läuft alle ${st.interval_s}s · ${st.count} Bilder · zuletzt ${last}`;
+    } else {
+      $("snap-status").textContent = "Dauer-Snapshot aus";
+    }
+  } catch (e) {
+    $("snap-status").textContent = "Status nicht verfügbar";
+  }
+}
+
+if ($("btn-snap-start")) $("btn-snap-start").onclick = async () => {
+  if (!state.selected) return;
+  const raw = parseFloat($("snap-interval").value);
+  const interval = Number.isFinite(raw) && raw >= 2 ? raw : 0;
+  if (!interval) {
+    alert("Bitte ein Intervall ab 2 s eintragen (0/leer = aus).");
+    return;
+  }
+  try {
+    await api("POST", `/api/cameras/${state.selected}/record/snapshot/start`,
+              { interval_s: interval });
+    await snapRefresh();
+    snapPollStart();
+  } catch (err) { alert("Dauer-Snapshot-Start fehlgeschlagen: " + err.message); }
+};
+
+if ($("btn-snap-stop")) $("btn-snap-stop").onclick = async () => {
+  if (!state.selected) return;
+  try {
+    await api("POST", `/api/cameras/${state.selected}/record/snapshot/stop`);
+    await snapRefresh();
+  } catch (err) { alert("Dauer-Snapshot-Stopp fehlgeschlagen: " + err.message); }
+};
+
+if ($("btn-snap-now")) $("btn-snap-now").onclick = async () => {
+  if (!state.selected) return;
+  try {
+    const r = await api("POST", `/api/cameras/${state.selected}/record/snapshot/now`);
+    if (!r.ok) { alert("Snapshot fehlgeschlagen: " + (r.error || "")); return; }
+    $("snap-status").textContent = `📸 ${r.time} gespeichert (${r.name})`;
+    // Kurz blinken statt Dauer-Status.
+    setTimeout(snapRefresh, 4000);
+  } catch (err) { alert("Snapshot fehlgeschlagen: " + err.message); }
+};
+
+let _snapTimer = null;
+function snapPollStart() {
+  if (_snapTimer) return;
+  _snapTimer = setInterval(snapRefresh, 10000);
+}
+function snapPollStop() {
+  if (_snapTimer) { clearInterval(_snapTimer); _snapTimer = null; }
+}
+
+// In den bestehden Panel-Refresh-Zyklus einklinken (Kamerawechsel).
+const _refreshSnap = refresh;
+refresh = async function() {
+  await _refreshSnap();
+  if (typeof snapRefresh === "function") snapRefresh();
+};
 
 // --- Baustein 4: Timeline-Wiedergabe ---------------------------------
 const tlState = { page: 1, perPage: 5, total: 0, pages: 0, timer: null };

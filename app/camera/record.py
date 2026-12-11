@@ -21,6 +21,10 @@ logger = logging.getLogger("record")
 
 FFMPEG = "ffmpeg"
 
+# Dauer-Snapshot (11.12.): Breite der Standbilder. Niedriger = kleiner
+# Speicher; 1280 reicht für jeden Zeitraffer/Historie-Zweck.
+SNAPSHOT_WIDTH = int(__import__("os").environ.get("DVR_SNAPSHOT_WIDTH", "1280"))
+
 
 @dataclass
 class RecordConfig:
@@ -67,6 +71,17 @@ class RecordingManager:
         self.active: Dict[str, ActiveRecording] = {}
         self.completed: List[ActiveRecording] = []
         self._merge_workers: List[asyncio.Task] = []
+        # Dauer-Snapshot (11.12., Mikes Auftrag): eigenständige
+        # Standbild-Aufnahme, unabhängig von der Motion-Erkennung.
+        # Schreibt in denselben Store wie Motion (motion/<cam>/<cam>_*.jpg)
+        # → Zeitraffer-Export und Historie sehen die Bilder ohne Änderung.
+        self.snapshots_dir = self.root / "motion"
+        self.snapshots_dir.mkdir(parents=True, exist_ok=True)
+        self.snap_processes: Dict[str, asyncio.subprocess.Process] = {}
+        self.snap_tasks: Dict[str, asyncio.Task] = {}
+        self.snap_intervals: Dict[str, float] = {}
+        self.snap_counts: Dict[str, int] = {}
+        self.snap_last: Dict[str, float] = {}
         # Kontext-Regeln (22.11.): optional — taggt Events mit dem gültigen
         # Zeitfenster-Label (wird in app.py gesetzt, analog motion.rule_engine).
         self.rule_engine = None
@@ -79,6 +94,195 @@ class RecordingManager:
 
     def configure(self, cam_id: str, config: RecordConfig) -> None:
         self.configs[cam_id] = config
+
+    # --- Dauer-Snapshot (11.12., Mikes Auftrag) ------------------------
+    # Standbild-Aufnahme im Aufnahme-Menü, unabhängig von Motion. Wie
+    # Motion schreibt sie JPEGs nach motion/<cam>/<cam>_YYYYMMDD_HHMMSS_
+    # <epoch>.jpg — dieselbe Quelle, die der Zeitraffer-Export
+    # (collect_snapshots) und die Historie (camera.timeline) lesen.
+
+    def snapshot_active(self, cam_id: str) -> bool:
+        proc = self.snap_processes.get(cam_id)
+        return bool(proc and proc.returncode is None)
+
+    def snap_dir(self, cam_id: str) -> Path:
+        """Zielordner — bewusst derselbe wie Motion (geteilte Historie)."""
+        p = self.snapshots_dir / cam_id
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    def snapshot_status(self, cam_id: str) -> dict:
+        return {
+            "active": self.snapshot_active(cam_id),
+            "interval_s": self.snap_intervals.get(cam_id, 0.0),
+            "count": self.snap_counts.get(cam_id, 0),
+            "last": self.snap_last.get(cam_id),
+        }
+
+    async def start_snapshot(self, cam_id: str, rtsp_url: str,
+                             interval_s: float = 10.0,
+                             rtsp_args: Optional[List[str]] = None) -> bool:
+        """Dauer-Snapshot starten (2–3600 s). Läuft ein FFmpeg als
+        MJPEG-Dauerpipeline; gespeichert wird im Intervall (Frames
+        zwischendrin werden verworfen) — kein ffmpeg-Prozess pro Bild."""
+        interval = float(interval_s or 0)
+        if interval < 2 or interval > 3600:
+            interval = 0.0
+        if self.snapshot_active(cam_id):
+            # Neu setzen (anderes Intervall) → alten Lauf stoppen
+            await self.stop_snapshot(cam_id)
+        if interval <= 0:
+            self.snap_intervals.pop(cam_id, None)
+            return False
+        self.snap_intervals[cam_id] = interval
+        self.snap_counts[cam_id] = 0
+        # Transport aus der Camera-Konfiguration (rtsp_args-Liste) —
+        # robust extrahiert, sonst tcp.
+        transport = "tcp"
+        if rtsp_args:
+            for i, a in enumerate(rtsp_args):
+                if a == "-rtsp_transport" and i + 1 < len(rtsp_args):
+                    transport = rtsp_args[i + 1]
+                    break
+        cmd = [FFMPEG, "-hide_banner", "-loglevel", "error",
+               "-rtsp_transport", transport,
+               "-i", rtsp_url,
+               "-vf", f"scale={SNAPSHOT_WIDTH}:-2",
+               "-q:v", "4", "-f", "mpjpeg", "-"]
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *cmd, stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL)
+        except Exception as exc:
+            logger.error("Dauer-Snapshot %s: ffmpeg-Start fehlgeschlagen: %s",
+                         cam_id, exc)
+            self.snap_intervals.pop(cam_id, None)
+            return False
+        self.snap_processes[cam_id] = proc
+        self.snap_tasks[cam_id] = asyncio.create_task(
+            self._snapshot_loop(cam_id, interval))
+        logger.info("Dauer-Snapshot gestartet: %s (alle %.0fs)",
+                    cam_id, interval)
+        return True
+
+    async def stop_snapshot(self, cam_id: str) -> None:
+        task = self.snap_tasks.pop(cam_id, None)
+        if task and not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        proc = self.snap_processes.pop(cam_id, None)
+        if proc and proc.returncode is None:
+            try:
+                proc.kill()
+                await proc.wait()
+            except (ProcessLookupError, OSError):
+                pass
+        self.snap_intervals.pop(cam_id, None)
+        logger.info("Dauer-Snapshot gestoppt: %s", cam_id)
+
+    async def snapshot_now(self, cam_id: str, rtsp_url: str,
+                           rtsp_args: Optional[List[str]] = None) -> dict:
+        """Einmal-Standbild sofort (11.12., Mikes Auftrag).
+
+        Unabhängig vom Dauer-Snapshot: ein ffmpeg-Aufruf, ein JPEG,
+        gespeichert im Snapshot-Store (motion/<cam>/). Rückgabe:
+        {ok, name} oder {ok:false, error}.
+        """
+        transport = "tcp"
+        if rtsp_args:
+            for k, a in enumerate(rtsp_args):
+                if a == "-rtsp_transport" and k + 1 < len(rtsp_args):
+                    transport = rtsp_args[k + 1]
+                    break
+        out_dir = self.snap_dir(cam_id)
+        tmp = Path("/tmp") / f"snapnow_{cam_id}_{int(time.time()*1000)}.jpg"
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                FFMPEG, "-hide_banner", "-loglevel", "error",
+                "-rtsp_transport", transport, "-i", rtsp_url,
+                "-vf", f"scale={SNAPSHOT_WIDTH}:-2",
+                "-frames:v", "1", "-q:v", "4", str(tmp),
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE)
+            try:
+                _, err = await asyncio.wait_for(proc.communicate(), timeout=20)
+            except asyncio.TimeoutError:
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
+                return {"ok": False, "error": "Zeitüberschreitung (Kamera?)"}
+            if not tmp.exists() or tmp.stat().st_size < 100:
+                detail = (err or b"").decode(errors="replace").strip()[:200]
+                return {"ok": False,
+                        "error": "Kein Frame erhalten" +
+                                 (f" ({detail})" if detail else "")}
+            now = time.time()
+            name = (f"{cam_id}_"
+                    f"{time.strftime('%Y%m%d_%H%M%S', time.localtime(now))}"
+                    f"_{int(now)}.jpg")
+            (out_dir / name).write_bytes(tmp.read_bytes())
+            self.snap_counts[cam_id] = self.snap_counts.get(cam_id, 0) + 1
+            self.snap_last[cam_id] = now
+            return {"ok": True, "name": name, "cam_id": cam_id,
+                    "time": time.strftime("%d.%m. %H:%M:%S",
+                                          time.localtime(now))}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)[:200]}
+        finally:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    async def _snapshot_loop(self, cam_id: str, interval: float) -> None:
+        """MJPEG-Pipe lesen, JPEGs trennen, im Intervall ablegen."""
+        proc = self.snap_processes.get(cam_id)
+        if proc is None:
+            return
+        buf = b""
+        last_saved = 0.0
+        try:
+            while proc.returncode is None:
+                chunk = await proc.stdout.read(8192)
+                if not chunk:
+                    break
+                buf += chunk
+                while True:
+                    start = buf.find(b"\xff\xd8")
+                    end = buf.find(b"\xff\xd9", start + 2) if start >= 0 else -1
+                    if start < 0 or end < 0:
+                        break
+                    frame = buf[start:end + 2]
+                    buf = buf[end + 2:]
+                    if len(frame) < 100:
+                        continue
+                    now = time.time()
+                    if now - last_saved < interval:
+                        continue
+                    last_saved = now
+                    name = (f"{cam_id}_"
+                            f"{time.strftime('%Y%m%d_%H%M%S', time.localtime(now))}"
+                            f"_{int(now)}.jpg")
+                    try:
+                        (self.snap_dir(cam_id) / name).write_bytes(frame)
+                        self.snap_counts[cam_id] = \
+                            self.snap_counts.get(cam_id, 0) + 1
+                        self.snap_last[cam_id] = now
+                    except OSError as exc:
+                        logger.warning("Dauer-Snapshot %s: Schreiben "
+                                       "fehlgeschlagen: %s", name, exc)
+                if len(buf) > 2_000_000:
+                    buf = b""
+        except asyncio.CancelledError:
+            pass
+        except Exception as exc:
+            logger.warning("Dauer-Snapshot-Loop %s: %s", cam_id, exc)
+        finally:
+            logger.info("Dauer-Snapshot-Loop beendet: %s", cam_id)
 
     def cam_buffer_dir(self, cam_id: str) -> Path:
         p = self.buffer_dir / cam_id
@@ -464,6 +668,8 @@ class RecordingManager:
     async def stop_all(self) -> None:
         for cam_id in list(self.segmenters.keys()):
             await self.stop_rolling(cam_id)
+        for cam_id in list(self.snap_processes.keys()):
+            await self.stop_snapshot(cam_id)
         for rec in list(self.active.values()):
             if rec.process and rec.process.returncode is None:
                 try:
