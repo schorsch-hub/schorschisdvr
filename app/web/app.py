@@ -311,6 +311,23 @@ def _proxy_source_url(cam):
 # app.py importiert (keine Zirkularität).
 stream_proxy.proxy_source_url = _proxy_source_url
 
+async def _await_proxy_ready(cam) -> None:
+    """Kurz warten, bis der MediaMTX-Pfad Stream liefert (Stufe 2).
+
+    Consumer (MJPEG/HLS/Audio/Recording) starten SOFORT nach dem Anlegen des
+    Pfads — MediaMTX braucht aber einige hundert ms bis Sekunden, bis die
+    Kamera-Verbindung steht. Ohne Warten sterben die ffmpeg-Prozesse mit
+    ``404 Not Found`` (live erlebt nach Container-Neustart, 11.12.).
+    Timeout bewusst kurz: danach startet der Consumer trotzdem (weicher
+    Fallback, der MJPEG-Watchdog fängt den Rest).
+    """
+    try:
+        if cam is not None:
+            await stream_proxy.wait_ready(cam.id, timeout=8.0, cam=cam)
+    except Exception:
+        pass
+
+
 # Kontext-Regeln (22.11.): Engine in die Manager verdrahten — NACH der
 # Instanziierung, sonst NameError.
 motion.rule_engine = rule_engine
@@ -493,6 +510,7 @@ async def lifespan(app: FastAPI):
         for cam in manager.list_cameras():
             if cam.enabled:
                 try:
+                    await _await_proxy_ready(cam)
                     await manager.start_mjpeg(cam.id)
                 except Exception as exc:
                     logger.warning("Autostart %s fehlgeschlagen: %s", cam.id, exc)
@@ -677,6 +695,14 @@ async def list_cameras():
         wr = await webrtc.status_all([c["id"] for c in snap])
     except Exception:
         wr = {}
+    # Proxy-Status ALLER Kameras parallel + gecacht holen (11.12.,
+    # Optimierung): vorher 2 synchrone MediaMTX-HTTP-Calls je Kamera im
+    # Event-Loop — 20 parallele UI-Polls stauten den Loop auf >100ms.
+    try:
+        proxy_all = await stream_proxy.proxy_status_all(
+            [c["id"] for c in snap])
+    except Exception:
+        proxy_all = {}
     for c in snap:
         st = wr.get(c["id"]) or {}
         c["webrtc"] = {
@@ -690,12 +716,8 @@ async def list_cameras():
         # der 5-s-Zyklus von /api/cameras trägt sie mit.
         c["rolling"] = recorder.rolling_active(c["id"])
         c["ki_running"] = yolo_mgr.is_running(c["id"])
-        # Proxy-Badge (11.12., Stufe 2): läuft die Kamera über den
-        # MediaMTX-Zentral-Proxy (Konfiguration + aktive Session)?
-        try:
-            c["proxy"] = stream_proxy.proxy_status(c["id"])
-        except Exception:
-            c["proxy"] = {"configured": False, "ready": False}
+        c["proxy"] = proxy_all.get(c["id"], {
+            "configured": False, "ready": False})
     return snap
 
 
@@ -803,6 +825,7 @@ async def camera_power(cam_id: str, payload: dict):
     enabled = bool(payload.get("enabled"))
     cam.enabled = enabled
     if enabled:
+        await _await_proxy_ready(manager.get_camera(cam_id))
         ok = await manager.start_mjpeg(cam_id)
         if not ok:
             logger.warning("Power ON %s: MJPEG-Start fehlgeschlagen", cam.name)
@@ -1051,7 +1074,7 @@ async def proxy_cam_status(cam_id: str):
     """
     if not manager.get_camera(cam_id):
         raise HTTPException(404, "Kamera nicht gefunden")
-    st = stream_proxy.proxy_status(cam_id)
+    st = await stream_proxy.proxy_status(cam_id)
     cam = manager.get_camera(cam_id)
     # Per-Kamera-Schalter (UI/ Config) hat Vorrang vor dem globalen
     # DVR_PROXY-Default. Bug vor 11.12.: st["proxy_enabled"] wurde mit
@@ -1073,6 +1096,7 @@ async def proxy_cam_refresh(cam_id: str):
     if not cam:
         raise HTTPException(404, "Kamera nicht gefunden")
     result = await asyncio.to_thread(stream_proxy.ensure_proxy_path, cam)
+    stream_proxy.invalidate_status_cache()
     return result
 
 
@@ -1096,6 +1120,7 @@ async def proxy_cam_enable(cam_id: str, payload: Optional[dict] = None):
     else:
         stream_proxy.remove_proxy_path(cam_id)
     save_config([camera_config(c) for c in manager.list_cameras()])
+    stream_proxy.invalidate_status_cache()
     return {"ok": True, "proxy_enabled": want}
 
 
@@ -1169,6 +1194,7 @@ async def mjpeg_stream(cam_id: str):
     if not cam:
         raise HTTPException(404, "Kamera nicht gefunden")
     if not (cam.mjpeg_process and cam.mjpeg_process.returncode is None):
+        await _await_proxy_ready(manager.get_camera(cam_id))
         started = await manager.start_mjpeg(cam_id)
         if not started:
             raise HTTPException(503, f"Stream konnte nicht gestartet werden: {cam.error or cam.state.value}")
@@ -1264,6 +1290,7 @@ async def mjpeg_stream(cam_id: str):
 async def start_hls(cam_id: str):
     if not manager.get_camera(cam_id):
         raise HTTPException(404, "Kamera nicht gefunden")
+    await _await_proxy_ready(manager.get_camera(cam_id))
     ok = await manager.start_hls(cam_id)
     return {"ok": ok}
 
@@ -1402,6 +1429,7 @@ async def motion_start(cam_id: str, payload: Optional[dict] = None):
         raise HTTPException(400, f"Ungültige Parameter: {exc}")
     if not 1 <= cfg.sensitivity <= 100:
         raise HTTPException(400, "sensitivity muss 1-100 sein")
+    await _await_proxy_ready(cam)
     ok = await motion.start(cam_id, consumer_url(cam, background=True), cfg,
                             rtsp_args=consumer_args(cam))
     return {"ok": ok, "status": "running" if ok else "failed"}
@@ -3354,6 +3382,7 @@ async def ki_start(cam_id: str, payload: Optional[dict] = None):
         raise HTTPException(400, "post_buffer_s muss zwischen 1 und 300 liegen")
     # 27.11. (KI-Selbststopp-Fix): Die KI zieht den Substream — 2
     # stream1-Sessions kickt die Tapo. Die Vorschau bleibt auf stream1.
+    await _await_proxy_ready(cam)
     ok = await yolo_mgr.start(cam_id, consumer_url(cam, background=True), {
         "conf": float(payload.get("conf", 0.4)),
         "classes": classes if isinstance(classes, list) else None,

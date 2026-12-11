@@ -143,10 +143,18 @@ class WebRTCRelayManager:
         return loop.run_in_executor(None, self._api, method, path, body)
 
     async def mmtx_available(self) -> bool:
-        """Ist MediaMTX + API erreichbar? (gespeichert, nicht pro Aufruf)"""
-        if self.api_ok is None:
+        """Ist MediaMTX + API erreichbar? (10-s-TTL)
+
+        Vorher für immer gecacht — ein kurzer Aussetzer machte WebRTC bis
+        zum App-Neustart dauerhaft „nicht verfügbar", obwohl MediaMTX
+        längst wieder da war. TTL statt für-immer.
+        """
+        import time as _t
+        if (self.api_ok is None
+                or _t.time() - getattr(self, "api_ok_at", 0.0) > 10.0):
             status, _ = await self._api_async("GET", "/v3/paths/list")
             self.api_ok = status == 200
+            self.api_ok_at = _t.time()
         return self.api_ok
 
     async def _path_status(self, cam_id: str) -> dict | None:
@@ -455,7 +463,40 @@ class WebRTCRelayManager:
         return out
 
     async def status_all(self, cam_ids: list[str]) -> dict:
-        return {cid: await self.status(cid) for cid in cam_ids}
+        """Status aller Kameras mit EINEM MediaMTX-Abruf (Optimierung).
+
+        Vorher: status() je Kamera → je ein /v3/paths/list-HTTP-Call
+        (seriell) bei jedem UI-Poll. Jetzt einmal Pfade+Config holen und
+        die Relay-Zustände lokal daraus bauen.
+        """
+        avail = await self.mmtx_available()
+        paths = {}
+        if avail:
+            try:
+                status, body = await self._api_async("GET", "/v3/paths/list")
+                if status == 200:
+                    paths = {p.get("name"): p
+                             for p in json.loads(body).get("items", [])}
+            except Exception:
+                pass
+        out = {}
+        for cid in cam_ids:
+            relay = self.relays.get(cid)
+            cam = self._cameras.get_camera(cid)
+            st = paths.get(path_for(cid), {}) if cam else {}
+            out[cid] = {
+                "available": bool(avail),
+                "active": bool(relay and relay.active),
+                "ready": bool(relay and relay.ready),
+                "codec": cam.info.codec if cam else "",
+                "has_audio": bool(cam.info.has_audio) if cam else False,
+                "audio_on": self._audio_on(cid) if cam else False,
+                "path": path_for(cid) if cam else None,
+                "error": relay.error if relay else None,
+                "whep": f"{MMTX_WHEP}/{path_for(cid)}/whep" if cam else None,
+                "readers": len(st.get("readers", [])),
+            }
+        return out
 
     # ---------- WHEP-Proxy (synchroner urllib-Call im Threadpool) ----------
 

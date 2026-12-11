@@ -87,6 +87,15 @@ class YoloDetector:
         so = ort.SessionOptions()
         so.intra_op_num_threads = threads
         so.log_severity_level = 3
+        # Optimierung (11.12.): ORT-Thread-Spin auf 0 — die Inferenz läuft im
+        # eigenen Thread-Pool und blockiert dort ohnehin; Spinning-Wartezeiten
+        # verbrannten zusätzlich CPU, während die Box mit ffmpeg/MediaMTX
+        # beschäftigt ist.
+        try:
+            so.add_session_config_entry("session.intra_op.allow_spinning", "0")
+            so.add_session_config_entry("session.inter_op.allow_spinning", "0")
+        except Exception:
+            pass
         self._so = so
         self._input_name = ort.InferenceSession(
             model_path, so, providers=["CPUExecutionProvider"]
@@ -470,6 +479,14 @@ class YoloManager:
         ki_fps = cfg.get("ki_fps")
         if ki_fps:
             vf = f"fps={ki_fps},{vf}"
+        else:
+            # Optimierung (11.12.): Ohne ki_fps inferierte der Loop nur jedes
+            # 5. Frame, ffmpeg dekodierte aber die VOLLE Kamera-Rate (20–25
+            # fps) und re-encodierte jedes Bild in die Pipe. Das war reine
+            # Verschwendung: fps=5 liefert exakt die 5 Frames/s, die der
+            # Skip ohnehin nutzt — gleiches Ergebnis, ~80 % weniger
+            # Dekodier-/Encode-Arbeit pro KI-Stream.
+            vf = f"fps=5,{vf}"
         cmd = [
             "ffmpeg", "-hide_banner", "-loglevel", "error",
         ] + list(config.get("rtsp_args") or ["-rtsp_transport", "tcp"]) + [
@@ -538,6 +555,12 @@ class YoloManager:
         buffer = b""
         last_event = 0.0
         frame_count = 0
+        # Messung (11.12., Optimierung): Frames/s und Inferenz-Last sichtbar
+        # machen — sonst ist „CPU ist hoch" nur ein Gefühl, und man optimiert
+        # das Falsche (Encoding statt Inferenz). Gleitendes Fenster, 1x/30s Log.
+        t_win = time.time()
+        n_win = 0
+        infer_sum_ms = 0.0
         try:
             while proc.returncode is None:
                 chunk = await proc.stdout.read(8192)
@@ -589,6 +612,18 @@ class YoloManager:
                     loop = asyncio.get_running_loop()
                     dets, ms = await loop.run_in_executor(
                         self._infer_pool(), det.detect, frame, classes)
+                    # Durchsatz messen (nur Statistik, kein Verhalten)
+                    n_win += 1
+                    infer_sum_ms += ms
+                    if time.time() - t_win >= 30.0:
+                        fps = n_win / (time.time() - t_win)
+                        logger.info(
+                            "KI-Durchsatz %s: %.1f Inferenzen/s, Ø %.0f ms,"
+                            " Ziel %s fps → Last %.0f%%",
+                            cam_id, fps, infer_sum_ms / max(1, n_win),
+                            cfg.get("ki_fps") or "voll",
+                            fps * (infer_sum_ms / max(1, n_win)) / 10.0)
+                        t_win, n_win, infer_sum_ms = time.time(), 0, 0.0
                     now = time.time()
                     # Letzte Erkennung IMMER speichern (Overlay ohne Cooldown)
                     fh, fw = frame.shape[:2]

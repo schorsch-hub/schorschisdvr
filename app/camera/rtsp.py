@@ -718,6 +718,16 @@ class CameraManager:
         # VOR dem Spawn eine frische holen. Schlägt das fehl, läuft der
         # Start mit der vorhandenen URL weiter (fail-open).
         await self._refresh_token(cam)
+        # Stufe 2 (11.12.): MediaMTX legt den Pfad an, ist aber erst Sekunden
+        # später ready. Ohne Warten startet ffmpeg auf den Pfad und bekommt
+        # 404 — der Watchdog würde bei ständigem Flap den Restart-Zähler
+        # hochziehen. Kurz warten (max 8s), dann trotzdem starten.
+        if _proxy_configured(cam_id):
+            try:
+                from camera import proxy as _proxy_mod
+                await _proxy_mod.wait_ready(cam_id, timeout=8.0, cam=cam)
+            except Exception:
+                pass
         try:
             # Transport + Credentials je Kamera (11.11., GLY/NAV-Fund):
             # die .61 liefert über GetStreamUri eine URI mit Token, aber OHNE

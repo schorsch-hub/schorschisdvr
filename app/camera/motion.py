@@ -216,7 +216,11 @@ class MotionManager:
             "ffmpeg", "-hide_banner", "-loglevel", "error",
         ] + list(rtsp_args or ["-rtsp_transport", "tcp"]) + [
             "-i", rtsp_url,
-            "-vf", f"scale={self.detector_width}:-2",
+            # Optimierung (11.12.): Motion vergleicht standardmäßig jedes
+            # 2. Frame (frame_skip=2). Vorher dekodierte ffmpeg die volle
+            # Kamera-Rate. fps=6 (≈ halbe 12-fps-Rate, mit Reserve) liefert
+            # genug Vergleichsbilder bei deutlich weniger Dekodierlast.
+            "-vf", f"fps=6,scale={self.detector_width}:-2",
             "-q:v", "5",
             "-f", "mpjpeg",
             "-",
