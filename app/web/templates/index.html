@@ -127,6 +127,14 @@
         <button id="camdlg-view-apply" type="button">Übernehmen</button>
       </div>
       <p id="camdlg-view-status" class="muted small">Auflösung/FPS des View-Kanals. Greift beim nächsten Start (laufender Stream startet neu).</p>
+      <h4>Zentral-Proxy</h4>
+      <div class="camdlg-streams">
+        <label class="muted small" title="Kamera-Stream über den lokalen MediaMTX holen und von dort an KI/Live/Aufnahme verteilen — nur eine Kamera-Session">
+          <input id="camdlg-proxy-enabled" type="checkbox"> über MediaMTX (Zentral-Proxy)
+        </label>
+        <button id="camdlg-proxy-apply" type="button">Übernehmen</button>
+      </div>
+      <p id="camdlg-proxy-status" class="muted small">Eine Kamera-Session für alle Verbraucher. Aus = Direktverbindung je Verbraucher.</p>
     </div>
 
     <div class="ki-panel">
@@ -760,6 +768,29 @@ async function camDialogStreams() {
   }
 }
 
+async function camDialogProxyState() {
+  if (!camdlgFor) return;
+  try {
+    const st = await api("GET", `/api/cameras/${camdlgFor}/proxy/status`);
+    const cb = $("camdlg-proxy-enabled");
+    if (cb) cb.checked = st.proxy_enabled !== false;
+    const txt = $("camdlg-proxy-status");
+    if (txt) {
+      if (st.proxy_enabled === false)
+        txt.textContent = "Proxy aus — Kamera läuft direkt je Verbraucher.";
+      else if (!st.mmtx_available)
+        txt.textContent = "MediaMTX nicht erreichbar — Fallback auf Direkt-URL.";
+      else if (st.ready)
+        txt.textContent = "Proxy aktiv — Kamera-Session steht (eine Verbindung).";
+      else
+        txt.textContent = "Proxy aktiv, Kamera-Session noch nicht bereit (Quelle startet).";
+    }
+  } catch (e) {
+    const txt = $("camdlg-proxy-status");
+    if (txt) txt.textContent = "Proxy-Status nicht lesbar.";
+  }
+}
+
 function camDialogOpen(camId) {
   camdlgFor = camId;
   const status = $("camdlg-stream-status");
@@ -767,6 +798,7 @@ function camDialogOpen(camId) {
   camDialogState();
   camDialogStreams();          // sofort: gemerkte Streams zeigen
   camDialogViewSettings();     // Auflösung/FPS in die Auswahlboxen
+  camDialogProxyState();       // Zentral-Proxy-Schalter
   openPanelModal("cam-panel");
   // Auto-Search (15.11., Mikes Wunsch): die Stream-Suche startet von
   // selbst beim Öffnen — kein Suchen-Button. camdlgScanning schützt vor
@@ -863,6 +895,29 @@ function camDlgWire() {
       }
     } catch (e) {
       alert("Stream-Wechsel fehlgeschlagen: " + e.message);
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
+  // Zentral-Proxy (11.12., Stufe 2): Pro-Kamera-Schalter im Dialog.
+  // Gilt sofort (Pfad anlegen/löschen) UND überlebt Neustart/Export.
+  const pbApply = $("camdlg-proxy-apply");
+  if (pbApply) pbApply.onclick = async () => {
+    if (!camdlgFor) return;
+    const btn = $("camdlg-proxy-apply");
+    btn.disabled = true;
+    const st = $("camdlg-proxy-status");
+    try {
+      const want = $("camdlg-proxy-enabled").checked;
+      const res = await api("POST", `/api/cameras/${camdlgFor}/proxy/enable`,
+                            { enabled: want });
+      if (st) st.textContent = res.proxy_enabled
+        ? "Proxy aktiv — Kamera wird über MediaMTX versorgt."
+        : "Proxy aus — direkte Verbindung je Verbraucher.";
+      refresh();
+    } catch (e) {
+      if (st) st.textContent = "Fehler: " + e.message;
     } finally {
       btn.disabled = false;
     }
@@ -1031,11 +1086,16 @@ function renderList(cams) {
     const kb = cam.ki_running
       ? `<span class="wd-badge ki-badge" title="KI-Kanal aktiv (YOLO-Detektion läuft)">🧠</span>`
       : "";
+    const px = cam.proxy && cam.proxy.configured
+      ? (cam.proxy.ready
+        ? `<span class="wd-badge proxy-badge" title="Zentral-Proxy: Kamera-Stream läuft über MediaMTX (eine Kamera-Session)">🔗</span>`
+        : `<span class="wd-badge proxy-badge idle" title="Zentral-Proxy: Pfad vorhanden, keine Kamera-Session aktiv (Idle/Off)">🔗</span>`)
+      : "";
     row.innerHTML = `
       <div>
         <strong>${escapeHtml(cam.name)}</strong>
         <span class="muted small">${escapeHtml(cam.id)}</span>
-        <span class="cam-online ${camBadgeKlasse(cam)}" title="${camBadgeTitel(cam)}"></span>${rb}${kb}${wrc}
+        <span class="cam-online ${camBadgeKlasse(cam)}" title="${camBadgeTitel(cam)}"></span>${px}${rb}${kb}${wrc}
       </div>
       <div class="state">
         <span class="dot ${cam.state}"></span>${cam.state} ${wd}${rc}${hwd}${hrc}
@@ -2293,6 +2353,10 @@ $("btn-record-stop").onclick = recordStop;
 // die Motion-Snapshots — Zeitraffer-Export (Quelle „Snapshots") und
 // Historie sehen sie ohne Änderung.
 let snapState = { active: false, interval_s: 0, count: 0 };
+// Epoch-Schutz gegen Race: startet ein Poll/Refresh SEIT einem User-
+// Event (z. B. „Jetzt"), darf seine ältere Antwort die Statuszeile
+// NICHT mehr überschreiben (Bug, den der Playwright-Test aufdeckte).
+let snapEpoch = 0;
 
 // Button-Enable/Disable für die Snapshot-Steuerung: nur aktiv, wenn eine
 // Kamera ausgewählt ist (Grundsatz wie btn-record/btn-probe).
@@ -2312,8 +2376,13 @@ async function snapRefresh() {
     snapState = { active: false, interval_s: 0, count: 0 };
     return;
   }
+  const myEpoch = snapEpoch;
   try {
     const st = await api("GET", `/api/cameras/${state.selected}/record/snapshot`);
+    // Inzwischen hat der Nutzer eine Aktion angestoßen (z. B. Snapshot
+    // jetzt) — ältere Antwort verwerfen, sonst wird die neue Meldung
+    // von einem langsamen Poll-Zyklus überschrieben.
+    if (myEpoch !== snapEpoch) return;
     snapState = st;
     $("snap-interval").value = st.interval_s > 0 ? st.interval_s : "";
     if (st.active) {
@@ -2330,6 +2399,7 @@ async function snapRefresh() {
 
 if ($("btn-snap-start")) $("btn-snap-start").onclick = async () => {
   if (!state.selected) return;
+  snapEpoch++;
   const raw = parseFloat($("snap-interval").value);
   const interval = Number.isFinite(raw) && raw >= 2 ? raw : 0;
   if (!interval) {
@@ -2346,6 +2416,7 @@ if ($("btn-snap-start")) $("btn-snap-start").onclick = async () => {
 
 if ($("btn-snap-stop")) $("btn-snap-stop").onclick = async () => {
   if (!state.selected) return;
+  snapEpoch++;
   try {
     await api("POST", `/api/cameras/${state.selected}/record/snapshot/stop`);
     await snapRefresh();
@@ -2354,12 +2425,16 @@ if ($("btn-snap-stop")) $("btn-snap-stop").onclick = async () => {
 
 if ($("btn-snap-now")) $("btn-snap-now").onclick = async () => {
   if (!state.selected) return;
+  snapEpoch++;
   try {
     const r = await api("POST", `/api/cameras/${state.selected}/record/snapshot/now`);
     if (!r.ok) { alert("Snapshot fehlgeschlagen: " + (r.error || "")); return; }
     $("snap-status").textContent = `📸 ${r.time} gespeichert (${r.name})`;
-    // Kurz blinken statt Dauer-Status.
-    setTimeout(snapRefresh, 4000);
+    // Nach 4s darf der Poll-Status wieder greifen (neue Epoche).
+    const myEpoch = ++snapEpoch;
+    setTimeout(() => {
+      if (myEpoch === snapEpoch) snapRefresh();
+    }, 4000);
   } catch (err) { alert("Snapshot fehlgeschlagen: " + err.message); }
 };
 

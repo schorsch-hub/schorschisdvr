@@ -32,6 +32,7 @@ from camera.rtsp import (CameraManager, probe_stream, StreamState,
                        rtsp_args, rtsp_url_with_creds,
                        resolve_background_url, probe_fallback_urls,
                        camera_credentials)
+from camera import proxy as stream_proxy
 from camera.webrtc import WebRTCRelayManager
 from camera import creds_store
 from camera.motion import MotionManager, MotionConfig
@@ -211,6 +212,11 @@ def camera_config(cam) -> dict:
         entry["ki_fps"] = float(cam.ki_fps)
     if cam.ki_post_buffer_s is not None:
         entry["ki_post_buffer_s"] = float(cam.ki_post_buffer_s)
+    # Zentral-Proxy (11.12., Stufe 2): pro-Kamera-Option persistieren.
+    # Wichtig für Config-Export/Restore (z. B. Garten-PC), sonst springt
+    # eine deaktivierte Kamera nach dem Zurückspielen wieder auf den Proxy.
+    if getattr(cam, "proxy_enabled", None) is not None:
+        entry["proxy_enabled"] = bool(cam.proxy_enabled)
     return entry
 
 
@@ -226,6 +232,85 @@ motion = MotionManager(recordings_dir=RECORDINGS_DIR, detector_width=640,
                       zone_store=zone_store)
 recorder = RecordingManager(recordings_dir=RECORDINGS_DIR)
 webrtc = WebRTCRelayManager(manager)  # 1.12.: Kamera→MediaMTX-Relay
+
+
+# --- MediaMTX-Zentral-Proxy (11.12., Stufe 2) --------------------------
+# Eine Kamera-Session pro Kamera: MediaMTX zieht die Quelle (on-demand,
+# nur solange Consumer lesen) und verteilt an alle Consumer (KI/Motion/
+# Snapshot/Rolling/Alarm/Ton + Live-View MJPEG/HLS). Die Resolver
+# liefern die Consumer-URL/-Args; ist der Proxy-Pfad nicht da (DVR_PROXY
+# aus, MediaMTX weg, Pfad-Anlage fehlgeschlagen), kommen DIREKT-URL und
+# Normal-Args zurück — ein ausgefallener MediaMTX darf die DVR nicht
+# blind machen (weicher Fallback).
+def consumer_url(cam, background: bool = False) -> str:
+    """Consumer-URL: lokal über MediaMTX, sonst Direkt-Kamera-URL."""
+    fallback = (resolve_background_url(cam) if background
+                else rtsp_url_with_creds(cam))
+    return stream_proxy.consumer_rtsp_url(cam, fallback)
+
+
+def consumer_args(cam) -> list:
+    """Transport-Argumente passend zur Consumer-URL."""
+    return stream_proxy.consumer_rtsp_args(cam, rtsp_args(cam))
+
+
+def proxy_sync_camera(cam) -> None:
+    """Proxy-Pfad einer Kamera nachführen (add/edit/token/transport).
+
+    proxy_enabled=False → Pfad entfernen (Kamera läuft direkt, z. B.
+    für eine exotische Quelle, die der Proxy nicht sauber durchreicht).
+    """
+    if getattr(cam, "proxy_enabled", None) is False:
+        stream_proxy.remove_proxy_path(cam.id)
+        return
+    try:
+        stream_proxy.ensure_proxy_path(cam)
+    except Exception as exc:
+        logger.warning("Proxy-Pfad für %s nicht gesetzt: %s", cam.id, exc)
+
+
+def proxy_sync_all_cameras() -> None:
+    for cam in manager.list_cameras():
+        proxy_sync_camera(cam)
+
+
+def proxy_drop_camera(cam_id: str) -> None:
+    try:
+        stream_proxy.remove_proxy_path(cam_id)
+    except Exception as exc:
+        logger.warning("Proxy-Pfad für %s nicht entfernt: %s", cam_id, exc)
+
+
+# Modul-Hooks: MJPEG/HLS (rtsp.py), Audio (audio_ws.py) und WebRTC-Relay
+# (webrtc.py) laufen ab hier zentral über die Proxy-Resolver. Muss NACH
+# den obigen Definitionen stehen (Import-Zeit).
+import camera.rtsp as _rtsp_mod
+import camera.audio_ws as _audio_mod
+import camera.webrtc as _webrtc_mod
+_rtsp_mod.consumer_url = consumer_url
+_rtsp_mod.consumer_args = consumer_args
+_audio_mod.consumer_url = consumer_url
+_audio_mod.consumer_args = consumer_args
+_webrtc_mod.consumer_url = consumer_url
+_webrtc_mod.consumer_args = consumer_args
+
+
+def _proxy_source_url(cam):
+    """Quelle für den MediaMTX-Pfad (Kamera-URL, NICHT Consumer-URL!).
+
+    Hintergrund-Stream (AUTO: Substream bevorzugt, .61-Token inkl.) mit
+    Credentials — die Auswahl trifft resolve_background_url(). Der
+    Proxy-Pfad ist damit die EINE Quelle, die MediaMTX zieht; alle
+    Consumer (KI/Motion/Rolling/Live) lesen lokal.
+    """
+    return resolve_background_url(cam, use_proxy=False)
+
+
+# Proxy-Quelle setzen (Kamera-URL), NACHdem die App ihren
+# Kamera-Resolver kennt; schließt den Kreis, ohne dass proxy.py auf
+# app.py importiert (keine Zirkularität).
+stream_proxy.proxy_source_url = _proxy_source_url
+
 # Kontext-Regeln (22.11.): Engine in die Manager verdrahten — NACH der
 # Instanziierung, sonst NameError.
 motion.rule_engine = rule_engine
@@ -245,9 +330,17 @@ async def _on_transport_change(cam_id: str, transport: str) -> None:
         return
     cam.rtsp_transport = transport
     _persist_cameras()
+    proxy_sync_camera(cam)
+
+
+async def _on_url_change(cam_id: str) -> None:
+    cam = manager.get_camera(cam_id)
+    if cam is not None:
+        proxy_sync_camera(cam)
 
 
 recorder.on_transport_change = _on_transport_change
+manager.on_url_change = _on_url_change
 yolo_mgr = YoloManager(models_dir=BASE_DIR.parent / "models", detector_width=640,
                        cpu_budget=KI_CPU_BUDGET,
                        max_concurrent_ki=KI_MAX_CONCURRENT,
@@ -275,10 +368,11 @@ async def on_motion_event(cam_id: str, coverage: float) -> None:
         return
     # Ringpuffer sicherstellen (Pre-Buffer sonst leer)
     if not recorder.rolling_active(cam_id):
-        await recorder.start_rolling(cam_id, resolve_background_url(cam),
-                                    rtsp_args=rtsp_args(cam))
-    result = await recorder.trigger(cam_id, resolve_background_url(cam),
-                                   reason="motion", rtsp_args=rtsp_args(cam))
+        await recorder.start_rolling(cam_id, consumer_url(cam, background=True),
+                                    rtsp_args=consumer_args(cam))
+    result = await recorder.trigger(cam_id, consumer_url(cam, background=True),
+                                   reason="motion",
+                                   rtsp_args=consumer_args(cam))
     if result.get("ok"):
         logger.info("Auto-Aufnahme ausgelöst: %s (coverage=%.2f%%)",
                     result["event_id"], coverage * 100)
@@ -308,8 +402,8 @@ async def on_ki_event(cam_id: str, objects: list) -> None:
         return
     # Ringpuffer sicherstellen (Pre-Buffer sonst leer)
     if not recorder.rolling_active(cam_id):
-        await recorder.start_rolling(cam_id, resolve_background_url(cam),
-                                    rtsp_args=rtsp_args(cam))
+        await recorder.start_rolling(cam_id, consumer_url(cam, background=True),
+                                    rtsp_args=consumer_args(cam))
     # 27.11.: Aufnahmelänge (Post-Buffer) aus der KI-Config — Mikes
     # "Aufnahmelänge"-Feld. Fehlt sie (alte Sessions), bleibt der
     # Standard (10 s) über den None-Pfad in trigger() bestehen.
@@ -319,8 +413,9 @@ async def on_ki_event(cam_id: str, objects: list) -> None:
         post_s = float(post_s) if post_s else None
     except (TypeError, ValueError):
         post_s = None
-    result = await recorder.trigger(cam_id, resolve_background_url(cam),
-                                   reason="ki", rtsp_args=rtsp_args(cam),
+    result = await recorder.trigger(cam_id, consumer_url(cam, background=True),
+                                   reason="ki",
+                                   rtsp_args=consumer_args(cam),
                                    post_buffer_s=post_s)
     if result.get("ok"):
         klassen = ", ".join(o["class"] for o in objects)
@@ -356,7 +451,8 @@ async def lifespan(app: FastAPI):
                            ki_auto_record=entry.get("ki_auto_record"),
                            ki_trigger_classes=entry.get("ki_trigger_classes"),
                            ki_fps=entry.get("ki_fps"),
-                           ki_post_buffer_s=entry.get("ki_post_buffer_s"))
+                           ki_post_buffer_s=entry.get("ki_post_buffer_s"),
+                           proxy_enabled=entry.get("proxy_enabled"))
         # 6.12. (Mikes Auftrag): persistierte KI-Einstellungen in den
         # YoloManager heben — sonst zeigt das Panel nach einem Neustart
         # Defaults, obwohl die Config was anderes sagt.
@@ -376,6 +472,10 @@ async def lifespan(app: FastAPI):
         logger.info("Kamera geladen: %s (enabled=%s)",
                     entry.get("name", entry["id"]),
                     bool(entry.get("enabled", True)))
+    # Proxy-Pfade für alle Kameras nachführen (Stufe 2). Fehlt MediaMTX
+    # oder ist DVR_PROXY=off, bleiben die Consumer im Direkt-Modus
+    # (weicher Fallback, siehe consumer_url/consumer_args).
+    proxy_sync_all_cameras()
     storage_mgr.start()  # Auto-Cleanup mit Retention-Policy
     # Reachability-Prober (20.11.): TCP-Ping je Kamera alle 60s →
     # Online-Badge im Kamera-Menü.
@@ -590,6 +690,12 @@ async def list_cameras():
         # der 5-s-Zyklus von /api/cameras trägt sie mit.
         c["rolling"] = recorder.rolling_active(c["id"])
         c["ki_running"] = yolo_mgr.is_running(c["id"])
+        # Proxy-Badge (11.12., Stufe 2): läuft die Kamera über den
+        # MediaMTX-Zentral-Proxy (Konfiguration + aktive Session)?
+        try:
+            c["proxy"] = stream_proxy.proxy_status(c["id"])
+        except Exception:
+            c["proxy"] = {"configured": False, "ready": False}
     return snap
 
 
@@ -610,8 +716,9 @@ async def add_camera(payload: dict):
     cred_file = None
     if cred_user and cred_pass:
         cred_file = creds_store.save(CREDS_DIR, cam_id, cred_user, cred_pass)
-    manager.add_camera(cam_id, name, rtsp_url, cred_file=cred_file)
+    cam = manager.add_camera(cam_id, name, rtsp_url, cred_file=cred_file)
     save_config([camera_config(c) for c in manager.list_cameras()])
+    proxy_sync_camera(cam)
     return {"ok": True, "id": cam_id}
 
 
@@ -626,6 +733,7 @@ async def remove_camera(cam_id: str):
     await yolo_mgr.stop(cam_id)
     await recorder.stop_snapshot(cam_id)
     manager.remove_camera(cam_id)   # entsorgt auch den Watchdog
+    proxy_drop_camera(cam_id)
     # Pro-Kamera-Credentials aufräumen (16.11.): tote .env-Dateien sammeln
     # sonst im Bind-Mount. Failure ist egal — Kamera ist ohnehin weg.
     if cam.cred_file:
@@ -899,6 +1007,7 @@ async def select_stream(cam_id: str, payload: dict):
     await manager.stop_mjpeg(cam_id)
     await manager.stop_hls(cam_id)
     cam.rtsp_url = url
+    proxy_sync_camera(cam)
     if war_an:
         await manager.start_mjpeg(cam_id)
     _persist_cameras()
@@ -927,6 +1036,68 @@ async def stop_mjpeg(cam_id: str):
 # (start/stop/status) und die WHEP-Signalisierung (SDP-hin/zurück). ICE/RTP/
 # DTLS geht direkt zu den MediaMTX-Candidates (LAN- + VPN-IP). Siehe
 # camera/webrtc.py Modul-Doku.
+
+# ------------------------------------------------------------------
+# MediaMTX-Zentral-Proxy: Status + Steuerung (Stufe 2)
+# ------------------------------------------------------------------
+
+@app.get("/api/cameras/{cam_id}/proxy/status")
+async def proxy_cam_status(cam_id: str):
+    """Proxy-Zustand einer Kamera (Pfad + aktive Kamera-Session).
+
+    configured = Pfad in MediaMTX gesetzt; ready = MediaMTX hält gerade
+    die Kamera-Verbindung (Consumer aktiv). Fehlt MediaMTX oder ist
+    DVR_PROXY=off, ist configured=false und die Consumer laufen direkt.
+    """
+    if not manager.get_camera(cam_id):
+        raise HTTPException(404, "Kamera nicht gefunden")
+    st = stream_proxy.proxy_status(cam_id)
+    cam = manager.get_camera(cam_id)
+    # Per-Kamera-Schalter (UI/ Config) hat Vorrang vor dem globalen
+    # DVR_PROXY-Default. Bug vor 11.12.: st["proxy_enabled"] wurde mit
+    # dem globalen Wert überschrieben — die Checkbox sprang nach dem
+    # Speichern optisch wieder an.
+    per_cam = getattr(cam, "proxy_enabled", None)
+    st["proxy_enabled"] = (stream_proxy.proxy_enabled()
+                           if per_cam is None else bool(per_cam))
+    st["mmtx_available"] = stream_proxy.proxy_available()
+    st["local_url"] = stream_proxy.proxy_rtsp_url(cam_id) \
+        if st.get("configured") else None
+    return st
+
+
+@app.post("/api/cameras/{cam_id}/proxy/refresh")
+async def proxy_cam_refresh(cam_id: str):
+    """Proxy-Pfad neu setzen (z. B. nach URL-Wechsel/Diagnose)."""
+    cam = manager.get_camera(cam_id)
+    if not cam:
+        raise HTTPException(404, "Kamera nicht gefunden")
+    result = await asyncio.to_thread(stream_proxy.ensure_proxy_path, cam)
+    return result
+
+
+@app.post("/api/cameras/{cam_id}/proxy/enable")
+async def proxy_cam_enable(cam_id: str, payload: Optional[dict] = None):
+    """Proxy-Modus für EINE Kamera umschalten (Stufe 2 Einstellbarkeit).
+
+    Body: {"enabled": true|false}. false = Kamera läuft klassisch direkt
+    (kein MediaMTX-Pfad); true = Pfad wird angelegt.
+    """
+    cam = manager.get_camera(cam_id)
+    if not cam:
+        raise HTTPException(404, "Kamera nicht gefunden")
+    payload = payload or {}
+    want = bool(payload.get("enabled", True))
+    if not hasattr(cam, "proxy_enabled") or cam.proxy_enabled is None:
+        cam.proxy_enabled = True
+    cam.proxy_enabled = want
+    if want:
+        stream_proxy.ensure_proxy_path(cam)
+    else:
+        stream_proxy.remove_proxy_path(cam_id)
+    save_config([camera_config(c) for c in manager.list_cameras()])
+    return {"ok": True, "proxy_enabled": want}
+
 
 @app.post("/api/cameras/{cam_id}/webrtc/start")
 async def start_webrtc(cam_id: str, payload: dict | None = None):
@@ -1231,8 +1402,8 @@ async def motion_start(cam_id: str, payload: Optional[dict] = None):
         raise HTTPException(400, f"Ungültige Parameter: {exc}")
     if not 1 <= cfg.sensitivity <= 100:
         raise HTTPException(400, "sensitivity muss 1-100 sein")
-    ok = await motion.start(cam_id, resolve_background_url(cam), cfg,
-                            rtsp_args=rtsp_args(cam))
+    ok = await motion.start(cam_id, consumer_url(cam, background=True), cfg,
+                            rtsp_args=consumer_args(cam))
     return {"ok": ok, "status": "running" if ok else "failed"}
 
 
@@ -1310,8 +1481,9 @@ async def record_rolling_start(cam_id: str, payload: Optional[dict] = None):
     if not cam:
         raise HTTPException(404, "Kamera nicht gefunden")
     recorder.configure(cam_id, RecordConfig())
-    ok = await recorder.start_rolling(cam_id, resolve_background_url(cam),
-                                     rtsp_args=rtsp_args(cam))
+    ok = await recorder.start_rolling(
+        cam_id, consumer_url(cam, background=True),
+        rtsp_args=consumer_args(cam))
     return {"ok": ok, "rolling": recorder.rolling_active(cam_id)}
 
 
@@ -1346,8 +1518,8 @@ async def record_snapshot_start(cam_id: str, payload: Optional[dict] = None):
     if interval and not (2 <= interval <= 3600):
         raise HTTPException(400, "interval_s muss 2–3600 sein (0 = aus)")
     ok = await recorder.start_snapshot(
-        cam_id, resolve_background_url(cam), interval_s=interval,
-        rtsp_args=rtsp_args(cam))
+        cam_id, consumer_url(cam, background=True), interval_s=interval,
+        rtsp_args=consumer_args(cam))
     return {"ok": ok, **recorder.snapshot_status(cam_id)}
 
 
@@ -1374,7 +1546,8 @@ async def record_snapshot_now(cam_id: str):
     if not cam:
         raise HTTPException(404, "Kamera nicht gefunden")
     return await recorder.snapshot_now(
-        cam_id, resolve_background_url(cam), rtsp_args=rtsp_args(cam))
+        cam_id, consumer_url(cam, background=True),
+        rtsp_args=consumer_args(cam))
 
 @app.post("/api/cameras/{cam_id}/record/rolling/stop")
 async def record_rolling_stop(cam_id: str):
@@ -1389,10 +1562,10 @@ async def record_trigger(cam_id: str, payload: Optional[dict] = None):
         raise HTTPException(404, "Kamera nicht gefunden")
     payload = payload or {}
     return await recorder.trigger(
-        cam_id, resolve_background_url(cam),
+        cam_id, consumer_url(cam, background=True),
         reason=str(payload.get("reason", "manual")),
         post_buffer_s=payload.get("post_buffer_s"),
-        rtsp_args=rtsp_args(cam),
+        rtsp_args=consumer_args(cam),
     )
 
 
@@ -2245,10 +2418,8 @@ async def camera_snapshot(cam_id: str):
     try:
         proc = await asyncio.create_subprocess_exec(
             "ffmpeg", "-hide_banner", "-loglevel", "error",
-            *rtsp_args(cam),
-            # 27.11. (Tapo .66): Schnappschüsse aus dem Substream —
-            # stream1 bleibt der Vorschau (Session-Limit der Kamera).
-            "-i", resolve_background_url(cam),
+            *consumer_args(cam),
+            "-i", consumer_url(cam, background=True),
             "-frames:v", "1",
             "-q:v", "3",
             str(tmp),
@@ -3183,7 +3354,7 @@ async def ki_start(cam_id: str, payload: Optional[dict] = None):
         raise HTTPException(400, "post_buffer_s muss zwischen 1 und 300 liegen")
     # 27.11. (KI-Selbststopp-Fix): Die KI zieht den Substream — 2
     # stream1-Sessions kickt die Tapo. Die Vorschau bleibt auf stream1.
-    ok = await yolo_mgr.start(cam_id, resolve_background_url(cam), {
+    ok = await yolo_mgr.start(cam_id, consumer_url(cam, background=True), {
         "conf": float(payload.get("conf", 0.4)),
         "classes": classes if isinstance(classes, list) else None,
         "cooldown_s": float(payload.get("cooldown_s", 5.0)),
@@ -3191,7 +3362,7 @@ async def ki_start(cam_id: str, payload: Optional[dict] = None):
         "trigger_classes": tc if isinstance(tc, list) else None,
         "ki_fps": ki_fps,
         "post_buffer_s": post_buffer_s,
-        "rtsp_args": rtsp_args(cam),
+        "rtsp_args": consumer_args(cam),
     })
     return {"ok": ok, "status": "running" if ok else "failed"}
 
@@ -3251,9 +3422,8 @@ async def ki_detect(cam_id: str, payload: Optional[dict] = None):
     try:
         proc = await _a.create_subprocess_exec(
             "ffmpeg", "-hide_banner", "-loglevel", "error",
-            *rtsp_args(cam),
-            # 27.11. (Tapo .66): wie camera_snapshot — Substream.
-            "-i", resolve_background_url(cam),
+            *consumer_args(cam),
+            "-i", consumer_url(cam, background=True),
             "-frames:v", "1", "-q:v", "3", str(tmp),
             stdout=_a.subprocess.DEVNULL, stderr=_a.subprocess.PIPE)
         await _a.wait_for(proc.wait(), timeout=20)

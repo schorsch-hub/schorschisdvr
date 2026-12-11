@@ -57,6 +57,20 @@ from camera.rtsp import (
 
 logger = logging.getLogger("webrtc")
 
+
+# Proxy-Resolver (Stufe 2, 11.12.): app.py hängt hier die zentrale
+# Consumer-Auflösung ein. Default = Direkt-Kamera (standalone-fähig).
+def consumer_url(cam, background: bool = False) -> str:
+    from camera.rtsp import rtsp_url_with_creds, resolve_background_url
+    return resolve_background_url(cam) if background \
+        else rtsp_url_with_creds(cam)
+
+
+def consumer_args(cam) -> list:
+    from camera.rtsp import rtsp_args
+    return rtsp_args(cam)
+
+
 # MediaMTX-API (nur loopback — 127.0.0.1, nie via LAN/VPN erreichbar).
 MMTX_API = "http://127.0.0.1:9997"
 # WHEP-Port (host-Modus: direkt auf dem Host-Port).
@@ -173,8 +187,11 @@ class WebRTCRelayManager:
         # 'h264' → v1-Entscheidung: gleich transkodieren (siehe Modul-Doku).
         cmd = [
             _ffmpeg_path(), "-hide_banner", "-loglevel", "error",
-        ] + rtsp_args(cam) + [
-            "-i", rtsp_url_with_creds(cam),
+        ] + consumer_args(cam) + [
+            # Stufe 2 (11.12.): Der Relay holt die Vorschau aus dem
+            # Zentral-Pfad (kein direkter Kamera-Zugriff mehr) und
+            # transkodiert ihn für den Browser in den webrtc_<id>-Pfad.
+            "-i", consumer_url(cam),
             "-c:v", "libx264",
             "-preset", "veryfast",
             "-tune", "zerolatency",
@@ -237,10 +254,10 @@ class WebRTCRelayManager:
             relay.started_at = time.time()
             relay.error = None
             relay._drain_task = asyncio.create_task(self._drain_stderr(cam_id))
-            # Pfad muss in MediaMTX existieren (vorher ensured, hier Retry).
-            if not await self._ensure_path(cam_id):
-                await self._kill(cam_id)
-                return False
+            # Stufe 2: KEIN eigener Publisher-Pfad mehr — der Relay
+            # published in den Zentral-Pfad (source ist der Kamera-Pull).
+            # Ein gleichnamiger Pfad mit source=publisher würde den
+            # Zentral-Pfad nach Aktivierung überschreiben (400 Bad Request).
             # Ready-Warten (Publisher muss verbinden; max. ~10 s):
             for _ in range(10):
                 await asyncio.sleep(1)

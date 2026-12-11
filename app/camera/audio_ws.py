@@ -45,6 +45,21 @@ from camera.rtsp import _ffmpeg_path, rtsp_args, rtsp_url_with_creds, resolve_ba
 
 logger = logging.getLogger("audio")
 
+
+# Proxy-Resolver (Stufe 2, 11.12., Mikes Auftrag): app.py hängt hier
+# seine Resolver ein (consumer_url/args aus dem MediaMTX-Zentral-Proxy).
+# Default = Direkt-Kamera, damit das Modul auch ohne app-Verkabelung
+# funktioniert (Tests, Standalone).
+def consumer_url(cam, background: bool = False) -> str:
+    from camera.rtsp import rtsp_url_with_creds, resolve_background_url
+    return resolve_background_url(cam) if background \
+        else rtsp_url_with_creds(cam)
+
+
+def consumer_args(cam) -> list:
+    from camera.rtsp import rtsp_args
+    return rtsp_args(cam)
+
 # PCM-Parameter. MÜSSEN exakt zum Client passen (Web Audio API ScriptProcessor
 # / AudioWorker erwartet diese Werte sonst als falsche Samplerate).
 SAMPLE_RATE = 48000
@@ -152,11 +167,8 @@ class AudioManager:
         cmd = [
             _ffmpeg_path(),
             "-hide_banner", "-loglevel", "error",
-        ] + rtsp_args(cam) + [
-            # 27.11. (Tapo .66): Ton kommt aus dem Substream — die Kamera
-            # hat pcm_alaw auf BEIDEN Streams (ffprobe bestätigt), aber der
-            # Substream spart eine stream1-Session für die Vorschau.
-            "-i", resolve_background_url(cam),
+        ] + consumer_args(cam) + [
+            "-i", consumer_url(cam, background=True),
             "-vn",                       # nur Ton
             "-f", "s16le",               # Rohformat, kein Container
             "-acodec", "pcm_s16le",

@@ -23,6 +23,41 @@ from camera.token_refresh import load_credential  # noqa: E402
 logger = logging.getLogger("camera")
 
 
+# Proxy-Resolver (Stufe 2, 11.12.): app.py hängt hier die zentrale
+# MediaMTX-Consumer-Auflösung ein (consumer_url/consumer_args).
+# Default = Direkt-Kamera (kein Proxy) — das Modul bleibt standalone
+# lauffähig (Tests, Diagnose-Skripte). Die App setzt die Hooks nach
+# Instanziierung von CameraManager.
+def consumer_url(cam, background: bool = False) -> str:
+    return resolve_background_url(cam) if background \
+        else rtsp_url_with_creds(cam)
+
+
+def consumer_args(cam) -> list:
+    return rtsp_args(cam)
+
+
+# Proxy-Anbindung (Stufe 2): Lazy-Import, weil proxy.py seinerseits
+# rtsp_url_with_creds aus diesem Modul zieht (Zirkularität).
+def _proxy_configured(cam_id: str) -> bool:
+    """Ist ein MediaMTX-Proxy-Pfad für diese Kamera eingerichtet?
+
+    Lazy/fail-safe: Fehler (Proxy-Modul fehlt, API weg) → False →
+    Consumer laufen direkt (nie komplett blind)."""
+    try:
+        from camera import proxy as _proxy
+        return _proxy._proxy_path_configured(cam_id)
+    except Exception:
+        return False
+
+
+def _proxy_rtsp(cam_id: str) -> str:
+    from camera import proxy as _proxy
+    return f"{_proxy.MMTX_RTSP}/{_proxy.proxy_path(cam_id)}"
+
+
+
+
 class StreamState(str, Enum):
     STOPPED = "stopped"
     CONNECTING = "connecting"
@@ -136,6 +171,11 @@ class Camera:
     # Global-Default (max_width) bzw. volle Quell-Framerate.
     view_width: Optional[int] = None
     view_fps: Optional[float] = None
+    # MediaMTX-Zentral-Proxy (11.12., Stufe 2): pro Kamera aktiv/inaktiv.
+    # None = Global-Default (an). False = diese Kamera läuft klassisch
+    # direkt (kein MediaMTX-Pfad), z. B. weil sie einen exotischen Stream
+    # braucht, den der Proxy nicht sauber durchreicht.
+    proxy_enabled: Optional[bool] = None
     # --- KI-Panel-Einstellungen (6.12., Mikes Auftrag) -----------------
     # Pro Kamera persistiert — vorher lebten conf/Trigger/Alarm-Record
     # nur im RAM des YoloManagers und starben mit jedem Neustart. Die UI
@@ -362,12 +402,16 @@ def _hikvision_substream(cam: "Camera") -> Optional[str]:
     return None
 
 
-def resolve_background_url(cam: "Camera") -> str:
+def resolve_background_url(cam: "Camera", use_proxy: bool = True) -> str:
     """URL für ALLE Hintergrund-Consumer (KI, Rolling, Alarm, Ton).
 
     Priorität: explizites background_stream_url → AUTO (Substream, falls
     vorhanden) → Hauptstream. Credentials werden wie bei der Vorschau
     ergänzt (rtsp_url_with_creds übernimmt das).
+
+    use_proxy=False (Proxy-Quelle!): liefert IMMER die Kamera-URL, nie
+    die lokale MediaMTX-URL — sonst würde MediaMTX sich selbst als
+    Quelle eintragen (Endlosschleife).
     """
     explicit = getattr(cam, "background_stream_url", None)
     if explicit:
@@ -383,6 +427,11 @@ def resolve_background_url(cam: "Camera") -> str:
     auto = _hikvision_substream(cam)
     if auto:
         return rtsp_url_with_creds(cam, url=auto)
+    # Stufe 2: Proxy-Pfad → alle Consumer ziehen lokal von MediaMTX.
+    # Die Auswahl (Haupt/Substream) ist bereits in der Proxy-Quelle
+    # getroffen — hier nur noch die lokale URL.
+    if use_proxy and _proxy_configured(cam.id):
+        return _proxy_rtsp(cam.id)
     return rtsp_url_with_creds(cam)
 
 
@@ -394,6 +443,11 @@ def rtsp_args(cam: "Camera") -> list:
     (TCP und UDP liefern beide 2304x1296, sobald user:pw@ in der URI steht).
     Pro Kamera umschaltbar für Fälle, die UDP brauchen.
     """
+    # Im Proxy-Modus ist der Consumer-Transport IMMER tcp (lokaler
+    # MediaMTX-RTSP-Server). Die Kamera-Transportwahl (z. B. UDP bei
+    # der .61) betrifft nur die MediaMTX-zu-Kamera-Verbindung.
+    if _proxy_configured(cam.id):
+        return ["-rtsp_transport", "tcp"]
     transport = (cam.rtsp_transport or "tcp").lower()
     if transport not in ("tcp", "udp", "udp_multicast", "http"):
         transport = "tcp"
@@ -418,6 +472,9 @@ class CameraManager:
                  hls_segment_time: int = 2,
                  hls_window_segments: int = 30):
         self.cameras: Dict[str, Camera] = {}
+        # Stufe 2: Callback nach Token-Refresh (Proxy-Quelle aktualisiert).
+        # app.py hängt proxy_sync_camera(cam) ein (async callable).
+        self.on_url_change = None
         self.recordings_dir = Path(recordings_dir)
         self.hls_dir = self.recordings_dir / "hls"
         self.max_width = max_width
@@ -548,7 +605,8 @@ class CameraManager:
                    ki_auto_record: Optional[bool] = None,
                    ki_trigger_classes: Optional[List[str]] = None,
                    ki_fps: Optional[float] = None,
-                   ki_post_buffer_s: Optional[float] = None) -> Camera:
+                   ki_post_buffer_s: Optional[float] = None,
+                   proxy_enabled: Optional[bool] = None) -> Camera:
         cam = Camera(id=cam_id, name=name, rtsp_url=rtsp_url,
                      token_ip=token_ip, token_port=token_port,
                      token_cred_file=token_cred_file,
@@ -566,7 +624,8 @@ class CameraManager:
                      ki_auto_record=ki_auto_record,
                      ki_trigger_classes=list(ki_trigger_classes) if ki_trigger_classes else None,
                      ki_fps=ki_fps,
-                     ki_post_buffer_s=ki_post_buffer_s)
+                     ki_post_buffer_s=ki_post_buffer_s,
+                     proxy_enabled=proxy_enabled)
         self.cameras[cam_id] = cam
         return cam
 
@@ -602,6 +661,12 @@ class CameraManager:
             if fresh and fresh != cam.rtsp_url:
                 cam.rtsp_url = fresh
                 log_refreshed(cam.id, fresh)
+                # Stufe 2: MediaMTX zieht sonst mit der alten Token-URI
+                # weiter (bzw. bis zum nächsten Consumer-Restart).
+                cb = getattr(self, "on_url_change", None)
+                if cb:
+                    import asyncio as _a
+                    _a.create_task(cb(cam.id))
         except Exception as exc:
             # Nie den Stream-Start killen — nur protokollieren.
             logger.warning("Token-Refresh %s fehlgeschlagen: %s",
@@ -665,8 +730,8 @@ class CameraManager:
                 _ffmpeg_path(),
                 "-hide_banner",
                 "-loglevel", "error",
-            ] + rtsp_args(cam) + [
-                "-i", rtsp_url_with_creds(cam),
+            ] + consumer_args(cam) + [
+                "-i", consumer_url(cam),
                 # View-Filterkette (16.11.): fps zuerst (weniger Frames
                 # dekodieren heißt weniger Arbeit GANZ vorne), dann scale.
                 # cam.view_width None = Global-Default max_width.
@@ -708,7 +773,9 @@ class CameraManager:
             # Prozess-Neustart (Watchdog) erzeugt ein neues stdout, der alte
             # Reader würde sonst weiter die tote Pipe lesen.
             await self._start_reader(cam_id, proc)
-            logger.info("MJPEG gestartet: %s (%s)", cam.name, cam.rtsp_url)
+            logger.info("MJPEG gestartet: %s (Kamera %s, Quelle %s)",
+                        cam.name, cam.rtsp_url, _proxy_rtsp(cam.id)
+                        if _proxy_configured(cam.id) else "direkt")
             return True
         except Exception as exc:
             cam.state = StreamState.ERROR
@@ -1246,7 +1313,7 @@ class CameraManager:
             if old.suffix in (".ts", ".m3u8"):
                 old.unlink(missing_ok=True)
 
-        has_audio = await self._stream_has_audio(rtsp_url_with_creds(cam))
+        has_audio = await self._stream_has_audio(consumer_url(cam))
         w = self.max_width                       # 1280 (oder kleiner)
         maps = ["[v1out]", "[v2out]"]
         if has_audio:
@@ -1274,8 +1341,8 @@ class CameraManager:
         cmd = [
             _ffmpeg_path(),
             "-hide_banner", "-loglevel", "error",
-        ] + rtsp_args(cam) + [
-            "-i", rtsp_url_with_creds(cam),
+        ] + consumer_args(cam) + [
+            "-i", consumer_url(cam),
             "-filter_complex", filter_c,
         ]
         for m in maps:
@@ -1328,9 +1395,11 @@ class CameraManager:
             cam.hls_error = None
             logger.info(
                 "Multi-Variant-HLS gestartet: %s (480p+%dp, %ds Fenster"
-                " = %d Segmente%s)",
+                " = %d Segmente%s, Quelle %s)",
                 cam.name, w, self.hls_window_seconds,
-                self.hls_window_segments, ", Audio" if has_audio else "")
+                self.hls_window_segments, ", Audio" if has_audio else "",
+                _proxy_rtsp(cam.id) if _proxy_configured(cam.id)
+                else "direkt")
             # Gleiche Schutz wie beim MJPEG: stderr wird gelesen, sonst
             # vollläuft der Puffer und FFMPEG blockiert auf write().
             await self._start_drain(cam, "hls_drain", "hls_stderr_tail", proc)

@@ -1779,3 +1779,7 @@ button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err)
 .tl-viewer video {
   border-radius: 0 0 6px 6px;
 }
+
+/* Proxy-Badge (11.12., Stufe 2): Zentral-Proxy aktiv/verbunden */
+.wd-badge.proxy-badge { color: var(--ok); }
+.wd-badge.proxy-badge.idle { color: var(--warn); opacity: .6; }

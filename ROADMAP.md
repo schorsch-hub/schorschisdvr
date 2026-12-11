@@ -1,6 +1,6 @@
 # ROADMAP — SchorschisDVR
 
-**Stand: 10. Dezember 2026** — Standalone-Release läuft produktiv auf zwei Boxen (Homelab + Garten-PC), Public-Repo sauber.
+**Stand: 11. Dezember 2026** — Standalone-Release läuft produktiv auf zwei Boxen (Homelab + Garten-PC), Public-Repo sauber.
 
 > Für Einsteiger: erst [`README.md`](README.md) lesen. Diese Roadmap hält fest, **was läuft**, **was offen** ist und **wie es dazu kam**.
 
@@ -39,6 +39,56 @@
 - `kitest169`-Publisher läuft ad hoc (nicht per Supervisor) — nur relevant, wenn der Pfad öfter gebraucht wird.
 - Echter Browser-Test hinter SSO für WebRTC (Kette per aiortc-Client bewiesen, UI-Klick nicht selbst gemacht).
 - Inline-URL-Credentials an zwei Kameras (`.59`, Tapo `.66`) — functional, aber Klartext in der config.json; ideal wäre `cred_file` wie die anderen (A0-Sparring 6.12.).
+
+---
+
+## ✅ Erledigt 11.12.: MediaMTX-Zentral-Proxy (Stufe 2, Mikes Auftrag)
+
+**Ziel:** Eine RTSP-Session pro Kamera. MediaMTX zieht die Quelle einmal und
+verteilt an alle Consumer (Live-View MJPEG/HLS, WebRTC-WHEP, KI, Motion,
+Snapshot, Rolling, Audio). Ein-Session-Kameras (Garten `.252`, Tapo `.66`)
+sollen damit aufhören, Sessions zwischen Consumern aufzuteilen.
+
+**Umsetzung:**
+
+1. Neues Modul `app/camera/proxy.py`: legt je Kamera einen MediaMTX-Pfad über
+   die v3-API an (`cam_<id>`, Quelle mit Credentials/Token, permanent:
+   `sourceOnDemand=False`). `consumer_rtsp_url()`/`consumer_rtsp_args()`
+   liefern den lokalen Pfad + TCP, falls konfiguriert, sonst Direkt-URL
+   (Auto-Fallback, wenn MediaMTX/DVR_PROXY aus).
+2. Resolver in `rtsp.py` (`resolve_source_url`/`resolve_background_url`),
+   eingehängt in alle Consumer: MJPEG/HLS, `record.py`, `motion.py`,
+   `yolo_detect.py`, `audio_ws.py`, `webrtc.py` (Relay).
+3. Kamera-Quellen-Hook: Token-Refresh + Transportwechsel + Stream-Wechsel
+   rufen `proxy_sync_camera()` → Pfad-Update in MediaMTX.
+4. Pro-Kamera-Schalter `proxy_enabled` (Kamera-Dialog): Pfad an/aus,
+   persistent in config.json und Config-Export/Restore; Neustart-safe.
+5. Sichtbarkeit: `🔗`-Badge im Kameramenü (bereit = grün, Pfad ohne
+   Session = gedimmt), Status-API `/api/cameras/<id>/proxy/status`.
+
+**Unterwegs gefunden (eigene Tests):**
+
+1. **Source-Loop:** Der Resolver lieferte für den MediaMTX-Pfad die bereits
+   proxyfizierte URL zurück — MediaMTX-Quelle = `rtsp://127.0.0.1:8554/cam_x`
+   (Selbstbezug). Fix: `proxy_source_url()` und
+   `resolve_background_url(cam, use_proxy=False)` erzwingen die echte Quelle.
+2. **ffplay/ffmpeg-Rückkopplung:** Ohne `DVR_PROXY` war zunächst unklar, ob
+   Direkt-URL-Logs wirklich direkte Prozesse beweisen. Neue Log-Zeile
+   „Quelle …“ macht die Consumer-URL pro Start sichtbar.
+3. **Status-API überschrieb UI-Schalter:** `proxy/status` gab immer den
+   globalen `DVR_PROXY`-Wert zurück — Checkbox sprang nach dem Speichern
+   wieder an. Fix: Per-Kamera-Flag hat Vorrang.
+4. **Snapshot-Status-Race:** 10-s-Poll überschrieb die „📸 gespeichert“-
+   Kurzmeldung. Epoch-Schutz (`snapEpoch`) im Frontend.
+
+**Abnahme:** UI-E2E (Playwright) für Snapshot („Jetzt“, Dauer-Snapshot,
+Stop, Race) und Proxy-Dialog (Checkbox, Badge, Config-Export `proxy_enabled`)
+sowie Neustart-Persistenz bewiesen. **Nicht live bewiesen:** die vier
+echten IP-Kameras — sie sind seit 11.12. vormittags (vor dem Proxy-Bau)
+netzseitig nicht erreichbar (ARP FAILED, auch Host→Kamera und Raspi/TV).
+Der lokale Fixture-Stream `fuzo` läuft durchgehend über den Proxy
+(`ready=true`, MJPEG/Rolling/KI/Snapshot/HLS-Quelle verifiziert); die
+Kamera-Consumer müssen nach Netz-Rückkehr erneut geprüft werden.
 
 ---
 
