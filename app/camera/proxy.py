@@ -563,8 +563,61 @@ def sync_relays(cameras) -> dict:
             stop_relay(cid)
     out = {}
     for cid, cam in wanted.items():
+        guard_register(cam)
         start_relay(cam)
         out[cid] = relay_health(cid)
     for cam in cameras:
         out.setdefault(cam.id, relay_health(cam.id))
     return out
+
+
+# ---------------------------------------------------------------- Relay-Wache
+# Wiedereinstieg für abgestürzte Relay-Prozesse (12.12., Live-Befund
+# Homelab): `sync_relays` lief nur EINMAL beim App-Start. Starb der
+# Relay-ffmpeg danach (oder scheiterte der Start beim Bootstrap, weil
+# MediaMTX noch nicht bereit war), blieb der Pfad für immer stumm — die
+# Kamera zeigt „Proxy nicht bereit", ohne dass irgendwas neu startet.
+# Diese Schleife prüft alle 20 s und startet neu (Backoff steckt bereits
+# in start_relay, hier wird sie nicht umgangen).
+RELAY_GUARD_S = 20.0
+
+_guard_cams: dict = {}          # cam_id -> Camera-Objekt (für Neustart)
+_guard_task = None
+
+
+def guard_register(cam) -> None:
+    """Kamera für die Wache merken (aus proxy_sync_camera/sync_relays)."""
+    if needs_relay(cam.id):
+        _guard_cams[cam.id] = cam
+
+
+def guard_unregister(cam_id: str) -> None:
+    _guard_cams.pop(cam_id, None)
+
+
+async def _guard_loop() -> None:
+    while True:
+        try:
+            for cid in list(_guard_cams):
+                if not relay_running(cid):
+                    start_relay(_guard_cams[cid])
+                    if relay_running(cid):
+                        logger.info("Relay-Wache: %s neu gestartet", cid)
+        except Exception as exc:
+            logger.warning("Relay-Wache: %s", exc)
+        await asyncio.sleep(RELAY_GUARD_S)
+
+
+def guard_start() -> None:
+    """Wache starten (idempotent) — APP ruft das im Lifespan auf."""
+    global _guard_task
+    if _guard_task is None or _guard_task.done():
+        _guard_task = asyncio.create_task(_guard_loop())
+        logger.info("Relay-Wache gestartet (alle %ss)", int(RELAY_GUARD_S))
+
+
+def guard_stop() -> None:
+    global _guard_task
+    if _guard_task and not _guard_task.done():
+        _guard_task.cancel()
+    _guard_task = None

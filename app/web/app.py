@@ -254,6 +254,12 @@ def consumer_args(cam) -> list:
 
 def proxy_sync_camera(cam) -> None:
     """Proxy-Pfad einer Kamera nachführen (add/edit/token/transport).
+    # Relay-Kamera für die Wache merken (12.12.: sonst bleibt ein
+    # abgestürzter Relay für immer tot).
+    try:
+        stream_proxy.guard_register(cam)
+    except Exception:
+        pass
 
     proxy_enabled=False → Pfad entfernen (Kamera läuft direkt, z. B.
     für eine exotische Quelle, die der Proxy nicht sauber durchreicht).
@@ -523,6 +529,11 @@ async def lifespan(app: FastAPI):
     # parallel — hier würde ein await den Lifespan um bis zu 8s ziehen
     # und /api/health (Docker-Healthcheck start_period=20s) verzögern.
     await asyncio.to_thread(proxy_sync_all_cameras)
+    # Relay-Wache: startet abgestürzte Quellen-Relays neu (12.12.).
+    try:
+        stream_proxy.guard_start()
+    except Exception as exc:
+        logger.warning("Relay-Wache nicht startbar: %s", exc)
     storage_mgr.start()  # Auto-Cleanup mit Retention-Policy
     # Reachability-Prober (20.11.): TCP-Ping je Kamera alle 60s →
     # Online-Badge im Kamera-Menü.
