@@ -43,8 +43,12 @@ from camera.rtsp import rtsp_url_with_creds
 
 logger = logging.getLogger("proxy")
 
-MMTX_API = "http://127.0.0.1:9997"
-MMTX_RTSP = "rtsp://127.0.0.1:8554"
+# Ports konfigurierbar (12.12.): erlaubt eine zweite Instanz auf derselben
+# Box (Fresh-Install-Test) und eigene Ports auf anderen Hosts.
+MMTX_API_PORT = os.environ.get("DVR_MMTX_API_PORT", "9997")
+MMTX_RTSP_PORT = os.environ.get("DVR_MMTX_RTSP_PORT", "8554")
+MMTX_API = f"http://127.0.0.1:{MMTX_API_PORT}"
+MMTX_RTSP = f"rtsp://127.0.0.1:{MMTX_RTSP_PORT}"
 # Kamera-Anbindung: permanent (Default). Mikes Ziel ist EIN guter Stream
 # pro Kamera durch MediaMTX, dauerhaft verfügbar (keine Startlatenz bei
 # ersten Consumer). On-Demand wurde am 11.12. live vermessen: bei

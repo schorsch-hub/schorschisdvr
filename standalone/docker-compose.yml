@@ -34,7 +34,7 @@ services:
       args:
         APP_VERSION: ${APP_VERSION:-dev}
     image: schorschisdvr:local
-    container_name: schorschisdvr
+    container_name: "${DVR_CONTAINER_NAME:-schorschisdvr}"
     restart: unless-stopped
     # 29.11.: Bridge → host (WebRTC-Option A, siehe Kopfkommentar).
     network_mode: host
@@ -62,6 +62,17 @@ services:
       # (Hikvision .59). Leer = kein Relay.
       DVR_PROXY_RELAY_CAMS: "${DVR_PROXY_RELAY_CAMS:-}"
       KI_MAX_CONCURRENT: "${DVR_KI_MAX_CONCURRENT:-2}"
+      # Ports (12.12.): App + MediaMTX konfigurierbar — nötig für eine
+      # ZWEITE Instanz auf derselben Box (Fresh-Install-Test neben der
+      # produktiven) und für Hosts, wo 8091/8554 belegt sind.
+      DVR_APP_PORT: "${DVR_APP_PORT:-8091}"
+      DVR_MMTX_RTSP_PORT: "${DVR_MMTX_RTSP_PORT:-8554}"
+      DVR_MMTX_API_PORT: "${DVR_MMTX_API_PORT:-9997}"
+      DVR_MMTX_WEBRTC_PORT: "${DVR_MMTX_WEBRTC_PORT:-8889}"
+      DVR_MMTX_HLS_PORT: "${DVR_MMTX_HLS_PORT:-8898}"
+      DVR_MMTX_RTMP_PORT: "${DVR_MMTX_RTMP_PORT:-1935}"
+      DVR_MMTX_SRT_PORT: "${DVR_MMTX_SRT_PORT:-8890}"
+      DVR_MMTX_ICE_PORT: "${DVR_MMTX_ICE_PORT:-8189}"
     volumes:
       # Alle Daten sind Bind-Mounts — überleben jeden Rebuild/Recreate
       # (dieselbe Lektion wie 15.11.: nie Daten in den Writable-Layer).
@@ -95,7 +106,7 @@ services:
       - ${DVR_DATA_DIR}/mediamtx:/data/mediamtx:ro
       - ${DVR_DATA_DIR}/testsrc:/data/testsrc:ro
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:8091/api/health',timeout=3); sys.exit(0 if r.status==200 else 1)"]
+      test: ["CMD", "python", "-c", "import os,urllib.request,sys; p=os.environ.get('DVR_APP_PORT','8091'); r=urllib.request.urlopen(f'http://127.0.0.1:{p}/api/health',timeout=3); sys.exit(0 if r.status==200 else 1)"]
       interval: 30s
       timeout: 5s
       start_period: 20s

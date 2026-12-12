@@ -44,6 +44,7 @@ MediaMTX-Voraussetzungen (im host-Netz, siehe Compose-Kommentar):
 import asyncio
 import json
 import logging
+import os
 import time
 import urllib.error
 import urllib.request
@@ -72,9 +73,13 @@ def consumer_args(cam) -> list:
 
 
 # MediaMTX-API (nur loopback — 127.0.0.1, nie via LAN/VPN erreichbar).
-MMTX_API = "http://127.0.0.1:9997"
+# Ports konfigurierbar (12.12.) — zweite Instanz auf derselben Box / andere Hosts.
+MMTX_API_PORT = os.environ.get("DVR_MMTX_API_PORT", "9997")
+MMTX_RTSP_PORT = os.environ.get("DVR_MMTX_RTSP_PORT", "8554")
+MMTX_WEBRTC_PORT = os.environ.get("DVR_MMTX_WEBRTC_PORT", "8889")
+MMTX_API = f"http://127.0.0.1:{MMTX_API_PORT}"
 # WHEP-Port (host-Modus: direkt auf dem Host-Port).
-MMTX_WHEP = "http://127.0.0.1:8889"
+MMTX_WHEP = f"http://127.0.0.1:{MMTX_WEBRTC_PORT}"
 # Relay-Parameter (bewiesen 1.12. E2E):
 RELAY_WIDTH = 1280       # Breite nach Scale (Höhe prop., -2 = gerade)
 RELAY_FPS = 15
@@ -209,7 +214,7 @@ class WebRTCRelayManager:
             "-b:v", RELAY_BITRATE,
         ] + self._audio_args(cam) + [
             "-f", "rtsp",
-            f"rtsp://127.0.0.1:8554/{path_for(cam_id)}",
+            f"rtsp://127.0.0.1:{MMTX_RTSP_PORT}/{path_for(cam_id)}",
         ]
         return cmd
 

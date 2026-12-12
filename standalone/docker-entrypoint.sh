@@ -46,7 +46,7 @@ trap 'kill $CAPPER $TS 2>/dev/null; kill $UV 2>/dev/null; exit 0' TERM INT
 
 # -u: uvicorn loggt hier in eine PIPE (tee) — ohne -u wäre stdout
 # block-buffered und Log-Zeilen würden stückweise verzögert auftauchen.
-python -u -m uvicorn web.app:app --host 0.0.0.0 --port 8091 2>&1 | tee -a "$LOG" &
+python -u -m uvicorn web.app:app --host 0.0.0.0 --port "${DVR_APP_PORT:-8091}" 2>&1 | tee -a "$LOG" &
 UV=$!
 wait $UV
 RC=$?
