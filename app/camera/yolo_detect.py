@@ -489,6 +489,10 @@ class YoloManager:
             vf = f"fps=5,{vf}"
         cmd = [
             "ffmpeg", "-hide_banner", "-loglevel", "error",
+            # AAC-Decoder-Toleranz (12.12.): manche Quellen (Hikvision .59)
+            # senden kaputte AAC-Streams. Ohne den Schalter decodiert der Stream
+            # nicht und ffmpeg bricht sofort ab.
+            "-err_detect", "ignore_err", "-fflags", "+genpts+discardcorrupt",
         ] + list(config.get("rtsp_args") or ["-rtsp_transport", "tcp"]) + [
             "-i", rtsp_url,
             "-vf", vf,

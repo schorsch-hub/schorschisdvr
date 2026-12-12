@@ -53,6 +53,14 @@ services:
       # KI-Ressourcen (4-Kern-Box, AgentZero läuft daneben) — bewusst
       # beschränkt, damit die DVR die Box nicht allein frisst.
       KI_CPU_BUDGET: "${DVR_KI_CPU_BUDGET:-2}"
+      # MediaMTX-Brücke (Stufe 2, 12.12.): Transport zur Kamera. Manche
+      # Kameras brauchen explizit tcp (MediaMTX bekam mit 'automatic'
+      # 'unexpected interleaved frame' und flatterte). Format:
+      # "kamera_id=tcp,andere=udp" (leer = automatic für alle).
+      DVR_PROXY_CAM_TRANSPORT: "${DVR_PROXY_CAM_TRANSPORT:-}"
+      # Quellen-Relay (12.12.): Kameras, deren SDP MediaMTX ablehnt
+      # (Hikvision .59). Leer = kein Relay.
+      DVR_PROXY_RELAY_CAMS: "${DVR_PROXY_RELAY_CAMS:-}"
       KI_MAX_CONCURRENT: "${DVR_KI_MAX_CONCURRENT:-2}"
     volumes:
       # Alle Daten sind Bind-Mounts — überleben jeden Rebuild/Recreate

@@ -37,3 +37,8 @@ paths:
   # triggern Motion nur künstlich).
   fuzo:
     source: publisher
+  # Quellen-Relay (12.12.): ffmpeg-Zubringer für Kameras, deren SDP
+  # MediaMTX strikt ablehnt (Hikvision .59: AAC-Track mit leerer config).
+  # Die Pfade relay_cam_<id> legt die App zur Laufzeit über die API an —
+  # ein Prefix-Eintrag hier greift NICHT (MediaMTX matcht exakt) und führt
+  # beim Publishing nur zu "400 Bad Request" (rc=8).

@@ -32,6 +32,7 @@ Design-Entscheidungen:
 
 import asyncio
 import json
+import subprocess
 import logging
 import os
 import time
@@ -51,6 +52,30 @@ MMTX_RTSP = "rtsp://127.0.0.1:8554"
 # brachen ab. Falls eine Kamera wirklich nur bei Bedarf geholt werden
 # soll (Standby-Betrieb), kann das hier auf True gestellt werden.
 PROXY_ON_DEMAND = False
+# Transport, den MediaMTX für die KAMERA-Verbindung nutzt (default automatic).
+PROXY_RTSP_TRANSPORT = os.environ.get("DVR_PROXY_RTSP_TRANSPORT", "automatic")
+# Per-Kamera-Überschreibung: "id=tcp,id2=udp" (12.12., aus der Live-Abnahme).
+# Hintergrund: ffprobe öffnet die .55 über TCP problemlos, MediaMTX bekommt
+# mit 'automatic' aber 'unexpected interleaved frame'. Mit explizitem tcp
+# ist der Pfad sofort ready — live bewiesen.
+def _parse_transport_map(raw: str) -> dict:
+    out: dict = {}
+    for teil in (raw or "").split(","):
+        if "=" in teil:
+            k, v = teil.split("=", 1)
+            k, v = k.strip(), v.strip().lower()
+            if k and v in ("automatic", "tcp", "udp"):
+                out[k] = v
+    return out
+
+
+PROXY_TRANSPORT_MAP = _parse_transport_map(
+    os.environ.get("DVR_PROXY_CAM_TRANSPORT", ""))
+
+
+def transport_for(cam_id: str) -> str:
+    """Transport für MediaMTX (per-Kamera-Überschreibung vor global)."""
+    return PROXY_TRANSPORT_MAP.get(str(cam_id), PROXY_RTSP_TRANSPORT)
 
 
 def proxy_enabled() -> bool:
@@ -169,6 +194,23 @@ def consumer_rtsp_args(cam, fallback_args: list) -> list:
     return fallback_args
 
 
+# Kameras, deren Quelle über einen lokalen ffmpeg-Relay läuft (statt dass
+# MediaMTX direkt zieht). Grund: kaputtes SDP, das MediaMTX strikt ablehnt.
+RELAY_CAMS = {x.strip()
+              for x in os.environ.get("DVR_PROXY_RELAY_CAMS", "").split(",")
+              if x.strip()}
+
+
+def needs_relay(cam_id: str) -> bool:
+    """Muss die Quelle über ffmpeg umgeleitet werden? (SDP-Rettung)"""
+    return proxy_enabled() and str(cam_id) in RELAY_CAMS
+
+
+def internal_relay_url(cam_id: str) -> str:
+    """Lokaler Pfad, in den ffmpeg-Rely für diese Kamera schiebt."""
+    return f"rtsp://127.0.0.1:8554/relay_{proxy_path(cam_id)}"
+
+
 def ensure_proxy_path(cam) -> dict:
     """Pfad für Kamera anlegen/auf Punkt bringen (idempotent).
 
@@ -179,9 +221,27 @@ def ensure_proxy_path(cam) -> dict:
     cfg = {
         "source": source,
         "sourceOnDemand": PROXY_ON_DEMAND,
+        # Kamera-transport an MediaMTX durchreichen (11.12.): manche Quellen
+        # liefern nur über einen der beiden Transporte einen validen SDP
+        # (ffprobe tcp ok ≠ MediaMTX tcp ok). Konfigurierbar per Env
+        # DVR_PROXY_RTSP_TRANSPORT bzw. DVR_PROXY_CAM_TRANSPORT (id=tcp).
+        "rtspTransport": transport_for(cam.id),
+        # Quelle über einen zweiten Weg holen (12.12., Hikvision .59):
+        # deren SDP wirbt einen AAC-Track aus, dessen config-Bytes leer
+        # sind → MediaMTX lehnt die ganze Pfad-Konfiguration ab ("invalid
+        # AAC config"), ffmpeg/fprobe dagegen ignorieren es. ffmpeg wandelt
+        # daher in einen Roh-RTSP-Strom (nur kopierbarer Video-Track) um und
+        # schiebt ihn in einen lokalen Pfad; MediaMTX zieht diesen.
+        # (Eine Quelle, ein Satz Transport-Args — Duplikat hier war ein
+        # Tippfehler beim Einbau, Python nahm still den letzten Wert.)
     }
+    if needs_relay(cam.id):
+        cfg["source"] = internal_relay_url(cam.id)
     try:
         existing = _api("GET", f"/v3/config/paths/get/{path}")
+        # ACHTUNG: MediaMTX meldet rtspTransport immer zurück (auch bei
+        # 'automatic') — ein Vergleich würde endlose Delete/Add-Zyklen
+        # auslösen. Deshalb nur Quelle + On-Demand als Änderungssignal.
         if existing.get("source") == source \
                 and bool(existing.get("sourceOnDemand")) == PROXY_ON_DEMAND:
             return {"path": path, "state": "unchanged"}
@@ -336,3 +396,132 @@ async def wait_ready(cam_id: str, timeout: float = 12.0, cam=None) -> bool:
         if time.time() >= deadline:
             return False
         await asyncio.sleep(0.25)
+
+
+# ----------------------------------------------------------------------
+# Quellen-Relay (12.12.): Rettung für Kameras mit SDP, das MediaMTX strikt
+# ablehnt (Hikvision .59: AAC-Track mit leeren config-Bytes → "invalid AAC
+# config", ganzer Pfad scheitert). ffmpeg ist toleranter: es liest die
+# Kamera, verwirft den kaputten Audio-Track und publiziert einen sauberen
+# Video-Strom in einen lokalen MediaMTX-Pfad. MediaMTX zieht dann diesen.
+#
+# Bewusst KEIN Parallel-Encoding: -c:v copy = kein CPU-Aufwand für das Bild.
+# ----------------------------------------------------------------------
+
+_relays: dict = {}
+_relay_backoff_until: dict = {}
+RELAY_BACKOFF_S = 15.0
+_FFMPEG = os.environ.get("FFMPEG_BIN", "ffmpeg")
+
+
+def _relay_cmd(cam) -> list:
+    transport = transport_for(cam.id)
+    args = [] if transport == "automatic" else ["-rtsp_transport", transport]
+    return [
+        _FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin",
+        "-err_detect", "ignore_err", "-fflags", "+genpts+discardcorrupt+igndts",
+        *args, "-i", _source_for(cam),
+        # Nur der video-Track, kopiert (kein Re-Encode), saubere Zeitbasis.
+        "-map", "0:v:0", "-c:v", "copy", "-an",
+        "-f", "rtsp", "-rtsp_transport", "tcp",
+        internal_relay_url(cam.id),
+    ]
+
+
+def relay_running(cam_id: str) -> bool:
+    proc = _relays.get(cam_id)
+    return bool(proc and proc.poll() is None)
+
+
+def _ensure_relay_path(cam_id: str) -> bool:
+    """Publisher-Pfad für das Relay in MediaMTX anlegen (API, idempotent).
+
+    Wichtig (12.12.): ein Prefix-Eintrag in mediamtx.yml (relay_cam_) greift
+    NICHT — MediaMTX matcht Pfade exakt. Ohne diesen Pfad antwortet es dem
+    Relay-ffmpeg mit '400 Bad Request' (rc=8), genau die Falle vom 24.11.
+    """
+    name = f"relay_{proxy_path(cam_id)}"
+    try:
+        existing = _api("GET", f"/v3/config/paths/get/{name}")
+        if existing.get("source") == "publisher":
+            return True
+        return False
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404:
+            logger.warning("Relay-Pfad %s prüfen: HTTP %s", name, exc.code)
+    except Exception as exc:
+        logger.warning("Relay-Pfad %s prüfen: %s", name, exc)
+    try:
+        _api("POST", f"/v3/config/paths/add/{name}",
+             {"source": "publisher", "sourceOnDemand": False})
+        invalidate_status_cache()
+        logger.info("Relay-Pfad gesetzt: %s (publisher)", name)
+        return True
+    except Exception as exc:
+        logger.warning("Relay-Pfad %s anlegen fehlgeschlagen: %s", name, exc)
+        return False
+
+
+def start_relay(cam) -> None:
+    """Relay-ffmpeg für eine Kamera starten (idempotent, mit Backoff)."""
+    if not needs_relay(cam.id) or relay_running(cam.id):
+        return
+    if not _ensure_relay_path(cam.id):
+        _relay_backoff_until[cam.id] = time.time() + RELAY_BACKOFF_S
+        return
+    if time.time() < _relay_backoff_until.get(cam.id, 0.0):
+        return
+    try:
+        proc = subprocess.Popen(
+            _relay_cmd(cam),
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True)
+    except Exception as exc:
+        logger.warning("Relay-Start %s fehlgeschlagen: %s", cam.id, exc)
+        _relay_backoff_until[cam.id] = time.time() + RELAY_BACKOFF_S
+        return
+    _relays[cam.id] = proc
+    logger.info("Relay gestartet: %s (Video-copy → %s)",
+                cam.id, internal_relay_url(cam.id))
+
+
+def stop_relay(cam_id: str) -> None:
+    try:
+        _api("DELETE", f"/v3/config/paths/delete/relay_{proxy_path(cam_id)}")
+    except Exception:
+        pass
+    proc = _relays.pop(cam_id, None)
+    if proc and proc.poll() is None:
+        try:
+            proc.terminate()
+            proc.wait(timeout=5)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+    _relay_backoff_until.pop(cam_id, None)
+
+
+def relay_health(cam_id: str) -> str:
+    """running | backoff | off"""
+    if not needs_relay(cam_id):
+        return "off"
+    if relay_running(cam_id):
+        return "running"
+    return "backoff" if _relay_backoff_until.get(cam_id, 0) > time.time() else "off"
+
+
+def sync_relays(cameras) -> dict:
+    """Relays an die Kamera-Liste anpassen (start/stop), Status zurück."""
+    wanted = {c.id: c for c in cameras if needs_relay(c.id)}
+    for cid in list(_relays):
+        if cid not in wanted:
+            stop_relay(cid)
+    out = {}
+    for cid, cam in wanted.items():
+        start_relay(cam)
+        out[cid] = relay_health(cid)
+    for cam in cameras:
+        out.setdefault(cam.id, relay_health(cam.id))
+    return out

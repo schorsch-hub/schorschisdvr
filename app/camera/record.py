@@ -316,7 +316,9 @@ class RecordingManager:
     TRANSPORTS = ("tcp", "udp")
 
     async def _try_segmenter(self, cam_id: str, rtsp_url: str,
-                             cfg: RecordConfig, transport: str) -> tuple:
+                             cfg: RecordConfig, transport: str,
+                             has_audio: bool = True,
+                             encode: bool = False) -> tuple:
         """Segmentierer mit EINEM Transport starten und verifizieren.
 
         Liefert (ok, proc, error). ok=True heißt: Prozess übersteht das
@@ -326,10 +328,31 @@ class RecordingManager:
         buf = self.cam_buffer_dir(cam_id)
         for old in buf.glob("seg_*.ts"):
             old.unlink(missing_ok=True)
+        # Audio nur, wenn die Quelle eine Tonspur hat (12.12.): Kameras ohne
+        # Audio (z. B. fuzo) brachen den Segmentierer sonst still ab
+        # ("keine Ausgabe"), weil -c:a aac ohne Audio-Stream nichts zu
+        # kodieren fand.
+        # Ton nur kopieren, nicht neu kodieren (12.12.): Der AAC-Transcode
+        # blockierte bei der GLY/NAV (.61, 8-kHz-AAC) den ganzen Segmentierer
+        # ("keine Ausgabe"), obwohl Video einwandfrei lief. -c:a copy nimmt
+        # den Strom wie er kommt (MPEG-TS kann alles, was RTSP liefert).
+        audio_args = ["-c:a", "copy"] if has_audio else []
+        # Video: standardmäßig COPY (12.12.). Der Re-Encode blockierte bei
+        # der GLY/NAV (.61) den ganzen Segmentierer, obwohl das Bild über den
+        # Proxy einwandfrei läuft — Re-Encoding ist hier reine Verlustleistung
+        # und ein zusätzlicher Risikopfad. Nur wenn eine Quelle kein
+        # MPEG-TS-taugliches Video liefert, wird neu kodiert (encode=True).
+        if encode:
+            # Explizites Video-Mapping (12.12.): nur so greift -an/-c:a
+            # zuverlaessig getrennt vom Bild.
+            video_args = ["-map", "0:v", "-c:v", "libx264", "-preset", "veryfast",
+                          "-tune", "zerolatency", "-g", "48",
+                          "-pix_fmt", "yuv420p"]
+        else:
+            video_args = ["-map", "0:v", "-c:v", "copy"]
         cmd = _ffmpeg_base(rtsp_url, ["-rtsp_transport", transport]) + [
-            "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
-            "-g", "48", "-pix_fmt", "yuv420p",
-            "-c:a", "aac",
+            *video_args,
+            *audio_args,
             "-f", "segment",
             "-segment_time", str(cfg.segment_time),
             "-segment_format", "mpegts",
@@ -397,7 +420,8 @@ class RecordingManager:
 
     async def start_rolling(self, cam_id: str, rtsp_url: str,
                             config: Optional[RecordConfig] = None,
-                            rtsp_args: Optional[List[str]] = None) -> bool:
+                            rtsp_args: Optional[List[str]] = None,
+                            has_audio: bool = True) -> bool:
         if self.rolling_active(cam_id):
             return True
         if config is not None:
@@ -414,7 +438,16 @@ class RecordingManager:
 
         for transport in order:
             ok, proc, err = await self._try_segmenter(
-                cam_id, rtsp_url, cfg, transport)
+                cam_id, rtsp_url, cfg, transport, has_audio=has_audio)
+            if not ok and has_audio:
+                # Ton-Track unbrauchbar (12.12., GLY/NAV .61: AAC bricht den
+                # Segmentierer ab). Bild ist wichtiger als Ton → ohne Ton
+                # erneut versuchen, und zwar direkt für alle Transporte.
+                logger.warning("Segmentierer %s (%s): mit Ton gescheitert "
+                               "(%s) — neuer Versuch ohne Ton",
+                               cam_id, transport, err or "keine Ausgabe")
+                ok, proc, err = await self._try_segmenter(
+                    cam_id, rtsp_url, cfg, transport, has_audio=False)
             if ok:
                 self.segmenters[cam_id] = proc
                 logger.info("Ringpuffer-Segmentierer gestartet: %s "

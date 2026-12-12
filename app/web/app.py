@@ -270,7 +270,17 @@ def proxy_sync_camera(cam) -> None:
 
 
 def proxy_sync_all_cameras() -> None:
-    for cam in manager.list_cameras():
+    """Alle Proxy-Pfade nachführen + Quellen-Relays starten/stoppen.
+
+    Das Relay (camera/proxy.py) fängt Kameras mit SDP ab, das MediaMTX
+    strikt ablehnt (Hikvision .59, AAC-Track ohne config).
+    """
+    cams = manager.list_cameras()
+    try:
+        stream_proxy.sync_relays(cams)
+    except Exception as exc:
+        logger.warning("Relay-Sync fehlgeschlagen: %s", exc)
+    for cam in cams:
         proxy_sync_camera(cam)
 
 
@@ -402,8 +412,10 @@ async def on_motion_event(cam_id: str, coverage: float) -> None:
         return
     # Ringpuffer sicherstellen (Pre-Buffer sonst leer)
     if not recorder.rolling_active(cam_id):
-        await recorder.start_rolling(cam_id, consumer_url(cam, background=True),
-                                    rtsp_args=consumer_args(cam))
+        await recorder.start_rolling(
+            cam_id, consumer_url(cam, background=True),
+            rtsp_args=consumer_args(cam),
+            has_audio=bool(getattr(cam.info, "has_audio", False)))
     result = await recorder.trigger(cam_id, consumer_url(cam, background=True),
                                    reason="motion",
                                    rtsp_args=consumer_args(cam))
@@ -436,8 +448,10 @@ async def on_ki_event(cam_id: str, objects: list) -> None:
         return
     # Ringpuffer sicherstellen (Pre-Buffer sonst leer)
     if not recorder.rolling_active(cam_id):
-        await recorder.start_rolling(cam_id, consumer_url(cam, background=True),
-                                    rtsp_args=consumer_args(cam))
+        await recorder.start_rolling(
+            cam_id, consumer_url(cam, background=True),
+            rtsp_args=consumer_args(cam),
+            has_audio=bool(getattr(cam.info, "has_audio", False)))
     # 27.11.: Aufnahmelänge (Post-Buffer) aus der KI-Config — Mikes
     # "Aufnahmelänge"-Feld. Fehlt sie (alte Sessions), bleibt der
     # Standard (10 s) über den None-Pfad in trigger() bestehen.
@@ -1541,7 +1555,8 @@ async def record_rolling_start(cam_id: str, payload: Optional[dict] = None):
     recorder.configure(cam_id, RecordConfig())
     ok = await recorder.start_rolling(
         cam_id, consumer_url(cam, background=True),
-        rtsp_args=consumer_args(cam))
+        rtsp_args=consumer_args(cam),
+        has_audio=bool(getattr(cam.info, "has_audio", False)))
     return {"ok": ok, "rolling": recorder.rolling_active(cam_id)}
 
 
