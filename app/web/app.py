@@ -1185,6 +1185,68 @@ async def mjpeg_stream(cam_id: str):
     )
 
 
+# ------------------------------------------------------------------
+# MediaMTX-Zentral-Proxy: Status + Steuerung (Stufe 2)
+# ------------------------------------------------------------------
+
+@app.get("/api/cameras/{cam_id}/proxy/status")
+async def proxy_cam_status(cam_id: str):
+    """Proxy-Zustand einer Kamera (Pfad + aktive Kamera-Session).
+
+    configured = Pfad in MediaMTX gesetzt; ready = MediaMTX hält gerade
+    die Kamera-Verbindung. Fehlt MediaMTX oder ist DVR_PROXY=off, ist
+    configured=false und die Consumer laufen direkt.
+    """
+    if not manager.get_camera(cam_id):
+        raise HTTPException(404, "Kamera nicht gefunden")
+    st = await stream_proxy.proxy_status(cam_id)
+    cam = manager.get_camera(cam_id)
+    # Per-Kamera-Schalter (UI/Config) hat Vorrang vor dem globalen
+    # DVR_PROXY-Default.
+    per_cam = getattr(cam, "proxy_enabled", None)
+    st["proxy_enabled"] = (stream_proxy.proxy_enabled()
+                           if per_cam is None else bool(per_cam))
+    st["mmtx_available"] = stream_proxy.proxy_available()
+    st["local_url"] = stream_proxy.proxy_rtsp_url(cam_id) \
+        if st.get("configured") else None
+    return st
+
+
+@app.post("/api/cameras/{cam_id}/proxy/refresh")
+async def proxy_cam_refresh(cam_id: str):
+    """Proxy-Pfad neu setzen (z. B. nach URL-Wechsel/Diagnose)."""
+    cam = manager.get_camera(cam_id)
+    if not cam:
+        raise HTTPException(404, "Kamera nicht gefunden")
+    result = await asyncio.to_thread(stream_proxy.ensure_proxy_path, cam)
+    stream_proxy.invalidate_status_cache()
+    return result
+
+
+@app.post("/api/cameras/{cam_id}/proxy/enable")
+async def proxy_cam_enable(cam_id: str, payload: Optional[dict] = None):
+    """Proxy-Modus für EINE Kamera umschalten (Stufe 2 Einstellbarkeit).
+
+    Body: {"enabled": true|false}. false = Kamera läuft klassisch direkt
+    (kein MediaMTX-Pfad); true = Pfad wird angelegt.
+    """
+    cam = manager.get_camera(cam_id)
+    if not cam:
+        raise HTTPException(404, "Kamera nicht gefunden")
+    payload = payload or {}
+    want = bool(payload.get("enabled", True))
+    if not hasattr(cam, "proxy_enabled") or cam.proxy_enabled is None:
+        cam.proxy_enabled = True
+    cam.proxy_enabled = want
+    if want:
+        stream_proxy.ensure_proxy_path(cam)
+    else:
+        stream_proxy.remove_proxy_path(cam_id)
+    save_config([camera_config(c) for c in manager.list_cameras()])
+    stream_proxy.invalidate_status_cache()
+    return {"ok": True, "proxy_enabled": want}
+
+
 # ------------------------------------------- Echtzeit-Audio per WebSocket (12.11.)
 # Warum dieser Pfad existiert:
 #   * MJPEG (<img>) kann KEIN Audio.
