@@ -11,17 +11,22 @@
 
 ## Screenshots
 
-Kamera-Leiste mit Stream-Zuständen, KI-Panel mit Konfidenz, Klassen und Auslöser-Regeln
-(alle Namen hier neutralisierte Test-Fixtures):
+Kamera-Leiste mit Stream-Zuständen und Live-View (MJPEG). Der Stream läuft über
+den zentralen MediaMTX-Proxy — eine Kamera-Session für alle Verbraucher:
 
 ![Live-View](docs/screenshots/live-view.png)
 
+KI-Objekterkennung (YOLO11n auf CPU): Konfidenz, Klassen, Auslöser-Regeln und
+Event-Liste — Einstellungen werden **pro Kamera** gespeichert:
+
 ![KI-Panel](docs/screenshots/ki-panel.png)
 
-KI-Einstellungen pro Kamera (Confidence/FPS/Auslöser) — gespeichertes Beispiel, das Panel
-lädt beim Kamerawechsel die Config der jeweiligen Kamera:
+Kamera-Dialog: Stream-Auswahl, Live-View-Auflösung/FPS und der
+Zentral-Proxy-Schalter pro Kamera:
 
-![KI-Panel pro Kamera](docs/ki-persist-home.png)
+![Kamera-Dialog](docs/screenshots/cam-dialog.png)
+
+_Alle Namen und Bilder hier sind neutralisierte Test-Fixtures._
 
 ---
 
