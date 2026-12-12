@@ -82,6 +82,41 @@ def transport_for(cam_id: str) -> str:
     return PROXY_TRANSPORT_MAP.get(str(cam_id), PROXY_RTSP_TRANSPORT)
 
 
+# Kameras, deren Kamera-Server die RTP-Ports NICHT im SDP aushandelt
+# ("server ports have not been provided. Use AnyPortEnable"): MediaMTX holt
+# dann keine Frames, der Pfad steht als ready, bleibt aber stumm
+# (12.12., Garten-.252: 0 Frames, nur "decode errors"). Format "id1,id2"
+# oder "id1=tcp" (Transport optional, Default = normaler Transport).
+def _parse_anyport_map(raw: str) -> dict:
+    out: dict = {}
+    for teil in (raw or "").split(","):
+        teil = teil.strip()
+        if not teil:
+            continue
+        if "=" in teil:
+            k, v = teil.split("=", 1)
+            k, v = k.strip(), v.strip().lower()
+        else:
+            k, v = teil, PROXY_RTSP_TRANSPORT
+        if k and v in ("automatic", "tcp", "udp"):
+            out[k] = v
+    return out
+
+
+ANYPORT_MAP = _parse_anyport_map(
+    os.environ.get("DVR_PROXY_ANYPORT_CAMS", ""))
+
+
+def use_anyport(cam_id: str) -> bool:
+    """Braucht diese Kamera rtspAnyPort? (MediaMTX-seitig)"""
+    return str(cam_id) in ANYPORT_MAP
+
+
+def transport_for_anyport(cam_id: str) -> str:
+    """Transport, ggf. aus der AnyPort-Liste überschrieben."""
+    return ANYPORT_MAP.get(str(cam_id), transport_for(cam_id))
+
+
 def proxy_enabled() -> bool:
     """Globaler Schalter (Env DVR_PROXY). Default an — aber nur aktiv,
     wenn MediaMTX auch erreichbar ist (Auto-Fallback auf Direkt-Stream)."""
@@ -229,7 +264,11 @@ def ensure_proxy_path(cam) -> dict:
         # liefern nur über einen der beiden Transporte einen validen SDP
         # (ffprobe tcp ok ≠ MediaMTX tcp ok). Konfigurierbar per Env
         # DVR_PROXY_RTSP_TRANSPORT bzw. DVR_PROXY_CAM_TRANSPORT (id=tcp).
-        "rtspTransport": transport_for(cam.id),
+        "rtspTransport": transport_for_anyport(cam.id),
+        # rtspAnyPort (12.12.): MediaMTX handelt den RTP-Port selbst aus, wenn
+        # die Kamera ihn nicht im SDP nennt (Garten-.252, "server ports have
+        # not been provided"). Ohne das: Pfad ready, aber 0 Frames.
+        "rtspAnyPort": use_anyport(cam.id),
         # Quelle über einen zweiten Weg holen (12.12., Hikvision .59):
         # deren SDP wirbt einen AAC-Track aus, dessen config-Bytes leer
         # sind → MediaMTX lehnt die ganze Pfad-Konfiguration ab ("invalid

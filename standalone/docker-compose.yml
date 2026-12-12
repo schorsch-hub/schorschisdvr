@@ -61,6 +61,9 @@ services:
       # Quellen-Relay (12.12.): Kameras, deren SDP MediaMTX ablehnt
       # (Hikvision .59). Leer = kein Relay.
       DVR_PROXY_RELAY_CAMS: "${DVR_PROXY_RELAY_CAMS:-}"
+      # AnyPort (12.12.): Kameras, deren Server die RTP-Ports nicht im SDP
+      # nennt (Garten-.252). MediaMTX handelt sie dann selbst aus.
+      DVR_PROXY_ANYPORT_CAMS: "${DVR_PROXY_ANYPORT_CAMS:-}"
       KI_MAX_CONCURRENT: "${DVR_KI_MAX_CONCURRENT:-2}"
       # Ports (12.12.): App + MediaMTX konfigurierbar — nötig für eine
       # ZWEITE Instanz auf derselben Box (Fresh-Install-Test neben der
