@@ -1,6 +1,6 @@
 # ROADMAP — SchorschisDVR
 
-**Stand: 11. Dezember 2026** — Standalone-Release läuft produktiv auf zwei Boxen (Homelab + Garten-PC), Public-Repo sauber.
+**Stand: 12. Dezember 2026** — Standalone-Release läuft produktiv auf zwei Boxen (Homelab + Garten-PC), Public-Repo sauber.
 
 > Für Einsteiger: erst [`README.md`](README.md) lesen. Diese Roadmap hält fest, **was läuft**, **was offen** ist und **wie es dazu kam**.
 
@@ -39,6 +39,90 @@
 - `kitest169`-Publisher läuft ad hoc (nicht per Supervisor) — nur relevant, wenn der Pfad öfter gebraucht wird.
 - Echter Browser-Test hinter SSO für WebRTC (Kette per aiortc-Client bewiesen, UI-Klick nicht selbst gemacht).
 - Inline-URL-Credentials an zwei Kameras (`.59`, Tapo `.66`) — functional, aber Klartext in der config.json; ideal wäre `cred_file` wie die anderen (A0-Sparring 6.12.).
+
+---
+
+## ✅ Erledigt 12.12.: Performance + echte Kameras wieder online
+
+**Anlass:** Mike fragte nach Code-/Loop-Optimierung, danach kamen alle vier
+IP-Kameras (`.59`, `.55`, `.61`, `.66`) wieder ins Netz — damit ließen sich
+die Proxy-Pfade erstmals an echter Hardware abnehmen.
+
+### Performance (gemessen, 1 KI + Live-View auf derselben Box)
+
+| Metrik | vorher | nachher |
+|---|---|---|
+| `/api/cameras`, 20× parallel | 130 ms | **21 ms** |
+| `/api/cameras`, einzeln | 8,3 ms | **2,8 ms** |
+| KI-Stream-Dekodierung | volle Kamera-FPS | **5 fps** (~75 % weniger) |
+| Motion-Stream | volle FPS | **6 fps** |
+| App-CPU (5 Streams, ohne KI) | ~125 % | **~45–53 %** |
+| Host-Load (avg 1 min) | 5,1 | 2,6 |
+
+**Ursachen und Fixes:**
+
+1. `proxy_status()` lief **synchron** (zwei blockierende `urllib`-Calls je
+   Kamera) mitten im Event-Loop bei jedem UI-Poll. Jetzt `asyncio.to_thread`
+   plus 2-s-Sammelcache für alle Pfade in einem Rutsch
+   (`proxy_status_all()`); nach Pfad-Add/Delete wird der Cache invalidiert.
+2. `webrtc.status_all()` holte die Pfadliste N-mal seriell → ein Call,
+   Relay-Zustände lokal abgeleitet.
+3. `mmtx_available()` war **für immer** gecacht — ein kurzer Aussetzer
+   hätte WebRTC bis zum App-Neustart deaktiviert. Jetzt 10-s-TTL.
+4. Consumer-Start ohne Bereitschaftsprüfung: MediaMTX legt den Pfad sofort
+   an, ist aber erst Sekunden später `ready`; ffmpeg prallte mit 404 ab und
+   der Watchdog zählte sinnlose Neustarts (CPU-Rauschen). Neu:
+   `wait_ready()` vor MJPEG/HLS/Audio/KI/Motion, Autostart wartet parallel
+   (max 8 s). Ist die Kamera offline, startet **kein** ffmpeg — Zustand
+   bleibt `connecting` mit Fehlertext, der Watchdog übernimmt bei Rückkehr.
+5. KI/Motion-Pipeline dekodierte die volle Kamera-Rate, obwohl der Loop nur
+   jedes 5. Frame nutzte → `fps=5` bzw. `fps=6` in der ffmpeg-Kette.
+6. ONNX-Runtime-Intra/Inter-Op-Spinning deaktiviert; KI-Durchsatz-Log
+   (Inferenzen/s, Ø ms, Last %) ergänzt, damit „CPU ist hoch“ künftig messbar
+   statt gefühlt ist.
+
+### Proxy-Abnahme an echter Hardware — zwei echte Fehler gefunden
+
+1. **Die `.55` flatterte** (`ready` ↔ `unexpected interleaved frame`).
+   Ursache: MediaMTX-Transport `automatic`. Mit explizitem `tcp` steht der
+   Pfad sofort. Neu: `DVR_PROXY_CAM_TRANSPORT` (`kamera_id=tcp,...`) in
+   `standalone/.env`, per-Kamera > global.
+2. **Die `.59` war über den Proxy komplett tot.** Ihre Kamera wirbt im SDP
+   einen AAC-Track mit leeren config-Bytes aus; MediaMTX lehnt daraufhin die
+   **ganze** Pfad-Konfiguration ab („invalid AAC config“), während ffprobe
+   das ignoriert. Lösung: schlankes ffmpeg-Relay (`DVR_PROXY_RELAY_CAMS`),
+   das die Kamera liest und **nur das Video per `-c:v copy`** in
+   `relay_cam_<id>` publiziert; MediaMTX zieht diesen Pfad.
+   **Wichtig:** Der Relay-Pfad wird zur Laufzeit per API angelegt — ein
+   Prefix-Eintrag in `mediamtx.yml` greift nicht, MediaMTX matcht exakt
+   (live widerlegt, kostete einen Anlauf).
+
+### Rolling-Recorder
+
+- Video/Audio per **Stream-Copy** statt Re-Encode: der libx264-Transcode
+  blockierte den Segmentierer bei der `.61` vollständig („keine Ausgabe“),
+  obwohl das Bild einwandfrei lief.
+- Ton nur, wenn die Quelle eine Tonspur meldet; scheitert der Versuch mit
+  Ton, wird es ohne Ton erneut versucht (Bild vor Ton).
+- KI-decoder toleranter: `-err_detect ignore_err`, `+discardcorrupt`.
+
+### Live-Ergebnis
+
+Alle 5 Pfade `ready` (fuzo, `.55`, `.59`, `.61`, `.66` + Relay), Rolling auf
+allen vier echten Kameras mit wachsenden Segmenten, KI an `.61` (~147 ms) und
+`.66` (~288 ms), MJPEG-Streams liefern (`.61`: 8,8 MB/3 s, `.55`: 2,4 MB/3 s).
+
+### Bewusst nicht geändert
+
+- Rolling re-encodiert bei Bedarf weiter (Fallback `encode=True`), weil nicht
+  jede Quelle MPEG-TS-taugliches Video liefert. Standard ist jetzt Copy.
+- Der Rolling-Recorder ist **kein** Autostart — nach einem Recreate müssen
+  Rolling/Motion/KI per API gestartet werden (bestehendes Verhalten).
+
+### Deploy
+
+Homelab: `1773e8b` healthy, Image == Repo. Garten-PC: Pull `aa377ce→1773e8b`
++ Rebuild (eine Kamera `.252`, keine Runner aktiv gewesen).
 
 ---
 

@@ -1,6 +1,6 @@
 # SchorschisDVR — Release-Notes
 
-**Stand:** 7. Dezember 2026
+**Stand:** 12. Dezember 2026
 **Status:** Produktiv im Einsatz (Homelab + Garten-PC, Docker, Host-Netz)
 **Ursprung:** Funktionaler Nachbau von [AgentDVR](https://github.com/ispysoftware/agentdvr) mit eigener Vertiefung
 
@@ -44,6 +44,17 @@ mit Host-Netzwerk; Code im Image, Daten als Bind-Mounts (überleben Rebuilds).
 | Config-Export/Restore | ✅ Export (5 Kameras + Credentials + Policy), redigierter Export ohne Secrets, 3× abgelehnte Imports (scrub/falsches Format/Pfad-Trick) mit unveränderter config; Import-Zyklus mit App-Neustart auf beiden Boxen grün |
 
 ---
+
+### Nachgetragen 11.–12. Dezember 2026
+
+| Bereich | Was dazukam |
+|---|---|
+| **Zentral-Proxy** | MediaMTX als eine Session pro Kamera; alle Consumer (Live-View, KI, Motion, Aufnahme, Ton, WebRTC) lesen lokal. Pro Kamera abschaltbar, weicher Fallback auf Direkt-URL. 🔗-Badge im Kameramenü. |
+| **SDP-Relay** | Für Quellen, deren SDP MediaMTX strikt ablehnt (Hikvision `.59`: AAC-Track ohne config): ffmpeg-Relay publiziert nur das Video (`-c:v copy`) in `relay_cam_<id>`. |
+| **Transport pro Kamera** | `DVR_PROXY_CAM_TRANSPORT` — nötig, wenn `automatic` bei einer Kamera „unexpected interleaved frame“ erzeugt. |
+| **Aufnahme-Menü** | Dauer-Snapshot (Intervall) und „📸 Jetzt“ als eigenes Feature (nicht mehr an Motion gebunden). |
+| **Performance** | Proxy-Status async mit Sammelcache, WebRTC-Status in einem Call, Consumer warten auf Pfad-Bereitschaft, KI/Motion mit `fps`-Filter (5/6 fps), ONNX-Spinning aus. `/api/cameras` 20× parallel 130 → 21 ms, CPU ~125 → ~50 %. |
+| **Rolling** | Segmentierung per Stream-Copy statt Re-Encode (spart ~50 % CPU, blockiert nicht mehr bei widerspenstigen Quellen); Ton-Fallback auf bildlos. |
 
 ## Was es kann (Feature-Übersicht)
 

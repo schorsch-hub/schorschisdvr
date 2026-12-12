@@ -30,7 +30,7 @@ lädt beim Kamerawechsel die Config der jeweiligen Kamera:
 | Bereich | Details |
 |---|---|
 | **Kameras** | RTSP (TCP/UDP), ONVIF-Autodiscovery (Scan → Identifikation → Stream-URL), Token-basierte URIs mit Auto-Refresh, Credentials pro Kamera (Datei, `chmod 600`) |
-| **Streaming** | MJPEG-Relay (Ansicht) + HLS (VHS, zeitversetzt), Idle-Freigabe: unbeobachtete Streams geben die Kamera automatisch frei |
+| **Streaming** | **MediaMTX-Zentral-Proxy**: eine RTSP-Session pro Kamera, alle Consumer (Live-View, KI, Motion, Aufnahme, Ton) lesen lokal davon — pro Kamera abschaltbar. MJPEG-Relay (Ansicht) + HLS (VHS, zeitversetzt), Idle-Freigabe: unbeobachtete Streams geben die Kamera automatisch frei |
 | **Motion** | Bildvergleich pro Kamera, Konfiguration (Schwelle, Bereiche), Snapshot-Events |
 | **KI (YOLO)** | 80 COCO-Klassen (Person, Auto, Hund …), Live-Overlay auf dem Kamerabild, konfigurierbare Confidence/Cooldown/FPS/Auslöser-Klassen **pro Kamera** (persistiert in config.json, überlebt Neustart), Alarm-Aufnahmen (Pre/Post-Buffer), parallele Slots mit CPU-Budget |
 | **Aufnahme** | Rolling-Recording (Buffer, rotierend) + Event-Trigger (Pre/Post), Merged-Clips, Download |
@@ -47,13 +47,16 @@ lädt beim Kamerawechsel die Config der jeweiligen Kamera:
 ## Architektur
 
 ```
-RTSP-Kameras ──→ ffmpeg (Relay) ──→ MJPEG (Ansicht) ──→ Browser
-                    │
-                    ├──→ MediaMTX (HLS) ──→ VHS-Player
-                    │
-                    ├──→ Motion-/YOLO-Analyse (OpenCV + onnxruntime)
-                    │
-                    └──→ Aufnahmen (.ts-Segmente, Buffer/Events)
+RTSP-Kamera ──→ MediaMTX-Pfad cam_<id>  (EINE Session pro Kamera)
+                 │   (optional ffmpeg-Relay relay_cam_<id> für Quellen mit
+                 │    SDP, das MediaMTX strikt ablehnt — z. B. Hikvision)
+                 ├──→ ffmpeg → MJPEG (Live-Ansicht) ──→ Browser
+                 │
+                 ├──→ MediaMTX (HLS) ──→ VHS-Player
+                 │
+                 ├──→ Motion-/YOLO-Analyse (OpenCV + onnxruntime)
+                 │
+                 └──→ Aufnahmen (.ts-Segmente, Stream-Copy, Buffer/Events)
 ```
 
 - **Backend:** Python 3.12, FastAPI + Uvicorn, async
@@ -63,6 +66,19 @@ RTSP-Kameras ──→ ffmpeg (Relay) ──→ MJPEG (Ansicht) ──→ Browse
 - **API:** 85 REST-Endpunkte — vollständig dokumentiert in [`API.md`](API.md) (aus dem OpenAPI-Schema generiert)
 
 ## Installation
+
+### Proxy-Feinschliff (Umgebungsvariablen)
+
+Alle optional, Defaults sind für normale Kameras richtig:
+
+| Variable | Zweck |
+|---|---|
+| `DVR_PROXY` | Zentral-Proxy global an/aus (`on`/`off`). Aus = jede Kamera direkt, kein MediaMTX. |
+| `DVR_PROXY_CAM_TRANSPORT` | RTSP-Transport **pro Kamera** zur Kamera hin, z. B. `onvif_192_168_178_55=tcp`. Nötig, wenn MediaMTX mit `automatic` „unexpected interleaved frame“ meldet und der Pfad flattert. |
+| `DVR_PROXY_RELAY_CAMS` | Kameras (kommagetrennt), deren Quelle ein ffmpeg-Relay übernimmt, weil MediaMTX deren SDP ablehnt (z. B. `macrovideo59`). Das Relay kopiert nur das Video (kein Re-Encode) in `relay_cam_<id>`. |
+
+Beide pro-Kamera-Variablen stehen in `standalone/.env` und werden über
+`docker-compose.yml` in den Container gereicht.
 
 ### Voraussetzungen
 
