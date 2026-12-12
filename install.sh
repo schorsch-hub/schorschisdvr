@@ -91,6 +91,15 @@ if interactive_ok "$FLAGS_GEGEBEN"; then
   ask_yesno KI_MODELL "KI-Objekterkennung einrichten (YOLO11n-Modell, ~11 MB)?" yes
 fi
 
+# MediaMTX/Zentral-Proxy (11./12.12.): ohne das Binary bleibt der Proxy
+# aus und jede Kamera läuft direkt (ein Stream je Verbraucher — bei
+# Ein-Session-Kameras wie der Garten-.252 eng). Beim Fresh-Install also
+# mitbeschaffen; nur wer bewusst Direktbetrieb will, schaltet hier ab.
+PROXY_MODELL="yes"
+if interactive_ok "$FLAGS_GEGEBEN"; then
+  ask_yesno PROXY_MODELL "Zentral-Proxy (MediaMTX, ~33 MB) einrichten?" yes
+fi
+
 # Auto-Bestätigung wenn --yes, sonst (interaktiv) eine Zusammenfassung.
 ZUSAMMENFASSUNG=(
   "Modus:        $MODE"
@@ -113,6 +122,11 @@ if [ "$KI_MODELL" = "yes" ]; then
   ZUSAMMENFASSUNG+=("KI-Modell:    YOLO11n in models/ (Download + Opset-21-Konvertierung)")
 else
   ZUSAMMENFASSUNG+=("KI-Modell:    übersprungen (Objekterkennung bleibt aus)")
+fi
+if [ "$PROXY_MODELL" = "yes" ]; then
+  ZUSAMMENFASSUNG+=("MediaMTX:     Zentral-Proxy (Binary nach DVR_DATA_DIR/mediamtx)")
+else
+  ZUSAMMENFASSUNG+=("MediaMTX:     übersprungen (Kameras laufen direkt)")
 fi
 [ $DRY_RUN -eq 1 ] && ZUSAMMENFASSUNG+=("MODUS:        dry-run (nichts wird geändert)")
 
@@ -246,6 +260,86 @@ PY
   echo "  KI-Modell: $MODEL_TARGET bereit ✓ (Runtime-Check folgt im Modus-Zweig)"
 }
 
+# ------------------------------------------------------------- MediaMTX-Binary
+# Der Zentral-Proxy (ab Stufe 2, 11.12.) braucht MediaMTX als RTSP-Server.
+# Das Binary ist ~33 MB, vendor-built und wird unabhängig vom Image
+# aktualisiert — es liegt deshalb NICHT im Image, sondern wird von hier
+# nach "$DVR_DATA_DIR/mediamtx" gelegt (Bind-Mount /data/mediamtx, ro).
+#
+# Ein Fallstrick im Standalone-Setup: das Feld hieß früher nur "testsrc-Datei",
+# jetzt Binary. Ein leeres VERZEICHNIS an dieser Stelle bricht den
+# Container-Start nicht, aber der Proxy bleibt stumm ("BINARY FEHLT") und
+# jeder Consumer fällt auf Direkt-URL zurück. Also: bei Fresh-Install
+# gleich mitbeschaffen — sonst hat der frische Stand keinen Proxy.
+MEDIAMTX_VERSION="v1.12.3"
+MEDIAMTX_ASSET="mediamtx_v1.12.3_linux_amd64.tar.gz"
+MEDIAMTX_URL="https://github.com/bluenviron/mediamtx/releases/download/$MEDIAMTX_VERSION/$MEDIAMTX_ASSET"
+# SHA-256 des amd64-Binaries aus dem offiziellen Release (12.12. gegen das
+# Release-Asset gemessen, identisch mit dem laufenden Homelab-Binary).
+MEDIAMTX_SHA256="1be3ec04ecb773ce2ae52c4dfa272746ac304a2156567954aec906b0650c5ed6"
+
+# usage: setup_mediamtx <data_dir>
+# Legt das Binary als DATEI "$data_dir/mediamtx" ab (nicht als Verzeichnis!).
+setup_mediamtx() {
+  local data_dir="$1"
+  local target="$data_dir/mediamtx"
+
+  if [ "$PROXY_MODELL" != "yes" ]; then
+    echo "  MediaMTX: übersprungen (Dialog-Auswahl) — Proxy bleibt aus, Kameras laufen direkt."
+    return 0
+  fi
+  if [ -f "$target" ] && [ -x "$target" ]; then
+    local ist
+    ist=$(sha256sum "$target" 2>/dev/null | awk '{print $1}')
+    if [ "$ist" = "$MEDIAMTX_SHA256" ]; then
+      echo "  MediaMTX: $MEDIAMTX_VERSION vorhanden — übersprungen ✓"
+    else
+      echo "  MediaMTX: vorhandenes Binary weicht ab (${ist:0:12}…) — wird ersetzt."
+    fi
+    [ "$ist" = "$MEDIAMTX_SHA256" ] && return 0
+  fi
+  if [ $DRY_RUN -eq 1 ]; then
+    echo "  [dry-run] MediaMTX: $MEDIAMTX_ASSET laden, SHA prüfen, entpacken → $target"
+    return 0
+  fi
+  # Ein VERZEICHNIS an dieser Stelle ist der Alt-Zustand (früheres Setup) —
+  # sonst könnte `curl -o` nicht schreiben und der Mount bliebe leer.
+  if [ -d "$target" ]; then
+    rmdir "$target" 2>/dev/null || { echo "  ${C_WARN}MediaMTX: $target ist ein Verzeichnis und nicht leer — bitte manuell prüfen.${C_OFF}"; return 0; }
+  fi
+  mkdir -p "$data_dir"
+  local tmp
+  tmp=$(mktemp -d) || { echo "  ${C_WARN}MediaMTX: tmp-Dir nicht anlegbar.${C_OFF}"; return 0; }
+  echo "  MediaMTX: lade ~17 MB (Release $MEDIAMTX_VERSION) …"
+  if ! curl -fL --retry 2 --connect-timeout 15 -o "$tmp/$MEDIAMTX_ASSET" "$MEDIAMTX_URL"; then
+    rm -rf "$tmp"
+    echo "  ${C_WARN}MediaMTX: Download fehlgeschlagen — Proxy bleibt aus, Kameras laufen direkt.${C_OFF}"
+    echo "  ${C_WARN}Nachholen: Binary als $target ablegen, Skript erneut ausführen.${C_OFF}"
+    return 0
+  fi
+  tar xzf "$tmp/$MEDIAMTX_ASSET" -C "$tmp" mediamtx 2>/dev/null \
+    || tar xzf "$tmp/$MEDIAMTX_ASSET" -C "$tmp" 2>/dev/null
+  if [ ! -f "$tmp/mediamtx" ]; then
+    rm -rf "$tmp"
+    echo "  ${C_WARN}MediaMTX: Archiv enthält kein mediamtx-Binary.${C_OFF}"
+    return 0
+  fi
+  local ist
+  ist=$(sha256sum "$tmp/mediamtx" | awk '{print $1}')
+  if [ "$ist" != "$MEDIAMTX_SHA256" ]; then
+    rm -rf "$tmp"
+    echo "  ${C_WARN}MediaMTX: SHA-256 passt nicht (erwartet ${MEDIAMTX_SHA256:0:12}…, gefunden ${ist:0:12}…) — verworfen.${C_OFF}"
+    return 0
+  fi
+  install -m 0755 "$tmp/mediamtx" "$target" || {
+    rm -rf "$tmp"
+    echo "  ${C_WARN}MediaMTX: Binary nicht nach $target installierbar (Rechte?).${C_OFF}"
+    return 0
+  }
+  rm -rf "$tmp"
+  echo "  MediaMTX: $MEDIAMTX_VERSION bereit ✓ ($target)"
+}
+
 # ------------------------------------------------------------ Docker-Zweig
 if [ "$MODE" = "docker" ]; then
   command -v docker >/dev/null 2>&1 || fail "docker fehlt (apt install docker.io docker-compose-plugin)"
@@ -269,7 +363,10 @@ if [ "$MODE" = "docker" ]; then
   # Daten-Layout für die Mounts: Verzeichnisse + die beiden Datei-Mounts,
   # die Docker als Host-Datei braucht (fehlende Datei-Mount-Quellen
   # killen den Container-Start). Bestehendes wird nie überschrieben.
-  run "mkdir -p '$ENV_DATA_DIR/recordings' '$ENV_DATA_DIR/creds' '$ENV_DATA_DIR/models' '$ENV_DATA_DIR/mediamtx' '$ENV_DATA_DIR/testsrc'"
+  # ACHTUNG: '$ENV_DATA_DIR/mediamtx' ist eine DATEI (Binary), kein
+  # Verzeichnis — ein `mkdir -p` darauf würde den Mount-Block zerstören
+  # und der Proxy bliebe stumm. Das Binary legt setup_mediamtx() an.
+  run "mkdir -p '$ENV_DATA_DIR/recordings' '$ENV_DATA_DIR/creds' '$ENV_DATA_DIR/models' '$ENV_DATA_DIR/testsrc'"
   run "[ -f '$ENV_DATA_DIR/config.json' ] || : > '$ENV_DATA_DIR/config.json'"
   run "[ -f '$ENV_DATA_DIR/mediamtx.yml' ] || cp '$SCRIPT_DIR/app/mediamtx.yml' '$ENV_DATA_DIR/mediamtx.yml'"
 
@@ -278,6 +375,9 @@ if [ "$MODE" = "docker" ]; then
   # Modell ist der saubere Zustand; ohne Modell bleibt die KI aus, der
   # Rest läuft trotzdem (fail-weiches Design, siehe oben).
   setup_ki_model "$ENV_DATA_DIR/models"
+  # MediaMTX-Binary für den Zentral-Proxy (vor dem compose up — der
+  # Entry-Point startet testsrc.sh sofort, und das braucht /data/mediamtx).
+  setup_mediamtx "$ENV_DATA_DIR"
 
   echo "  Baue + starte Container in $DOCKER_DIR …"
   # Port-Check vs. .env: der Host-Port steht in DVR_HOST_PORT (.env) — wer
@@ -392,6 +492,15 @@ if [ "$KI_MODELL" = "yes" ] && [ $DRY_RUN -eq 0 ] && [ ! -f "$PREFIX/app/models/
   run "mkdir -p '$PREFIX/app/models'"
 fi
 setup_ki_model "$PREFIX/app/models"
+# MediaMTX-Binary (Zentral-Proxy). Der native Modus startet MediaMTX NICHT
+# selbst — dieses Setup (Entry-Point + testsrc.sh) gehört zum Container.
+# Das Binary liegt trotzdem hier, damit ein späterer Wechsel auf Docker
+# sofort einen Proxy hat; ohne laufendes MediaMTX auf :8554 fallen die
+# Consumer weich auf die Direkt-URL zurück.
+if [ $DRY_RUN -eq 0 ]; then
+  run "mkdir -p '$DATA'"
+fi
+setup_mediamtx "$DATA"
 # Runtime-Proof: öffnet die Datei mit onnxruntime (Bounds statt exakt —
 # exakt 1.19 hätte auf Python ≥3.13 kein Wheel, s. Konvertierung oben).
 # opset-21-Dateien sind nach definiert abwärtskompatibel: was ein neueres

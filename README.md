@@ -88,6 +88,23 @@ Beide pro-Kamera-Variablen stehen in `standalone/.env` und werden über
 
 ### Start
 
+### Schnellstart (empfohlen): `install.sh`
+
+```bash
+git clone <repo-url> schorschisdvr
+cd schorschisdvr
+sudo ./install.sh --docker --yes
+```
+
+`install.sh` erledigt das Drumherum, das man sonst vergisst: `.env` aus
+`.env.example`, Datenverzeichnisse, **KI-Modell** (Download + Opset-21-
+Konvertierung) und seit dem 12.12. auch das **MediaMTX-Binary** für den
+Zentral-Proxy (Release-Asset mit SHA-256-Prüfung). Danach baut und startet
+es den Container und prüft `/api/health` sowie die Modell-Sichtbarkeit.
+Interaktiv fragt es vorher, ob KI und Proxy eingerichtet werden sollen.
+
+### Manuell
+
 ```bash
 git clone <repo-url> schorschisdvr
 cd schorschisdvr/standalone
@@ -97,7 +114,13 @@ cp .env.example .env
 $EDITOR .env
 
 # Datenverzeichnis anlegen
-mkdir -p "$DVR_DATA_DIR"/{recordings,creds,models}
+mkdir -p "$DVR_DATA_DIR"/{recordings,creds,models,testsrc}
+
+# MediaMTX-Binary (für den Zentral-Proxy) — als DATEI, nicht Verzeichnis
+curl -fL -o /tmp/mediamtx.tar.gz \
+  https://github.com/bluenviron/mediamtx/releases/download/v1.12.3/mediamtx_v1.12.3_linux_amd64.tar.gz
+tar xzf /tmp/mediamtx.tar.gz -C /tmp mediamtx
+install -m 0755 /tmp/mediamtx "$DVR_DATA_DIR/mediamtx"
 
 # Build + Start
 docker compose up -d --build
@@ -137,6 +160,10 @@ bei belegtem Hauptstream fällt der Check automatisch auf den Substream zurück.
 | `DVR_KI_MAX_CONCURRENT` | `2` | Parallele KI-Instanzen |
 | `DVR_CPU_LIMIT` | `3.5` | CPU-Obergrenze des Containers |
 | `DVR_RTSPPORT` | `8554` | *(legacy — ohne Wirkung, Container läuft im Host-Netz)* |
+| `DVR_PROXY` | `on` | Zentral-Proxy global an/aus (`on`/`off`) |
+| `DVR_PROXY_RTSP_TRANSPORT` | `automatic` | Transport MediaMTX→Kamera (`automatic`/`tcp`/`udp`) |
+| `DVR_PROXY_CAM_TRANSPORT` | — | Pro Kamera überschreiben, z. B. `onvif_192_168_178_55=tcp` |
+| `DVR_PROXY_RELAY_CAMS` | — | Kameras mit SDP-Relay (kommagetrennt), z. B. `macrovideo59` |
 
 **Netzwerk: Host-Modus** (29.11., WebRTC). Der Container teilt die Host-Netzwerk-Schnittstelle — dadurch sind die WebRTC-ICE-Candidates mit der echten LAN-IP erreichbar (im Docker-Bridge-Modus hätte MediaMTX nur `127.0.0.1` + Bridge-IP offeriert; MediaMTX v1.12.3 hat keinen Config-Key, um die Advertised-IP zu überschreiben). **Offene Host-Ports:**
 

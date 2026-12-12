@@ -42,6 +42,55 @@
 
 ---
 
+## ✅ Erledigt 12.12.: install.sh liefert MediaMTX mit (Fresh-Install)
+
+**Problem:** `install.sh` legte `$DVR_DATA_DIR/mediamtx` per `mkdir -p` als
+**Verzeichnis** an — das Binary wurde nirgends beschafft. Ein frischer Stand
+hatte damit zwar den Proxy-Code, aber keinen RTSP-Server: `testsrc.sh` meldete
+„BINARY FEHLT“, jeder Consumer fiel still auf die Direkt-URL zurück. Bei
+Ein-Session-Kameras (Garten-`.252`) ist das genau der Engpass, den der Proxy
+lösen sollte.
+
+**Fix:**
+
+1. Neue Funktion `setup_mediamtx <data_dir>` in `install.sh`: lädt das
+   offizielle Release **v1.12.3** (`mediamtx_v1.12.3_linux_amd64.tar.gz`),
+   prüft **SHA-256** (`1be3ec04…5ed6`, am 12.12. gegen das Release-Asset
+   gemessen und mit dem laufenden Homelab-Binary identisch), entpackt und
+   installiert als **Datei** `$data_dir/mediamtx` (`0755`).
+2. `mkdir -p .../mediamtx` entfernt — sonst hätte es die Datei blockiert.
+3. Dialog: `Zentral-Proxy (MediaMTX, ~33 MB) einrichten?` (Default ja),
+   erscheint in der Zusammenfassung.
+4. Docker-Zweig ruft `setup_mediamtx` **vor** `compose up` auf (der
+   Entry-Point startet `testsrc.sh` sofort und braucht `/data/mediamtx`).
+5. Native-Zweig legt es ebenfalls nach `$DATA/mediamtx`; dort startet aber
+   niemand MediaMTX (das Setup gehört zum Container) — die Consumer fallen
+   weich auf Direkt-URL zurück.
+6. `.env.example` dokumentiert jetzt `DVR_PROXY`, `DVR_PROXY_RTSP_TRANSPORT`,
+   `DVR_PROXY_CAM_TRANSPORT`, `DVR_PROXY_RELAY_CAMS`; README hat einen
+   Schnellstart-Abschnitt (`sudo ./install.sh --docker --yes`) und die
+   erweiterte Env-Tabelle.
+
+**Getestet (nicht nur geschrieben):**
+
+- `bash -n install.sh` grün; Dry-Run zeigt die MediaMTX-Zeile in der
+  Zusammenfassung.
+- Funktion isoliert gegen `/tmp`: Download (16 MB), SHA ok, Binary
+  `v1.12.3` startet, zweiter Lauf meldet „vorhanden — übersprungen".
+- Negativfall „Verzeichnis an dieser Stelle" wird erkannt und nicht
+  blind überschrieben.
+- `PROXY_MODELL=no` überspringt sauber, ohne Verzeichnis anzulegen.
+- Fresh-Layout-Simulation in leerem `/tmp/freshdata`: `config.json`,
+  `mediamtx.yml`, `mediamtx` (Datei, `0755`), `recordings/`, `creds/`,
+  `models/`, `testsrc/` — genau das, was die Compose-Mounts erwarten.
+
+**Nicht getestet:** ein kompletter Fresh-Install-Container auf einer zweiten
+Box (der Test-Container kollidiert im Host-Netz mit der laufenden Instanz auf
+8091/8554). Auf dem Homelab ist die Datei-Annahme im laufenden Setup
+gegengeprüft (`/data/mediamtx` ist eine Datei, `v1.12.3`, gleiche SHA).
+
+---
+
 ## ✅ Erledigt 12.12.: Performance + echte Kameras wieder online
 
 **Anlass:** Mike fragte nach Code-/Loop-Optimierung, danach kamen alle vier
