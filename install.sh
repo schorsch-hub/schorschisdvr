@@ -8,6 +8,8 @@
 #           (empfohlener Weg — identische App, anderes Gehäuse).
 #   KI      YOLO11n-ONNX-Modell in die models-Dir (Download + Konvertierung
 #           auf Opset 21) — ohne das bleibt die Objekterkennung im UI tot.
+#   PROXY   MediaMTX-Binary in die Daten-Dir (<data>/mediamtx, Datei!) —
+#           ohne das bleibt der Zentral-Proxy aus (Kameras laufen direkt).
 #
 # Aufruf:
 #   ./install.sh                          interaktiv (fragt Modus, Port, …)
