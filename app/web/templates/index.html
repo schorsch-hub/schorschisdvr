@@ -5,8 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SchorschisDVR — Streaming · Motion · Aufnahme · Timeline · Zonen · Speicher</title>
   <link rel="stylesheet" href="/static/style.css?v=20261107">
-  <!-- hls.js lokal: HLS-Wiedergabe für Chrome/Firefox (Safari kann nativ) -->
-  <script src="/static/hls.min.js?v=20261107"></script>
 </head>
 <body>
 <header class="topbar">
@@ -31,8 +29,6 @@
       <div class="viewer-actions">
         <button id="btn-probe" disabled>Probe</button>
         <button id="btn-play" disabled>Play</button>
-        <button id="btn-hls" disabled>HLS</button>
-        <button id="btn-webrtc" disabled title="WebRTC (<1s Latenz, H264 via MediaMTX; Fallback HLS)">WebRTC</button>
         <button id="btn-stop" disabled>Stop</button>
         <button id="btn-audio-on" disabled title="Echtzeit-Ton an/aus (WebSocket-Roh-PCM)">🔇</button>
         <input id="audio-vol" type="range" min="0" max="100" value="100" disabled title="Lautstärke (Echtzeit-Ton)" style="width:76px; align-self:center">
@@ -49,17 +45,7 @@
          verschwendung. -->
     <div class="stage" id="stage">
       <img id="mjpeg" alt="Kein Stream aktiv" style="display:none">
-      <video id="hls" playsinline muted controls style="display:none; width:100%; height:100%; object-fit:contain"></video>
-    <video id="webrtc" playsinline muted controls style="display:none; width:100%; height:100%; object-fit:contain"></video>
       <div class="placeholder" id="placeholder">Keine Kamera ausgewählt</div>
-      <!-- Jump-to-event (22.11., REA-Idee 3): Banner, wenn der Player ein
-           Event-Fenster (VOD) abspielt statt Live. "Zurück zum Live" kehrt
-           zum gewohnten Stream zurück. -->
-      <div id="jump-banner" style="display:none">
-        <span id="jump-label" class="jump-label">▶ Event</span>
-        <span id="jump-range" class="muted small"></span>
-        <button id="btn-jump-live" type="button" class="danger">⏮ Zurück zum Live</button>
-      </div>
     </div>
     <!-- Audio-Waveform (26.11., Mikes Wunsch): ZWISCHEN Bild und Meta-Zeile.
          Canvas statt <audio>-Element — zeichnet Pegel/Verlauf live aus
@@ -391,8 +377,6 @@
       <div class="tl-viewer">
         <div class="tl-viewer-bar">
           <span id="tl-mode-label" class="muted small">Clip-Modus</span>
-          <button id="tl-dvr-toggle" class="muted-btn">DVR-Modus</button>
-          <span id="tl-dvr-pos" class="muted small"></span>
         </div>
         <video id="tl-video" controls playsinline preload="metadata"></video>
       </div>
@@ -546,26 +530,8 @@ function streamStateSet(text, cls = "muted", title) {
 }
 
 function streamStateFromCam(cam, kind) {
-  // Mappet den health-State + lokalen View auf die Anzeige. kind: der
-  // aktuell im Viewer gezeigte Kanal (mjpeg/hls/webrtc) — running heißt pro
-  // Kanal, aber der Badge zeigt den Kamera-Zustand (connect = ffmpeg
-  // startet gerade, egal welcher Kanal).
-  // WebRTC-Ausnahme (2.12.): der Relay läuft AUSSERHALB der mjpeg/hls-
-  // Pipeline — cam.state bleibt "stopped", während der WebRTC-Kanal
-  // aktiv streamt. refresh() (alle 5 s) würde den Badge sonst jedes Mal
-  // auf "gestoppt" zurückklatschen, obwohl Bild+PTZ leben. Wenn also
-  // WebRTC der gezeigte Kanal ist, entscheidet der PC-Zustand, nicht
-  // cam.state.
-  if (kind === "webrtc") {
-    const pc = window._webrtcPc;
-    const cs = pc ? pc.connectionState : "closed";
-    if (cs === "connected") streamStateSet("▶ laeuft (WEBRTC)", "ok",
-      "ICE verbunden · Medien direkt");
-    else if (cs === "connecting" || cs === "new") streamStateSet("⏳ WebRTC verbindet…", "muted");
-    else if (cs === "failed") streamStateSet("⚠ WebRTC: ICE fehlgeschlagen", "err");
-    else streamStateSet("■ WebRTC gestoppt", "muted");
-    return;
-  }
+  // Mappet den health-State auf die Anzeige. Der Badge zeigt den
+  // Kamera-Zustand (connect = ffmpeg startet gerade).
   if (!cam) { streamStateSet("—", "muted"); return; }
   switch (cam.state) {
     case "connecting":  streamStateSet("⏳ Stream wird gestartet…", "muted"); break;
@@ -587,16 +553,6 @@ function initStreamTouch() {
     img._streamTouch = true;
     img.addEventListener("load", () => {
       if (viewStream && viewStream.cam === state.selected) {
-        viewStream.at = Date.now();
-      }
-    });
-  }
-  const vid = $("hls");
-  if (vid && !vid._streamTouch) {
-    vid._streamTouch = true;
-    vid.addEventListener("timeupdate", () => {
-      if (viewStream && viewStream.kind === "hls"
-          && viewStream.cam === state.selected) {
         viewStream.at = Date.now();
       }
     });
@@ -885,14 +841,9 @@ function camDlgWire() {
       await api("POST", `/api/cameras/${camdlgFor}/streams/select`, { url });
       $("camdlg-stream-status").textContent = "Stream gewechselt.";
       refresh();
-      // Autoplay (15.11., Mikes Wunsch): steht die Kamera gerade im
-      // Viewer, startet der Stream nach dem Wechsel von selbst — der
-      // Backend-Stop hatte das alte Bild ja gekillt. Merken wir uns die
-      // Ansicht (mjpeg/hls), bleibt sie erhalten, sonst MJPEG-Default.
-      if (state.selected === camdlgFor) {
-        if (viewStream && viewStream.kind === "hls") playHls();
-        else playMjpeg();
-      }
+      // Autoplay (15.11.): der MJPEG-Stream startet nach dem Wechsel von
+      // selbst (12.12.: HLS/WebRTC entfernt).
+      if (state.selected === camdlgFor) playMjpeg();
     } catch (e) {
       alert("Stream-Wechsel fehlgeschlagen: " + e.message);
     } finally {
@@ -1145,31 +1096,16 @@ async function select(camId) {
   streamStateFromCam(cam, null);
   renderList(state.cameras);
   updateMeta(camId);
-  for (const id of ["btn-probe","btn-play","btn-hls","btn-stop","btn-delete"]) $(id).disabled = false;
+  for (const id of ["btn-probe","btn-play","btn-stop","btn-delete"]) $(id).disabled = false;
   updateSnapButtonState();
-  $("btn-webrtc").disabled = false;
 }
 
 function stopView() {
-  // hls.js-Instanz mit wegwerfen — sonst streamt die alte Kamera weiter
+  // Nur noch MJPEG: HLS und WebRTC sind entfernt (12.12.).
   viewStream = null;
-  if (window._hls) {
-    try { window._hls.destroy(); } catch {}
-    window._hls = null;
-  }
-  // WebRTC-PC (1.12.): MIT schliessen — sonst streamt die alte Camera
-  // durch den Relay weiter, der Server sieht nreaders>0 und gibt nicht frei.
-  if (window._webrtcPc) { try { window._webrtcPc.close(); } catch {} window._webrtcPc = null; }
-  window._webrtcAudioOn = false;   // 2.12.: Relay-Ton-Zustand verwerfen
-  const img = $("mjpeg"), vid = $("hls"), vw = $("webrtc"), ph = $("placeholder");
+  const img = $("mjpeg"), ph = $("placeholder");
   img.style.display = "none";
-  vid.style.display = "none";
-  if (vw) vw.style.display = "none";
-  if (vw) { try { vw.srcObject = null; } catch {} }
   img.src = "";
-  if (!vid.paused) try { vid.pause(); } catch {}
-  vid.removeAttribute("src");   // src="" allein cleared in manchen Browsern nicht
-  try { vid.load(); } catch {}
   ph.style.display = "block";
   ph.textContent = "Stream gestoppt";   // ehrlicher Text statt „keine Auswahl“
   // Echtzeit-Audio (12.11.): WebSocket MIT abreissen. Ohne das streamt der
@@ -1185,7 +1121,6 @@ function stopView() {
   // entscheidet neu, ob es überhaupt Ton gibt.
   $("btn-audio-on").textContent = "🔇";
   $("audio-vol").value = 100;
-  const v = $("hls"); v.volume = 1; v.muted = true;
   $("btn-audio-on").disabled = true;
   $("audio-vol").disabled = true;
 }
@@ -1211,39 +1146,15 @@ let audioGain = null;       // GainNode = die Lautstärke
 let audioOn = false;        // will der User Ton?
 async function audioAvailable() {
   if (!state.selected) return false;
-  // 18.11. (Bugfix): hls/info-Flag kommt aus der Master-Playlist — die
-  // existiert nur, wenn HLS LÄUFT. Im MJPEG-Modus war sie leer → Button
-  // aus, obwohl die Kamera Ton hat (Beweis: okam55, ffprobe pcm_alaw,
-  // hls/info audio:false nur weil HLS aus war). Die Kamera-Liste
-  // (/api/cameras → info.has_audio) kommt aus der PROBE und gilt
-  // modus-unabhängig. hls/info bleibt als Fallback für Kameras, deren
-  // Probe älter ist als die HLS-Erkenntnis.
+  // Kamera-Ton kommt aus der PROBE (/api/cameras -> info.has_audio) und ist
+  // damit modus-unabhängig — kein HLS/WebRTC mehr nötig (12.12.).
   const cam = state.cameras.find(c => c.id === state.selected);
-  if (cam && cam.info && cam.info.has_audio) return true;
-  try {
-    const info = await api("GET", `/api/cameras/${state.selected}/hls/info`);
-    return !!info.audio;
-  } catch { return false; }
+  return !!(cam && cam.info && cam.info.has_audio);
 }
 
 function audioEnable(hasAudio) {
-  // WebRTC-Kanal (2.12.): der Relay ist video-only — es gibt nichts,
-  // was der Button einschalten koennte. Nicht bloss deaktivieren, sondern
-  // auch den Lautstaerke-Regler mitnehmen, sonst klickt der User ins
-  // Blaue und wundert sich ueber Stille.
-    if (viewStream && viewStream.kind === "webrtc") {
-    // 2.12.: Audio IST im WebRTC-Pfad verfuegbar (Opus in derselben
-    // ffmpeg-Pipeline — A/V-Sync automatisch). Der Button schaltet den
-    // Relay-Ton; Kamera ohne Ton bleibt aus.
-    const cam = state.cameras.find(c => c.id === state.selected);
-    const has = !!(cam && cam.info && cam.info.has_audio);
-    $("btn-audio-on").disabled = !has;
-    $("audio-vol").disabled = !has;
-    $("btn-audio-on").title = has
-      ? "WebRTC-Ton an/aus (Opus im Stream — Sync automatisch)"
-      : "Kamera liefert keinen Ton";
-    return;
-  }
+  // Ton kommt ausschliesslich ueber den WebSocket (Roh-PCM). Kameras ohne
+  // Tonspur lassen Button + Regler aus (12.12.: HLS/WebRTC entfernt).
   $("btn-audio-on").title = "Echtzeit-Ton an/aus (WebSocket-Roh-PCM)";
   $("btn-audio-on").disabled = !hasAudio;
   $("audio-vol").disabled = !hasAudio;
@@ -1311,9 +1222,23 @@ async function audioStart() {
                                             audioState.ctx.sampleRate);
     const kanal = buf.getChannelData(0);
     for (let i = 0; i < pcm.length; i++) kanal[i] = pcm[i] / 32768;
-    // Zeitliche Staffelung: Blöcke nahtlos aneinanderreihen statt
-    // start()-Chaos (das würde knacken). 
+
     const jetzt = audioState.ctx.currentTime;
+    // SYNC/SCHUTZ VOR AUFSTAU (12.12., Mikes Wunsch „synchroner Ton"):
+    // Ohne Drift-Korrektur reiht jeder Block nahtlos an den vorigen an.
+    // Kommt der Ton nur minimal schneller an als er abgespielt wird (oder
+    // erholt sich das Netz nach einem Hänger), wächst der Rückstand
+    // UNBEGRENZT — der Ton läuft dem Bild immer weiter hinterher und
+    // erreicht nie wieder Sync. Deshalb:
+    //   * Rueckstand > 1.5 s  -> Puffer verwerfen, sofort neu aufsetzen
+    //     (Latenz zurueck auf ~0; ein kurzer Sprung statt Dauer-Versatz)
+    //   * Rueckstand < -0.25 s (zu frueh) -> ebenfalls neu verankern
+    const rueckstand = naechsterStart - jetzt;
+    if (rueckstand > 1.5 || rueckstand < -0.25) {
+      naechsterStart = 0;
+    }
+    // Zeitliche Staffelung: Blöcke nahtlos aneinanderreihen statt
+    // start()-Chaos (das würde knacken).
     const start = Math.max(jetzt, naechsterStart);
     const src = audioState.ctx.createBufferSource();
     src.buffer = buf;
@@ -1440,24 +1365,6 @@ function audioEnableBtn(on) {
   }
 }
 
-// WebRTC-Audio-Toggle (2.12.): der Lautsprecher-Button schaltet im
-// WebRTC-Pfad den Ton im Relay um. Aenderung an laufendem ffmpeg =
-// Relay-Neustart (2-3 s Bildunterbrechung, ICE baut neu auf).
-async function webrtcToggleAudio() {
-  if (!state.selected) return;
-  const next = !window._webrtcAudioOn;
-  try {
-    streamStateSet((next ? "Ton an" : "Ton aus") + " — Relay-Neustart", "muted");
-    await api("POST", "/api/cameras/" + state.selected + "/webrtc/start",
-              { audio: next });
-    if (window._webrtcPc) { try { window._webrtcPc.close(); } catch {} window._webrtcPc = null; }
-    await playWebrtc(next);
-    window._webrtcAudioOn = next;
-  } catch (e) {
-    streamStateSet("WebRTC-Ton-Fehler: " + e.message, "err");
-  }
-}
-
 $("btn-audio-on").onclick = async () => {
   const an = !audioOn;
   if (an) {
@@ -1516,263 +1423,6 @@ async function playMjpeg() {
   audioEnable(await audioAvailable());
 }
 
-async function playHls() {
-  if (!state.selected) return;
-  stopView();
-  streamStateSet("⏳ Stream wird gestartet…", "muted");
-  await api("POST", `/api/cameras/${state.selected}/hls/start`);
-  const vid = $("hls");
-  $("placeholder").style.display = "none";
-  vid.style.display = "block";
-  const src = `/api/cameras/${state.selected}/hls/index.m3u8?t=${Date.now()}`;
-  viewStream = { cam: state.selected, kind: "hls", at: Date.now() };
-
-  if (window.Hls && window.Hls.isSupported()) {
-    // hls.js hat Vorrang: Chromium meldet canPlayType('application/vnd.apple.mpegurl')
-    // als 'maybe' (truthy), kann natives HLS aber nicht wirklich.
-    // Chrome/Firefox/Edge: über hls.js
-    if (window._hls) { window._hls.destroy(); window._hls = null; }
-    const hls = new Hls({
-      lowLatencyMode: true,
-      enableWorker: true,
-      maxBufferLength: 20,
-    });
-    window._hls = hls;
-    hls.loadSource(src);
-    hls.attachMedia(vid);
-    hls.on(Hls.Events.ERROR, (ev, data) => {
-      if (data.fatal) {
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-          hls.startLoad();          // Netzwerkproblem: nachladen
-        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-          hls.recoverMediaError();  // Codec-Problem: Recovery
-        } else {
-          hls.destroy();            // sonst aufgeben
-          $("placeholder").style.display = "block";
-          $("placeholder").textContent = "HLS-Fehler: " + (data.details || "unbekannt");
-        }
-      }
-    });
-  } else if (vid.canPlayType("application/vnd.apple.mpegurl")) {
-    vid.src = src; // echter Safari (nur wenn hls.js fehlt/nicht supported)
-  } else {
-    $("placeholder").style.display = "block";
-    $("placeholder").textContent =
-      "HLS nicht unterstützt (Safari nativ, sonst hls.js erforderlich)";
-    return;
-  }
-  await vid.play().catch(() => {});
-  // Zustand nach erfolgreichem HLS-Start auf „läuft“ setzen (mjpeg-Pfad
-  // macht das direkt nach dem Start-POST).
-  streamStateFromCam(state.cameras.find(c => c.id === state.selected), "hls");
-  // Audio-Controls nur bei echtem Ton freigeben (fragt hls_info). Kameras
-  // ohne Audiospur lassen die Buttons aus — kein blinder Regler.
-  audioEnable(await audioAvailable());
-}
-
-// --- WebRTC (1.12.): <1s-Latenz via MediaMTX/WHEP --------------------
-// 1) Relay starten (Kamera→MediaMTX, Server-Seite)
-// 2) WHEP-Proxy: Client-Offer (RTCPeerConnection) an /webrtc/whep senden
-// 3) Antwort-SDP setzen — danach laufen die Medien DIREKT zu den
-//    ICE-Candidates (LAN- + VPN-IP), nicht durch den App-Server.
-// Fallback: schlägt das fehl (kein MediaMTX, Codec, VPN-UDP zu),
-// auf HLS ausweichen statt totzusehen.
-async function playWebrtc(withAudio) {
-  // withAudio: true = Relay MIT Ton starten (UI-Sound-Button), undefined =
-  // Server-Policy. Beim Umschalten ruft webrtcToggleAudio() uns mit true/false.
-  if (!state.selected) return;
-  stopView();
-  streamStateSet("⏳ WebRTC wird gestartet…", "muted");
-  try {
-    const st = await api("POST", `/api/cameras/${state.selected}/webrtc/start`,
-                         withAudio === undefined ? {} : { audio: !!withAudio });
-    if (!st.ok || !st.available) {
-      throw new Error(st.error || "MediaMTX nicht verfügbar");
-    }
-    // Merken, was der Relay wirklich fuehrt (API sagt's uns).
-    window._webrtcAudioOn = !!st.audio_on;
-    const vid = $("webrtc");
-    $("placeholder").style.display = "none";
-    vid.style.display = "block";
-    // iceServers (1.12., Garten-Browser-Fall): STUN, damit der Browser
-    // (handy, 4G-NAT) seinen oeffentlichen Reflexiv-Kandidaten findet.
-    // Ohne STUN hat ein NAT-Client nur private Host-Kandidaten — die
-    // Server-Seite (Garten) kann nicht zurueckrouten.
-    // iceServers (1.12., 2.12.): STUN + TURN (coturn auf Garten-Box)
-    // TURN brauchen wir, weil der Tunnel-Forward die Source-IP
-    // umschreibt und direkte ICE-UDP-Rückläufe scheitern.
-    const TURN_HOST = "turn:<öffentliche-VPN-IP>:3478";
-    const TURN_USERNAME = "1796170878:schorsch";
-    // TURN-Credential 3.12. aus dem Code ENTFERNT: das Repo ist
-    // oeffentlich, ein static-auth-secret gehoert nicht in den Quelltext.
-    // Server liefert die ICE-Server-Config pro Kamera (Platzhalter —
-    // Fallback auf rein STUN bis der Endpoint steht).
-    const TURN_CREDENTIAL = "";
-    const pc = new RTCPeerConnection({ iceServers: [
-      { urls: ["stun:stun.l.google.com:19302"] },
-      { urls: [TURN_HOST], username: TURN_USERNAME, credential: TURN_CREDENTIAL },
-    ] });
-    window._webrtcPc = pc;
-    pc.addTransceiver("video", { direction: "recvonly" });
-    // Audio-Transceiver (2.12.): nur wenn der Relay Ton fuehrt — ein
-    // recvonly-Audio ohne Server-Spur wuerde den ICE-Handshake nicht
-    // stoeren, aber die SDP-Verhandlung mit einer nonexistenten m-line
-    // verwirren. Frueher: Relay video-only, darum kein Audio-Transceiver.
-    if (st.audio_on) {
-      try { pc.addTransceiver("audio", { direction: "recvonly" }); } catch {}
-    }
-    pc.ontrack = (ev) => {
-      // Video+Audio kommen als EINE MediaStream (dieselbe Quelle) —
-      // Sync ist automatisch, siehe _audio_args-Doku in webrtc.py.
-      vid.srcObject = ev.streams[0];
-      if (ev.track && ev.track.kind === "audio") {
-        // Ton startet stummgeschaltet (Browser-Autoplay-Policy); der
-        // User dreht selbst auf.
-        vid.muted = true;
-      }
-    };
-    pc.onicecandidate = (ev) => {
-      // Diagnostics (1.12.): welche Kandidaten hat der Browser?
-      if (ev.candidate) console.log("[WebRTC] candidate:", ev.candidate.candidate);
-    };
-    pc.onconnectionstatechange = async () => {
-      if (pc.connectionState === "connected") {
-        viewStream = { cam: state.selected, kind: "webrtc", at: Date.now() };
-        // Relay-laues nicht an der MJPEG-Pipeline an (cam.state bleibt
-        // "stopped") — daher Badge direkt, nicht ueber streamStateFromCam.
-        // Diagnostics: welches Kandidatenpaar hat gewonnen? (Title des
-        // Status-Badges — wichtig fuer die VPN-Fehlersuche).
-        let pair = "unbekannt";
-        try {
-          const stats = await pc.getStats();
-          stats.forEach(r => {
-            if (r.type === "candidate-pair" && r.state === "succeeded") {
-              const rc = r.remoteCandidate && r.remoteCandidate.ip;
-              pair = (r.localCandidate && r.localCandidate.ip) + " <-> " + rc + ":" + r.remoteCandidate.port;
-            }
-          });
-        } catch {}
-        streamStateSet("▶ laeuft (WEBRTC)", "ok", "ICE-Paar: " + pair);
-        console.log("[WebRTC] verbunden, ICE-Paar:", pair);
-        vid.play().catch(() => {});
-      } else if (pc.connectionState === "failed") {
-        streamStateSet("⚠ WebRTC: ICE fehlgeschlagen", "err");
-      }
-    };
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    // Signalisierung über den App-Proxy (HTTPS-Origin, kein Mixed Content).
-    const res = await fetch(`/api/cameras/${state.selected}/webrtc/whep`, {
-      method: "POST",
-      headers: { "Content-Type": "application/sdp" },
-      body: offer.sdp,
-    });
-    if (!res.ok) throw new Error((await res.text()).slice(0, 120) || res.statusText);
-    const answerSdp = await res.text();
-    await pc.setRemoteDescription({ type: "answer", sdp: answerSdp });
-    // WebRTC-Audio (2.12.): der Button-Zustand kommt aus audioEnable(),
-    // das den webrtc-Zweig kennt (an/aus je nach has_audio). Ton-Ausgabe
-    // läuft hier über das <video>-Element selbst; vid.muted startet true
-    // (Autoplay-Policy), der User dreht per Lautstärkeregler/Button auf.
-    audioEnable(await audioAvailable());
-  } catch (err) {
-    if (window._webrtcPc) { try { window._webrtcPc.close(); } catch {} window._webrtcPc = null; }
-    $("webrtc").style.display = "none";
-    streamStateSet("⚠️ WebRTC nicht verfügbar: " + err.message, "err");
-    // Fallback auf HLS — Bild statt nichts (Latenz-Kompromiss).
-    console.warn("WebRTC-Fehler, Fallback HLS:", err);
-    playHls();
-  }
-}
-
-// --- Jump-to-event (22.11., REA-Idee 3) ----------------------------
-// Statt Live-Stream: das Segment-Fenster RUND UM ein Event aus dem
-// HLS-Ringpuffer als VOD abspielen. Der Server baut eine ENDLIST-Playlist
-// (hls/jump). hls.js spielt die ohne Live-DVR-Wartezeit ab. „Zurück zum
-// Live" stellt den gewohnten HLS-Stream wieder her.
-let jumpState = null;   // { cam, label, range } während VOD-Playback
-
-function _attachHls(src, vid) {
-  if (window.Hls && window.Hls.isSupported()) {
-    if (window._hls) { try { window._hls.destroy(); } catch {} window._hls = null; }
-    const hls = new Hls({ lowLatencyMode: false, enableWorker: true,
-                          maxBufferLength: 20 });
-    window._hls = hls;
-    hls.loadSource(src);
-    hls.attachMedia(vid);
-    hls.on(Hls.Events.ERROR, (ev, data) => {
-      if (data.fatal) {
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) hls.startLoad();
-        else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
-        else { hls.destroy(); }
-      }
-    });
-    return hls;
-  } else if (vid.canPlayType("application/vnd.apple.mpegurl")) {
-    vid.src = src; return null;   // Safari nativ
-  }
-  return "unsupported";
-}
-
-async function jumpToEvent(camId, ts, label, before, after) {
-  const vid = $("hls");
-  if (!camId) return;
-  stopView();
-  $("placeholder").style.display = "none";
-  vid.style.display = "block";
-  streamStateSet("⏳ Springe zum Event…", "muted");
-  let d;
-  try {
-    const q = new URLSearchParams();
-    if (ts) q.set("ts", String(ts));
-    if (before) q.set("before", String(before));
-    if (after) q.set("after", String(after));
-    d = await api("GET", `/api/cameras/${camId}/jump?${q}`);
-  } catch (e) {
-    streamStateSet("■ Jump fehlgeschlagen", "muted");
-    $("placeholder").style.display = "block";
-    $("placeholder").textContent = "Jump: " + e.message;
-    vid.style.display = "none";
-    return;
-  }
-  if (!d.ok) {
-    streamStateSet("■ Kein Jump möglich", "muted");
-    $("placeholder").style.display = "block";
-    $("placeholder").textContent = d.error || "Kein Jump möglich";
-    vid.style.display = "none";
-    return;
-  }
-  const h = _attachHls(d.playlist_url + "?t=" + Date.now(), vid);
-  if (h === "unsupported") {
-    $("placeholder").style.display = "block";
-    $("placeholder").textContent = "HLS nicht unterstützt";
-    vid.style.display = "none";
-    return;
-  }
-  viewStream = { cam: camId, kind: "jump", at: Date.now() };
-  jumpState = { cam: camId, label: label || "Event",
-                range: `Fenster ${d.from_s}–${d.to_s}s · ${d.segments} Segmente · Alter ${d.age_s}s` };
-  streamStateSet("▶ Event-Playback", "ok");
-  await vid.play().catch(() => {});
-  // Banner anzeigen
-  const bn = $("jump-banner");
-  if (bn) {
-    $("jump-label").textContent = "▶ " + jumpState.label;
-    $("jump-range").textContent = jumpState.range;
-    bn.style.display = "flex";
-  }
-}
-
-function exitJumpToLive() {
-  const cam = jumpState ? jumpState.cam : state.selected;
-  jumpState = null;
-  const bn = $("jump-banner");
-  if (bn) bn.style.display = "none";
-  if (cam) playHls();
-}
-
-if ($("btn-jump-live")) $("btn-jump-live").onclick = exitJumpToLive;
-
 async function probe() {
   if (!state.selected) return;
   const info = await api("POST", `/api/cameras/${state.selected}/probe`);
@@ -1803,8 +1453,7 @@ async function removeCamera() {
   await api("DELETE", `/api/cameras/${state.selected}`);
   state.selected = null;
   stopView();
-  for (const id of ["btn-probe","btn-play","btn-hls","btn-stop","btn-delete"]) $(id).disabled = true;
-  $("btn-webrtc").disabled = true;
+  for (const id of ["btn-probe","btn-play","btn-stop","btn-delete"]) $(id).disabled = true;
   await refresh();
 }
 
@@ -2195,8 +1844,6 @@ $("add-form").onsubmit = async (e) => {
 
 $("btn-probe").onclick = probe;
 $("btn-play").onclick = playMjpeg;
-$("btn-hls").onclick = playHls;
-$("btn-webrtc").onclick = playWebrtc;
 $("btn-stop").onclick = stopStream;
 $("btn-delete").onclick = removeCamera;
 
@@ -2511,9 +2158,6 @@ async function tlLoadClips() {
         const url = ev.currentTarget.dataset.url;
         // Clip-Play bricht den DVR-Modus ab (sonst würde die VOD-Quelle
         // vom v.src getauscht, ohne dass Label/Button zurückgedreht werden).
-        if (typeof tlDvr !== "undefined" && tlDvr.active) {
-          await tlDvrStop();
-        }
         const v = $("tl-video");
         v.src = url;
         v.play().catch(() => {});
@@ -2535,9 +2179,6 @@ async function tlGotoSlot(hour) {
     $("tl-next").disabled = nav.next === null;
     // DVR-Modus aktiv: statt (oder zusätzlich zur) Clip-Liste direkt
     // in das Rolling-Fenster seeken — der wahre DVR-Moment.
-    if (typeof tlDvr !== "undefined" && tlDvr.active) {
-      tlDvrSeek(targetTs);
-    }
   } catch (e) { $("tl-pos").textContent = "Nav fehlgeschlagen"; }
 }
 
@@ -4413,114 +4054,6 @@ if ($("tl-build")) $("tl-build").onclick = async () => {
 // Scrubber ist aktiv, Klick auf die Timeline-Leiste seekt zum Zeitpunkt.
 // Die Playlist ist ein Foto-Moment: neue Segmente fallen erst beim
 // naechsten Umschalten/Reload auf (der Ringpuffer laeuft weiter).
-const tlDvr = { active: false, hls: null, fromTs: 0, toTs: 0, clockTimer: null };
-
-function tlDvrClockUpdate() {
-  const v = $("tl-video");
-  const pos = $("tl-dvr-pos");
-  if (!v || !pos || !tlDvr.active) return;
-  if (isFinite(v.currentTime)) {
-    const t = new Date(tlDvr.fromTs + v.currentTime);
-    pos.textContent = "\u{1F553} " + t.toLocaleTimeString("de-DE");
-  }
-}
-
-async function tlDvrStart() {
-  if (!state.selected) return;
-  const v = $("tl-video");
-  try {
-    const d = await api("GET", `/api/cameras/${state.selected}/dvr`);
-    if (!d.ok) {
-      alert("DVR-Modus: " + (d.error || "nicht verfuegbar"));
-      return;
-    }
-    // Alte Clip-Quelle entfernen
-    v.removeAttribute("src");
-    try { v.load(); } catch {}
-
-    const src = d.playlist_url + "?t=" + Date.now();
-    if (window.Hls && window.Hls.isSupported()) {
-      if (tlDvr.hls) { try { tlDvr.hls.destroy(); } catch {} }
-      const hls = new Hls({ lowLatencyMode: false });
-      tlDvr.hls = hls;
-      hls.loadSource(src);
-      hls.attachMedia(v);
-      hls.on(Hls.Events.ERROR, (ev, data) => {
-        if (data.fatal && data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-          hls.startLoad();
-        }
-      });
-      window._hls = hls;
-    } else if (v.canPlayType("application/vnd.apple.mpegurl")) {
-      v.src = src;
-    } else {
-      alert("HLS nicht unterstuetzt (Safari nativ, sonst hls.js).");
-      return;
-    }
-
-    tlDvr.active = true;
-    tlDvr.fromTs = d.from_ts;
-    tlDvr.toTs = d.to_ts;
-    $("tl-mode-label").textContent =
-      `DVR-Modus \u00b7 ${Math.round(d.window_s / 60)} min Fenster`;
-    const btn = $("tl-dvr-toggle");
-    btn.textContent = "Clip-Modus";
-    btn.classList.add("danger");
-    v.addEventListener("timeupdate", tlDvrClockUpdate);
-    tlDvr.clockTimer = setInterval(tlDvrClockUpdate, 1000);
-    tlDvrClockUpdate();
-    await v.play().catch(() => {});
-  } catch (e) {
-    alert("DVR-Start fehlgeschlagen: " + e.message);
-  }
-}
-
-async function tlDvrStop() {
-  const v = $("tl-video");
-  if (tlDvr.clockTimer) { clearInterval(tlDvr.clockTimer); tlDvr.clockTimer = null; }
-  v.removeEventListener("timeupdate", tlDvrClockUpdate);
-  if (tlDvr.hls) {
-    try { tlDvr.hls.destroy(); } catch {}
-    tlDvr.hls = null;
-    window._hls = null;
-  }
-  tlDvr.active = false;
-  v.removeAttribute("src");
-  try { v.load(); } catch {}
-  $("tl-mode-label").textContent = "Clip-Modus";
-  const pos = $("tl-dvr-pos");
-  if (pos) pos.textContent = "";
-  const btn = $("tl-dvr-toggle");
-  btn.textContent = "DVR-Modus";
-  btn.classList.remove("danger");
-  // Clip-Liste neu laden, damit Play-Buttons wieder funktionieren
-  await tlLoadClips();
-}
-
-// DVR-Seek: Timeline-Position (Wall-Clock-Epoche) ins Fenster uebersetzen.
-// Falls der Ring schon weitergerollt ist (Ziel vor Fenster-Anfang) ->
-// Hinweis statt Silent-No-Op.
-function tlDvrSeek(targetTs) {
-  const v = $("tl-video");
-  if (!tlDvr.active) return;
-  const rel = targetTs - tlDvr.fromTs;
-  if (rel < 0) {
-    $("tl-mode-label").textContent = "DVR-Modus \u00b7 \u26A0 ausserhalb des Fensters";
-    return;
-  }
-  const max = v.duration && isFinite(v.duration) ? v.duration : 1e9;
-  v.currentTime = Math.min(rel, Math.max(0, max - 0.5));
-  v.play().catch(() => {});
-}
-
-if ($("tl-dvr-toggle")) $("tl-dvr-toggle").onclick = async () => {
-  if (tlDvr.active) {
-    await tlDvrStop();
-  } else {
-    await tlDvrStart();
-  }
-};
-
 </script>
 </body>
 </html>

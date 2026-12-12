@@ -30,7 +30,7 @@ lädt beim Kamerawechsel die Config der jeweiligen Kamera:
 | Bereich | Details |
 |---|---|
 | **Kameras** | RTSP (TCP/UDP), ONVIF-Autodiscovery (Scan → Identifikation → Stream-URL), Token-basierte URIs mit Auto-Refresh, Credentials pro Kamera (Datei, `chmod 600`) |
-| **Streaming** | **MediaMTX-Zentral-Proxy**: eine RTSP-Session pro Kamera, alle Consumer (Live-View, KI, Motion, Aufnahme, Ton) lesen lokal davon — pro Kamera abschaltbar. MJPEG-Relay (Ansicht) + HLS (VHS, zeitversetzt), Idle-Freigabe: unbeobachtete Streams geben die Kamera automatisch frei |
+| **Streaming** | **MediaMTX-Zentral-Proxy**: eine RTSP-Session pro Kamera, alle Consumer (Live-View, KI, Motion, Aufnahme, Ton) lesen lokal davon — pro Kamera abschaltbar. MJPEG-Relay (Ansicht) + Echtzeit-Ton per WebSocket, Idle-Freigabe: unbeobachtete Streams geben die Kamera automatisch frei |
 | **Motion** | Bildvergleich pro Kamera, Konfiguration (Schwelle, Bereiche), Snapshot-Events |
 | **KI (YOLO)** | 80 COCO-Klassen (Person, Auto, Hund …), Live-Overlay auf dem Kamerabild, konfigurierbare Confidence/Cooldown/FPS/Auslöser-Klassen **pro Kamera** (persistiert in config.json, überlebt Neustart), Alarm-Aufnahmen (Pre/Post-Buffer), parallele Slots mit CPU-Budget |
 | **Aufnahme** | Rolling-Recording (Buffer, rotierend) + Event-Trigger (Pre/Post), Merged-Clips, Download |
@@ -52,7 +52,6 @@ RTSP-Kamera ──→ MediaMTX-Pfad cam_<id>  (EINE Session pro Kamera)
                  │    SDP, das MediaMTX strikt ablehnt — z. B. Hikvision)
                  ├──→ ffmpeg → MJPEG (Live-Ansicht) ──→ Browser
                  │
-                 ├──→ MediaMTX (HLS) ──→ VHS-Player
                  │
                  ├──→ Motion-/YOLO-Analyse (OpenCV + onnxruntime)
                  │
@@ -172,7 +171,7 @@ bei belegtem Hauptstream fällt der Check automatisch auf den Substream zurück.
 | `8091` | TCP | Web-UI + REST-API |
 | `8554` | TCP | MediaMTX RTSP (Fixture-Relay fuzo/kitest) |
 | `1935` | TCP | MediaMTX RTMP |
-| `8898` | TCP | MediaMTX HLS (8888 ist bei uns searxng) |
+| `8898` | TCP | MediaMTX HLS (ungenutzt — Anwendung spielt nur MJPEG) |
 | `8889` | TCP | **WebRTC-WHEP-Signalisierung** (`POST /<pfad>/whep` mit SDP-Offer) |
 | `8189` | UDP | **WebRTC-ICE-Media** |
 | `8890` | UDP | MediaMTX SRT |
@@ -208,7 +207,7 @@ RELEASE-NOTES.md # Versionsstände und Änderungen
 - **Credentials** liegen in `<data>/creds/<cam_id>.env` (`USER=`/`PW=`, `chmod 600`) — nie im Git-Repo, nie im Log (nur der Dateiname + User). *Ausnahme (dokumentiert):* zwei Kameras (`.59`, Tapo `.66`) nutzen weiterhin inline-URL-Credentials in der config.json — funktional, aber Klartext; der Zielpfad ist die `cred_file` wie bei den anderen (siehe ROADMAP).
 - **Config-Export/Backup:** der vollständige Export enthält alle Credentials — er gehört wie ein Schlüsselbund behandelt. Für das Weitergeben (Debugging, Tickets) gibt es den **redigierten Export** (`?scrub=true`): Passwörter/Token werden ersetzt, Credential-Dateien weggelassen; Restore lehnt ein solches Paket ab.
 - **Token-basierte Stream-URIs** (z. B. GLY/NAV) werden vor jedem ffmpeg-Start per ONVIF `GetStreamUri` erneuert.
-- **Idle-Freigabe:** ein MJPEG-/HLS-Stream ohne Client wird nach ~60 s beendet, um die begrenzten RTSP-Sessions der Kamera freizugeben — der Stream startet beim nächsten Client automatisch neu.
+- **Idle-Freigabe:** ein MJPEG-Stream ohne Client wird nach ~60 s beendet, um die begrenzten RTSP-Sessions der Kamera freizugeben — der Stream startet beim nächsten Client automatisch neu.
 - **Daten überleben Deploy:** Code lebt im Image, Daten in Bind-Mounts. Ein Update ist damit `git pull` + `docker compose up -d --build`; die Konfiguration (`config.json`), Credentials und Aufnahmen bleiben liegen.
 
 ## Dokumentation

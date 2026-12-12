@@ -42,6 +42,49 @@
 
 ---
 
+## ✅ Erledigt 12.12.: HLS/WebRTC raus, synchroner Ton über Proxy
+
+**Mikes Auftrag:** „nimm hls und webrtc komplett raus, mjpeg langt und ein
+synchroner audio-ton übern proxy wäre super".
+
+**Entfernt (≈2.180 Zeilen):**
+- `app/camera/webrtc.py` komplett (Relay-Manager, WHEP-Proxy) — Modul gelöscht.
+- HLS-Routen (`/hls/start|stop|index.m3u8|info|{segment}`) und die ganze
+  HLS-Pipeline in `CameraManager` (`start_hls`, `_spawn_hls`, `stop_hls`,
+  `_cleanup_hls`, `_hls_watchdog`, `note_hls_client_seen`, `hls_info`,
+  `hls_window_seconds`, HLS-Felder an Camera/health_snapshot).
+- Jump-to-Event und Timeline-DVR-Modus (beide bauten hls.js-Playlists).
+- UI: HLS-/WebRTC-Buttons, `<video id="hls|webrtc">`, `hls.min.js`,
+  `playHls`, `playWebrtc`, `webrtcToggleAudio`, `jumpState`, `tlDvr*`.
+
+**Erhalten / verbessert:**
+- Zeitraffer-Export bleibt, liest jetzt aber die **Rolling-Buffer-Segmente**
+  (`source=buffer` statt `hls`).
+- **Ton läuft weiter über den WebSocket** (Roh-PCM s16le 48 kHz mono), aber
+  **direkt an der Kamera statt über MediaMTX**: MediaMTX listete den
+  AAC-Track der `.61` zwar in seinen Tracks, ein RTSP-Leser dort bekam aber
+  **0 Bytes** (nach 20 s Timeout hart gekillt, rc=137). Direkt von der Kamera
+  kamen in 4 s 409 KB. Ursache ist das 8-kHz-AAC der GLY/NAV, das MediaMTX
+  nicht sauber weiterreicht.
+- **Sync-Fix im Client:** Der Browser reihte PCM-Blöcke bisher unbegrenzt
+  aneinander — nach Netzhängern wuchs der Rückstand immer weiter, der Ton
+  lief dem Bild dauerhaft hinterher. Jetzt: Rückstand > 1,5 s oder < −0,25 s
+  → Puffer verwerfen und neu verankern.
+- ffmpeg-Audio mit `-fflags +genpts+nobuffer -flags low_delay` gegen
+  Aufschaukeln.
+
+**Live-Abnahme (Homelab, .61):** MJPEG 6,0 MB/3 s (HTTP 200), Audio-WS
+liefert in 12 s **10,5 s PCM** (≈ Echtzeit), Format-Header korrekt,
+`/hls/*`, `/webrtc/*`, `/jump`, `/dvr` antworten 404.
+
+**Unterwegs gefunden (eigene Fehler, behoben):** Beim Entfernen hatte ich
+zuerst `CameraManager.add_camera` **und** die MJPEG-Stream-Route
+mitgelöscht — der Container startete nicht mehr („no attribute add_camera")
+und `/api/cameras/<id>/mjpeg` gab 404. Beides aus dem Backup
+wiederhergestellt und per Routen-Liste geprüft (89 Routen, keine HLS/WebRTC).
+
+---
+
 ## ✅ Erledigt 12.12.: install.sh liefert MediaMTX mit (Fresh-Install)
 
 **Problem:** `install.sh` legte `$DVR_DATA_DIR/mediamtx` per `mkdir -p` als

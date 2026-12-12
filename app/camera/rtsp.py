@@ -3,7 +3,7 @@
 Baustein 1 des SchorschisDVR:
 - Stream-Inspection (Codec, Auflösung, FPS) via ffprobe
 - FFmpeg-Prozessmanagement als Subprozess (kein dauerhaftes Python-Decoding)
-- Zwei Ausgabemodi: MJPEG (Browser-kompatibel) und HLS-Segmente
+- Ausgabemodus: MJPEG (Browser-kompatibel). HLS entfiel am 12.12.
 - Health-Monitoring mit Auto-Restart
 """
 
@@ -84,12 +84,10 @@ class Camera:
     info: StreamInfo = field(default_factory=StreamInfo)
     error: Optional[str] = None
     mjpeg_process: Optional[asyncio.subprocess.Process] = None
-    hls_process: Optional[asyncio.subprocess.Process] = None
     started_at: Optional[float] = None
     restart_count: int = 0
     # stderr-Abgrab-Tasks: halten den Pipe-Puffer leer (siehe _drain_stderr)
     mjpeg_drain: Optional[asyncio.Task] = None
-    hls_drain: Optional[asyncio.Task] = None
     # Letzte stderr-Zeilen des jeweiligen Prozesses (für Watchdog-Diagnose)
     mjpeg_stderr_tail: Optional[str] = None
     # MJPEG-Fan-out (8.11.): EIN Reader-Task pro Kamera liest die stdout-Pipe
@@ -100,7 +98,6 @@ class Camera:
     # passierte, als ein Test-curl und ein Browser gleichzeitig zusahen.
     mjpeg_queues: List = field(default_factory=list)
     mjpeg_reader: Optional[asyncio.Task] = None
-    hls_stderr_tail: Optional[str] = None
     # Stall-Erkennung (8.11.): wann kam zuletzt ein Frame vom ffmpeg, und
     # wann hat zuletzt ein Client zugeguckt. Siehe _watchdog().
     last_frame_at: Optional[float] = None
@@ -112,15 +109,6 @@ class Camera:
     # Verbindung offen) als "Kamera hängt" fehlgedeutet → sinnloser
     # Restart-Churn, und die Kamere irgendwann "voll".
     active_clients: int = 0
-    # HLS-Watchdog (11.11.): Wann hat zuletzt ein HLS-Client eine Playlist
-    # oder ein Segment geholt (Idle-Erkennung), wann lief der HLS-Start,
-    # wann das jüngste Segment, und der letzte HLS-Fehler.
-    # hls_error getrennt von error: das MJPEG-Watchdog-Layer und das
-    # HLS-Layer schreiben sonst gegenseitig ihre Meldung weg.
-    hls_client_seen_at: Optional[float] = None
-    hls_started_at: Optional[float] = None
-    hls_last_segment_at: Optional[float] = None
-    hls_error: Optional[str] = None
     # Token-Refresh (11.11., GLY/NAV .61): Manche ONVIF-Kameras liefern eine
     # Stream-URI mit Token, das nur befristet gilt (.61: 50 Minuten). Ein
     # adoptierter Eintrag mit statischer URL würde still aussteigen, sobald
@@ -367,7 +355,7 @@ def probe_fallback_urls(cam: "Camera") -> list:
     """Alternative URLs für den Probe-Fallback (5.12., Garten .252).
 
     Kameras wie die Hikvision-Klasse (`.252`) erlauben auf dem HAUPTstream
-    (stream=0) nur eine RTSP-Session: hält die Vorschau (MJPEG/HLS) ihn,
+    (stream=0) nur eine RTSP-Session: hält die Vorschau (MJPEG) ihn,
     wird jede weitere Verbindung mit „Operation not permitted" abgewiesen
     (bewiesen: ffprobe stream=0 scheitert, stream=1 liefert 640x720 HEVC).
     Der Probe muss dann den Substream fragen, sonst liefert er null Infos.
@@ -455,7 +443,7 @@ def rtsp_args(cam: "Camera") -> list:
 
 
 class CameraManager:
-    """Verwaltet alle Kameras: Start/Stop von MJPEG- und HLS-Ausgaben.
+    """Verwaltet alle Kameras: Start/Stop der MJPEG-Ausgabe.
 
     MJPEG-Watchdog (Auto-Restart): Pro Kamera läuft ein Task, der den
     ffmpeg-Prozess überwacht. Stirbt er unerwartet, wird er mit exponentiellem
@@ -468,29 +456,22 @@ class CameraManager:
                  watchdog_backoff_max_s: float = 30.0,
                  stall_timeout_s: float = 30.0,
                  idle_no_client_s: float = 60.0,
-                 start_frame_timeout_s: float = 60.0,
-                 hls_segment_time: int = 2,
-                 hls_window_segments: int = 30):
+                 start_frame_timeout_s: float = 60.0):
         self.cameras: Dict[str, Camera] = {}
         # Stufe 2: Callback nach Token-Refresh (Proxy-Quelle aktualisiert).
         # app.py hängt proxy_sync_camera(cam) ein (async callable).
         self.on_url_change = None
         self.recordings_dir = Path(recordings_dir)
-        self.hls_dir = self.recordings_dir / "hls"
         self.max_width = max_width
-        self.hls_dir.mkdir(parents=True, exist_ok=True)
         # Watchdog-Infrastruktur
         self._watchdogs: Dict[str, asyncio.Task] = {}
         self._watchdog_wanted: Dict[str, bool] = {}   # gewollt laufen?
         self._restart_counts: Dict[str, int] = {}
-        # HLS-Watchdog (11.11.): getrennte Infrastruktur, weil HLS andere
+        # (HLS-Watchdog entfiel 12.12. mit der HLS-Pipeline.)
         # Abbruch-Arten hat (Datei-Segmente statt Frames in einer Pipe) und
         # ein eigener „gewollt"-Zustand. Bewusst nicht mit MJPEG vereint:
  # der MJPEG-Watchdog hat seine Fallen (Idle vor Stall, eigener Task)
         # live gelernt — den würde ein gemeinsamer Loop sofort gefährden.
-        self._hls_watchdogs: Dict[str, asyncio.Task] = {}
-        self._hls_watchdog_wanted: Dict[str, bool] = {}
-        self._hls_restart_counts: Dict[str, int] = {}
         # Start-Sperre pro Kamera: verhindert, dass zwei parallele
         # /mjpeg/start-Aufrufe (Doppelklick, oder Auto-Play + altes Grid-Raster)
         # sich gegenseitig killen und JEWEILS ihren eigenen ffmpeg starten.
@@ -516,14 +497,8 @@ class CameraManager:
         # die Kamera antwortete nicht (Flap) → stiller Hang bis zum Idle-
         # Timeout, solange kein Viewer da war.
         self.start_frame_timeout_s = max(15.0, float(start_frame_timeout_s))
-        # HLS: Segmentlänge + DVR-Fenster (Segmente x Segmentlänge)
-        self.hls_segment_time = max(1, int(hls_segment_time))
-        self.hls_window_segments = max(3, int(hls_window_segments))
 
     @property
-    def hls_window_seconds(self) -> int:
-        """DVR-Fenster in Sekunden (Segmentlänge x Fenstersegmente)."""
-        return self.hls_segment_time * self.hls_window_segments
 
     async def _stream_has_audio(self, rtsp_url: str) -> bool:
         """Schneller ffprobe-Check: liefert der Stream Audio?"""
@@ -540,53 +515,6 @@ class CameraManager:
         except Exception:
             return False
 
-    def hls_info(self, cam_id: str) -> dict:
-        """HLS-Zustand: Varianten (aus Master-Playlist) + DVR-Fenster."""
-        cam_hls = self.hls_dir / cam_id
-        master = cam_hls / "index.m3u8"
-        variants = []
-        if master.exists():
-            try:
-                lines = master.read_text(encoding="utf-8").splitlines()
-                pending = None
-                for line in lines:
-                    if line.startswith("#EXT-X-STREAM-INF:"):
-                        pending = line
-                    elif pending and line.strip():
-                        bw = re.search(r"BANDWIDTH=(\d+)", pending or "")
-                        res = re.search(r"RESOLUTION=(\d+x\d+)", pending or "")
-                        cdc = re.search(r'CODECS="([^"]+)"', pending or "")
-                        codecs = cdc.group(1) if cdc else ""
-                        variants.append({
-                            "playlist": line.strip(),
-                            "bandwidth_kbps": round(int(bw.group(1)) / 1000)
-                            if bw else None,
-                            "resolution": res.group(1) if res else None,
-                            # 12.11. (UI-Audio): mp4a = AAC-Audiospur in
-                            # DIESER Variante. Ohne das Feld würde die UI
-                            # Audio bewerben, wo keins ist (kitest ist
-                            # video-only) — und bei .61 hat nur Variante 0
-                            # Ton, Variante 1 nicht.
-                            "audio": "mp4a" in codecs.lower(),
-                        })
-                        pending = None
-            except Exception:
-                pass
-        segs = len(list(cam_hls.glob("index_*_*.ts"))) if cam_hls.is_dir() else 0
-        return {
-            "cam_id": cam_id,
-            "active": (cam := self.get_camera(cam_id)) is not None
-                      and cam.hls_process is not None
-                      and cam.hls_process.returncode is None,
-            "variants": variants,
-            # 12.11.: liefert IRGENDEINE Variante Ton? Die UI braucht das,
-            # um die Audio-Buttons nur dann aktiv zu halten.
-            "audio": any(v.get("audio") for v in variants),
-            "segment_seconds": self.hls_segment_time,
-            "window_segments": self.hls_window_segments,
-            "window_seconds": self.hls_window_seconds,
-            "segments_on_disk": segs,
-        }
 
     def add_camera(self, cam_id: str, name: str, rtsp_url: str,
                    token_ip: Optional[str] = None, token_port: int = 8899,
@@ -1185,8 +1113,7 @@ class CameraManager:
             # weiter und liest eine tote Pipe (Leck).
             await self.stop_reader(cam_id)
             cam.mjpeg_stderr_tail = None
-            if cam.hls_process is None:
-                cam.state = StreamState.STOPPED
+            cam.state = StreamState.STOPPED
 
     async def _kill_mjpeg_process(self, cam_id: str) -> None:
         """NUR den Prozess töten, Watchdog-Logik bleibt intakt.
@@ -1263,12 +1190,10 @@ class CameraManager:
         konfigurierten Schwellen. Ohne die ist die neue Logik im Betrieb
         blind — ein Beweis braucht Sichtbarkeit, nicht nur Logzeilen.
 
-        HLS-Watchdog (11.11.): eigene Felder statt `watchdog_active` zu
-        erweitern — sonst weiß die UI nicht, WELCHER Kanal neu startet.
+        (Die früheren HLS-Felder entfielen am 12.12. mit der HLS-Pipeline.)
         """
         cam = self.get_camera(cam_id)
         wd = self._watchdogs.get(cam_id)
-        hwd = self._hls_watchdogs.get(cam_id)
         jetzt = time.time()
         return {
             "cam_id": cam_id,
@@ -1277,18 +1202,6 @@ class CameraManager:
             "restart_count": self._restart_counts.get(cam_id, 0),
             "mjpeg_alive": bool(cam and cam.mjpeg_process
                                 and cam.mjpeg_process.returncode is None),
-            "hls_watchdog_active": bool(hwd and not hwd.done()),
-            "hls_wanted": self._hls_watchdog_wanted.get(cam_id, False),
-            "hls_restart_count": self._hls_restart_counts.get(cam_id, 0),
-            "hls_alive": bool(cam and cam.hls_process
-                              and cam.hls_process.returncode is None),
-            "hls_sec_since_client": (round(jetzt - cam.hls_client_seen_at, 1)
-                                     if cam and cam.hls_client_seen_at
-                                     else None),
-            "hls_sec_since_segment": (round(jetzt - cam.hls_last_segment_at, 1)
-                                      if cam and cam.hls_last_segment_at
-                                      else None),
-            "hls_error": cam.hls_error if cam else None,
             "state": cam.state.value if cam else None,
             "error": cam.error if cam else None,
             "active_clients": cam.active_clients if cam else 0,
@@ -1300,380 +1213,10 @@ class CameraManager:
             "idle_no_client_s": self.idle_no_client_s,
         }
 
-    async def start_hls(self, cam_id: str) -> bool:
-        """Multi-Variant-HLS (480p + 720p) mit DVR-Fenster erzeugen.
-
-        Nutzt den split-Filter: ein Input-Stream wird auf zwei Skalierungen
-        verteilt, ffmpeg schreibt zwei Sub-Playlists + Master-Playlist.
-        Audio wird bei Bedarf mitkodiert (wird vorher per ffprobe geprüft).
-
-        Startet zusätzlich den HLS-Watchdog für Auto-Restart (11.11.).
-        **Achtung Falle (dieselbe wie bei MJPEG):** der Watchdog selbst
-        darf nur `_spawn_hls` rufen, NIE `start_hls` — start_hls ruft
-        stop_hls, und das würde den eigenen Watchdog-Task canceln
-        ("Task cannot await on itself"), bevor der neue ffmpeg steht.
-        """
-        cam = self.get_camera(cam_id)
-        if not cam:
-            return False
-        async with self._lock_for(cam_id):
-            await self.stop_hls(cam_id)
-            ok = await self._spawn_hls(cam_id)
-            if ok:
-                self._hls_watchdog_wanted[cam_id] = True
-                self._hls_restart_counts[cam_id] = 0
-                self._hls_watchdogs[cam_id] = asyncio.create_task(
-                    self._hls_watchdog(cam_id))
-            return ok
-
-    async def _spawn_hls(self, cam_id: str) -> bool:
-        """Einzelner HLS-Start (ohne Watchdog-Verwaltung).
-
-        Trennung von start_hls(): der Watchdog ruft genau das hier, damit
-        stop_hls (und damit der eigene Task-Cancel) außen vor bleibt.
-        """
-        cam = self.get_camera(cam_id)
-        if not cam:
-            return False
-        await self._cleanup_hls(cam_id)
-        cam_hls = self.hls_dir / cam_id
-        cam_hls.mkdir(parents=True, exist_ok=True)
-        # Alte Segmente/Playlists entfernen (DVR-Fenster startet sauber)
-        for old in cam_hls.iterdir():
-            if old.suffix in (".ts", ".m3u8"):
-                old.unlink(missing_ok=True)
-
-        has_audio = await self._stream_has_audio(consumer_url(cam))
-        w = self.max_width                       # 1280 (oder kleiner)
-        maps = ["[v1out]", "[v2out]"]
-        if has_audio:
-            # 12.11. (UI-Audio): Die Audiospur per asplit in ZWEI
-            # eigenstaendige Streams teilen und je Variante einen davon
-            # mappen. Vorher lag Ton nur in Variante 0 — schaltete hls.js
-            # auf 720p hoch, war der Stream still. ffmpeg lehnt dieselbe
-            # Spur in zwei Varianten ab ("Same elementary stream found more
-            # than once", rc=234), deshalb asplit statt Zweifach-Map.
-            # Deterministisch bewiesen (testsrc+sine): alt → nur Variante 0
-            # mit Ton, neu → beide Varianten mit Ton, video-only laeuft
-            # unveraendert weiter.
-            filter_c = (
-                "[0:v]split=2[v1][v2];[0:a]asplit=2[a1][a2];"
-                f"[v1]scale=854:480[v1out];"
-                f"[v2]scale={w}:{w * 9 // 16}[v2out]"
-            )
-            maps += ["[a1]", "[a2]"]
-        else:
-            filter_c = (
-                "[0:v]split=2[v1][v2];"
-                f"[v1]scale=854:480[v1out];"
-                f"[v2]scale={w}:{w * 9 // 16}[v2out]"
-            )
-        cmd = [
-            _ffmpeg_path(),
-            "-hide_banner", "-loglevel", "error",
-        ] + consumer_args(cam) + [
-            "-i", consumer_url(cam),
-            "-filter_complex", filter_c,
-        ]
-        for m in maps:
-            cmd += ["-map", m]
-        if has_audio:
-            cmd += ["-c:a", "aac", "-b:a", "128k"]
-        cmd += [
-            "-c:v", "libx264",
-            "-preset", "ultrafast", "-tune", "zerolatency",
-            "-b:v:0", "800k",
-            "-b:v:1", str(max(1200, w * 2)) + "k",
-            "-g", "48", "-sc_threshold", "0",
-            # Audio in BEIDEN Varianten (12.11.): v:0,a:0 v:1,a:1 — je
-            # Variante ein eigener Audio-Strom aus dem asplit oben. Alt war
-            # "v:0,a:0 v:1" (Ton nur in Variante 0). Video-only (mediamtx,
-            # .59) bleibt bei "v:0 v:1".
-            "-var_stream_map",
-            "v:0,a:0 v:1,a:1" if has_audio else "v:0 v:1",
-            "-master_pl_name", "index.m3u8",
-            "-f", "hls",
-            "-hls_time", str(self.hls_segment_time),
-            "-hls_list_size", str(self.hls_window_segments),
-            "-hls_flags", "delete_segments",
-            "-hls_segment_filename", str(cam_hls / "index_%v_%d.ts"),
-            str(cam_hls / "index_%v.m3u8"),
-        ]
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            cam.hls_process = proc
-            # Watchdog-Bezugszeiten (11.11.): ohne die kann der HLS-Watchdog
-            # weder Stall (kein neues Segment) noch Startverzug erkennen.
-            #
-            # hls_client_seen_at MUSS mit zurückgesetzt werden — das war ein
-            # echter Bug, den der Audio-Test am 12.11. aufgedeckt hat: ohne
-            # das Reset erbte ein frisch gestarteter Stream den STALE
-            # Client-Zeitstempel der Vorsitzung, und der Watchdog schoss ihn
-            # 3 s nach dem Start ab. Beleg aus dem App-Log:
-            #   02:02:05  Multi-Variant-HLS gestartet: .59
-            #   02:02:08  HLS-Watchdog: kein Client seit 358s
-            # Der Idle-Check fällt danach auf hls_started_at zurück (frisch),
-            # und ein NIEMALS gesehener Stream wird nach idle_no_client_s
-            # korrekt freigegeben statt sofort gekillt.
-            cam.hls_started_at = time.time()
-            cam.hls_last_segment_at = None
-            cam.hls_client_seen_at = None
-            cam.hls_error = None
-            logger.info(
-                "Multi-Variant-HLS gestartet: %s (480p+%dp, %ds Fenster"
-                " = %d Segmente%s, Quelle %s)",
-                cam.name, w, self.hls_window_seconds,
-                self.hls_window_segments, ", Audio" if has_audio else "",
-                _proxy_rtsp(cam.id) if _proxy_configured(cam.id)
-                else "direkt")
-            # Gleiche Schutz wie beim MJPEG: stderr wird gelesen, sonst
-            # vollläuft der Puffer und FFMPEG blockiert auf write().
-            await self._start_drain(cam, "hls_drain", "hls_stderr_tail", proc)
-            # Race-Condition-Fix: FFmpeg braucht einige Sekunden, bis die
-            # erste Master-Playlist auf der Platte liegt. Ohne dieses Warten
-            # liefert ein sofortiger hls.js-Request einen 404 (manifestLoadError).
-            playlist = cam_hls / "index.m3u8"
-            for _ in range(40):  # bis 20s (40 x 0.5s)
-                if playlist.exists() and playlist.stat().st_size > 0:
-                    cam.hls_started_at = time.time()
-                    # State ehrlich setzen: vorher blieb er "stopped",
-                    # während HLS aktiv streamte — das UI zeigte dem Nutzer
-                    # eine stehende Kamera mit laufendem 📺-Badge.
-                    cam.state = StreamState.RUNNING
-                    return True
-                if proc.returncode is not None:
-                    cam.hls_error = "FFmpeg beendet sich vor dem Schreiben der Playlist"
-                    cam.error = cam.hls_error
-                    logger.error("HLS %s: %s", cam.name, cam.hls_error)
-                    return False
-                await asyncio.sleep(0.5)
-            cam.hls_error = "HLS-Playlist wurde nicht rechtzeitig erzeugt"
-            cam.error = cam.hls_error
-            logger.error("HLS %s: %s", cam.name, cam.hls_error)
-            return False
-        except Exception as exc:
-            cam.hls_error = str(exc)
-            cam.error = cam.hls_error
-            logger.error("HLS-Start fehlgeschlagen %s: %s", cam.name, exc)
-            return False
-
-    async def stop_hls(self, cam_id: str) -> None:
-        """HLS stoppen: erst den Watchdog beenden, dann aufräumen.
-
-        Reihenfolge wie bei stop_mjpeg(): Watchdog ZUERST abschalten, sonst
-        startet er den gerade gekillten ffmpeg sofort neu und der Stop
-        wirkt nie. Der Watchdog selbst darf nur _cleanup_hls() rufen —
-        stop_hls() würde cancel()+await auf den EIGENEN Task machen
-        ("Task cannot await on itself"), Kill und Drain dahinter würden
-        nie laufen.
-        """
-        self._hls_watchdog_wanted[cam_id] = False
-        wd = self._hls_watchdogs.pop(cam_id, None)
-        if wd and not wd.done():
-            wd.cancel()
-            try:
-                await wd
-            except asyncio.CancelledError:
-                pass
-        await self._cleanup_hls(cam_id)
-
-    async def _cleanup_hls(self, cam_id: str) -> None:
-        """HLS-Prozess killen + Drain beenden — OHNE den Watchdog anzufassen.
-
-        Aufgeteilt von stop_hls(), weil der Idle-Pfad des HLS-Watchdogs das
-        selbst ruft (siehe _cleanup_mjpeg für dieselbe Begründung).
-        """
-        cam = self.get_camera(cam_id)
-        if not cam:
-            return
-        if cam.hls_process and cam.hls_process.returncode is None:
-            try:
-                pid = cam.hls_process.pid
-                cam.hls_process.kill()
-                # KEIN wait() — asyncios Child-Watcher reapt von allein,
-                # und genau dieses wait() hing am 8.11. reproduzierbar 5s.
-                logger.info("Stop-HLS %s: PID %s gekillt", cam.name, pid)
-            except ProcessLookupError:
-                pass
-            except Exception as exc:
-                logger.warning("Stop-HLS %s: %s", cam.name, exc)
-        cam.hls_process = None
-        cam.hls_stderr_tail = None
-        drain = cam.hls_drain
-        cam.hls_drain = None
-        if drain and not drain.done():
-            drain.cancel()
-            try:
-                await drain
-            except asyncio.CancelledError:
-                pass
-        cam.hls_error = None
-        if cam.mjpeg_process is None:
-            cam.state = StreamState.STOPPED
-
-    # --- HLS-Watchdog (11.11.) ------------------------------------------
-    # Getrennt vom MJPEG-Watchdog, mit denselben Fallen-Sicherungen:
-    # Idle ZUERST und unabhängig von der Segmentlage, Abbruch per Polling
-    # statt blockierendem wait(), Neustart nur über _spawn_hls() (nie
-    # start_hls(), siehe oben), Kill ohne Watchdog-Abschaltung.
-
-    def _hls_newest_segment_mtime(self, cam_id: str) -> Optional[float]:
-        """Neuestes Segment-Mtime im HLS-Verzeichnis der Kamera.
-
-        Liefert None wenn keine Segmente liegen. Das ist das Pendant zum
-        Frame-Intervall beim MJPEG: schreibt ffmpeg keine neuen Segmente,
-        hängt die Pipeline — auch wenn der Prozess selbst fröhlich lebt.
-        """
-        cam_dir = self.hls_dir / cam_id
-        if not cam_dir.is_dir():
-            return None
-        try:
-            return max((p.stat().st_mtime for p in cam_dir.glob("index_*.ts")),
-                       default=None)
-        except OSError:
-            return None
-
-    def note_hls_client_seen(self, cam_id: str) -> None:
-        """Ein HLS-Client hat Playlist/Segment geholt — Idle-Timer refreshen."""
-        cam = self.get_camera(cam_id)
-        if cam:
-            cam.hls_client_seen_at = time.time()
-
-    async def _hls_watchdog(self, cam_id: str) -> None:
-        """Überwacht den HLS-Prozess und startet ihn bei Abbruch neu.
-
-        Drei Abbruch-Arten (Polling statt wait(), gleiche Begründung wie
-        beim MJPEG-Watchdog):
-          1. Prozess tot        → returncode gesetzt
-          2. Stream hängt       → kein neues Segment seit stall_timeout_s
-          3. Niemand schaut zu  → kein Client seit idle_no_client_s
-                                   → HLS beendet, nicht neu gestartet
-        """
-        cam = self.get_camera(cam_id)
-        if not cam:
-            return
-        stable_since = time.time()
-        try:
-            while self._hls_watchdog_wanted.get(cam_id, False):
-                proc = cam.hls_process
-                if proc is None:
-                    logger.warning("HLS-Watchdog %s: Prozess fehlt, "
-                                   "starte neu", cam_id)
-                    await self._spawn_hls(cam_id)
-                    await asyncio.sleep(1)
-                    continue
-                abbruch = None
-                while True:
-                    if proc.returncode is not None:
-                        abbruch = "tod"
-                        break
-                    jetzt = time.time()
-                    # Segment-Uhr bei JEDEM Poll auffrischen. Steht sie nur
-                    # außen vor der Schleife, würde ein Stream, der brav
-                    # Segmente schreibt, als Stall erkannt: die innere
-                    # Schleife läuft bis zu stall_timeout_s, ohne die Uhr
-                    # zu aktualisieren — das war der Fehler im ersten
-                    # Entwurf und hätte kill+restart-Churn erzeugt.
-                    newest = self._hls_newest_segment_mtime(cam_id)
-                    if newest is not None and (cam.hls_last_segment_at is None
-                                               or newest > cam.hls_last_segment_at):
-                        cam.hls_last_segment_at = newest
-                    # Fall 3 (Idle): kein Client seit idle_no_client_s. Bezug
-                    # ist die letzte Client-Sichtung ODER der HLS-Start —
-                    # sonst würde ein Stream, den nie jemand angesehen hat,
-                    # ewig im Stall-Churn kreisen statt freizugeben werden.
-                    idle_ref = cam.hls_client_seen_at or cam.hls_started_at
-                    if (idle_ref is not None
-                            and jetzt - idle_ref > self.idle_no_client_s):
-                        abbruch = "idle"
-                        break
-                    # Fall 2 (Stall): kein neues Segment — aber NUR wenn
-                    # jemand zusieht. Ohne Client ist das Churn (kill +
-                    # restart in Endlosschleife), genau wie beim MJPEG die
-                    # Bedingung active_clients > 0 verlangt.
-                    stall_ref = cam.hls_last_segment_at or cam.hls_started_at
-                    if (cam.hls_client_seen_at is not None
-                            and stall_ref is not None
-                            and jetzt - stall_ref > self.stall_timeout_s):
-                        abbruch = "stall"
-                        break
-                    await asyncio.sleep(2.0)
-                # Fall 3: niemand schaut zu → HLS beenden, kein Restart.
-                if abbruch == "idle":
-                    idle_ref = cam.hls_client_seen_at or cam.hls_started_at
-                    logger.info("HLS-Watchdog %s: kein Client seit %.0fs — "
-                                "HLS beendet, Kamera freigegeben", cam_id,
-                                time.time() - (idle_ref or time.time()))
-                    # NICHT stop_hls() rufen: cancel()+await auf DIESEN Task.
-                    self._hls_watchdog_wanted[cam_id] = False
-                    await self._cleanup_hls(cam_id)
-                    if cam.mjpeg_process is None:
-                        cam.state = StreamState.STOPPED
-                    return
-                if not self._hls_watchdog_wanted.get(cam_id, False):
-                    logger.info("HLS-Watchdog %s: Stopp gewollt, beendet",
-                                cam_id)
-                    return
-                # Stabiler Lauf > 60s? -> Zähler reset
-                if time.time() - stable_since > 60:
-                    self._hls_restart_counts[cam_id] = 0
-                    stable_since = time.time()
-                count = self._hls_restart_counts.get(cam_id, 0) + 1
-                self._hls_restart_counts[cam_id] = count
-                if (self.watchdog_max_restarts
-                        and count > self.watchdog_max_restarts):
-                    cam.hls_error = (f"HLS brach {count}x ab — "
-                                     f"Auto-Restart aufgegeben")
-                    cam.error = cam.hls_error
-                    logger.error("HLS-Watchdog %s: %s", cam_id, cam.hls_error)
-                    self._hls_watchdog_wanted[cam_id] = False
-                    return
-                # Diagnose-Tail aus dem Drain-Task (nicht selbst lesen, das
-                # konkurriert mit dem Drain um dieselbe Pipe).
-                err_txt = (cam.hls_stderr_tail or "").strip()
-                delay = min(2 ** (count - 1), int(self.watchdog_backoff_max_s))
-                if abbruch == "stall":
-                    logger.warning("HLS-Watchdog %s: kein neues Segment seit "
-                                   "%.0fs (Schwelle %.0fs)%s — kill + "
-                                   "Neustart #%d in %ds", cam_id,
-                                   time.time() - (cam.hls_last_segment_at
-                                                  or cam.hls_started_at
-                                                  or time.time()),
-                                   self.stall_timeout_s,
-                                   f" ({err_txt})" if err_txt else "",
-                                   count, delay)
-                    # Stall: Prozess lebt, liefert aber nichts — er muss weg,
-                    # sonst hält er die Kamera-Verbindung weiter.
-                    if cam.hls_process and cam.hls_process.returncode is None:
-                        try:
-                            cam.hls_process.kill()
-                        except Exception as exc:
-                            logger.warning("HLS-Kill %s: %s", cam_id, exc)
-                    cam.hls_process = None
-                else:
-                    logger.warning("HLS-Watchdog %s: ffmpeg beendet rc=%s%s — "
-                                   "Neustart #%d in %ds", cam_id,
-                                   proc.returncode,
-                                   f" ({err_txt})" if err_txt else "",
-                                   count, delay)
-                await asyncio.sleep(delay)
-                ok = await self._spawn_hls(cam_id)
-                if ok:
-                    stable_since = time.time()
-        except asyncio.CancelledError:
-            logger.info("HLS-Watchdog %s: beendet", cam_id)
-        except Exception as exc:
-            logger.warning("HLS-Watchdog-Fehler %s: %s", cam_id, exc)
-
     async def stop_all(self) -> None:
         # Watchdogs zuerst beenden (sonst startet stop_mjpeg-Neustart-Kaskaden)
         for cam_id in list(self.cameras.keys()):
             self._watchdog_wanted[cam_id] = False
-            self._hls_watchdog_wanted[cam_id] = False
         for cam_id, wd in list(self._watchdogs.items()):
             if wd and not wd.done():
                 wd.cancel()
@@ -1682,19 +1225,8 @@ class CameraManager:
                 except asyncio.CancelledError:
                     pass
         self._watchdogs.clear()
-        # HLS-Watchdogs ebenso — sonst würde ein stop_hls weiter unten den
-        # Prozess killen und der Watchdog ihn sofort neu starten.
-        for cam_id, wd in list(self._hls_watchdogs.items()):
-            if wd and not wd.done():
-                wd.cancel()
-                try:
-                    await wd
-                except asyncio.CancelledError:
-                    pass
-        self._hls_watchdogs.clear()
         for cam_id in list(self.cameras.keys()):
             await self.stop_mjpeg(cam_id)
-            await self.stop_hls(cam_id)
 
     def remove_camera(self, cam_id: str) -> None:
         """Kamera inkl. Watchdog entfernen (für DELETE-Route)."""
@@ -1703,33 +1235,20 @@ class CameraManager:
         if wd and not wd.done():
             wd.cancel()
         self._restart_counts.pop(cam_id, None)
-        # HLS-Watchdog mitentsorgen — sonst läuft der Task weiter gegen
-        # eine Kamera, die es nicht mehr gibt (Leck).
-        self._hls_watchdog_wanted[cam_id] = False
-        hwd = self._hls_watchdogs.pop(cam_id, None)
-        if hwd and not hwd.done():
-            hwd.cancel()
-        self._hls_restart_counts.pop(cam_id, None)
         self.cameras.pop(cam_id, None)
 
     def health_snapshot(self) -> List[dict]:
         snap = []
         for cam in self.cameras.values():
             alive_mjpeg = bool(cam.mjpeg_process and cam.mjpeg_process.returncode is None)
-            alive_hls = bool(cam.hls_process and cam.hls_process.returncode is None)
             snap.append({
                 "id": cam.id,
                 "name": cam.name,
                 "state": cam.state.value,
                 "alive_mjpeg": alive_mjpeg,
-                "alive_hls": alive_hls,
                 "watchdog_active": bool(self._watchdogs.get(cam.id)
                                         and not self._watchdogs[cam.id].done()),
                 "restart_count": self._restart_counts.get(cam.id, 0),
-                "hls_watchdog_active": bool(self._hls_watchdogs.get(cam.id)
-                                            and not self._hls_watchdogs[cam.id].done()),
-                "hls_restart_count": self._hls_restart_counts.get(cam.id, 0),
-                "hls_error": cam.hls_error,
                 "error": cam.error,
                 "enabled": cam.enabled,
                 "reachable": cam.reachable,

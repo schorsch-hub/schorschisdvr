@@ -167,8 +167,19 @@ class AudioManager:
         cmd = [
             _ffmpeg_path(),
             "-hide_banner", "-loglevel", "error",
+            # Sync (12.12.): feste Ausgaberate, keine Puffer-Aufschaukelung.
+            # ffmpeg hält den Ton dadurch an der Wanduhr; ohne das konnte der
+            # PCM-Strom bei Netz-Schwankungen auseinanderlaufen.
+            "-fflags", "+genpts+nobuffer",
+            "-flags", "low_delay",
         ] + consumer_args(cam) + [
-            "-i", consumer_url(cam, background=True),
+            # Direkt an die Kamera statt über den MediaMTX-Proxy (12.12.):
+            # MediaMTX reicht den AAC-Track der .61 (8 kHz) zwar in seinen
+            # Tracks aus, aber ein RTSP-Leser bleibt dort stumm (0 Bytes,
+            # rc=137 nach Timeout) — direkt von der Kamera kommen in 4 s
+            # 409 KB PCM. Der Ton ist eine eigene Verbindung (wie früher),
+            # das MJPEG-Bild nutzt weiter den Proxy.
+            "-i", resolve_background_url(cam, use_proxy=False),
             "-vn",                       # nur Ton
             "-f", "s16le",               # Rohformat, kein Container
             "-acodec", "pcm_s16le",

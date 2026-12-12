@@ -1,6 +1,6 @@
 """SchorschisDVR — Baustein 1: RTSP-Streaming (FastAPI-App).
 
-Startet Kamera-Manager, Web-UI, MJPEG-Relay und HLS-Auslieferung.
+Startet Kamera-Manager, Web-UI, MJPEG-Relay und Echtzeit-Audio.
 """
 
 import asyncio
@@ -33,7 +33,6 @@ from camera.rtsp import (CameraManager, probe_stream, StreamState,
                        resolve_background_url, probe_fallback_urls,
                        camera_credentials)
 from camera import proxy as stream_proxy
-from camera.webrtc import WebRTCRelayManager
 from camera import creds_store
 from camera.motion import MotionManager, MotionConfig
 from camera.record import RecordingManager, RecordConfig
@@ -231,13 +230,12 @@ rule_engine = ContextRuleEngine(RECORDINGS_DIR / "rules")
 motion = MotionManager(recordings_dir=RECORDINGS_DIR, detector_width=640,
                       zone_store=zone_store)
 recorder = RecordingManager(recordings_dir=RECORDINGS_DIR)
-webrtc = WebRTCRelayManager(manager)  # 1.12.: Kamera→MediaMTX-Relay
 
 
 # --- MediaMTX-Zentral-Proxy (11.12., Stufe 2) --------------------------
 # Eine Kamera-Session pro Kamera: MediaMTX zieht die Quelle (on-demand,
 # nur solange Consumer lesen) und verteilt an alle Consumer (KI/Motion/
-# Snapshot/Rolling/Alarm/Ton + Live-View MJPEG/HLS). Die Resolver
+# Snapshot/Rolling/Alarm/Ton + Live-View MJPEG). Die Resolver
 # liefern die Consumer-URL/-Args; ist der Proxy-Pfad nicht da (DVR_PROXY
 # aus, MediaMTX weg, Pfad-Anlage fehlgeschlagen), kommen DIREKT-URL und
 # Normal-Args zurück — ein ausgefallener MediaMTX darf die DVR nicht
@@ -308,18 +306,15 @@ def proxy_drop_camera(cam_id: str) -> None:
         logger.warning("Proxy-Pfad für %s nicht entfernt: %s", cam_id, exc)
 
 
-# Modul-Hooks: MJPEG/HLS (rtsp.py), Audio (audio_ws.py) und WebRTC-Relay
-# (webrtc.py) laufen ab hier zentral über die Proxy-Resolver. Muss NACH
+# Modul-Hooks: MJPEG (rtsp.py) und Audio (audio_ws.py) laufen ab hier
+# zentral über die Proxy-Resolver. Muss NACH
 # den obigen Definitionen stehen (Import-Zeit).
 import camera.rtsp as _rtsp_mod
 import camera.audio_ws as _audio_mod
-import camera.webrtc as _webrtc_mod
 _rtsp_mod.consumer_url = consumer_url
 _rtsp_mod.consumer_args = consumer_args
 _audio_mod.consumer_url = consumer_url
 _audio_mod.consumer_args = consumer_args
-_webrtc_mod.consumer_url = consumer_url
-_webrtc_mod.consumer_args = consumer_args
 
 
 def _proxy_source_url(cam):
@@ -341,7 +336,7 @@ stream_proxy.proxy_source_url = _proxy_source_url
 async def _await_proxy_ready(cam) -> None:
     """Kurz warten, bis der MediaMTX-Pfad Stream liefert (Stufe 2).
 
-    Consumer (MJPEG/HLS/Audio/Recording) starten SOFORT nach dem Anlegen des
+    Consumer (MJPEG/Audio/Recording) starten SOFORT nach dem Anlegen des
     Pfads — MediaMTX braucht aber einige hundert ms bis Sekunden, bis die
     Kamera-Verbindung steht. Ohne Warten sterben die ffmpeg-Prozesse mit
     ``404 Not Found`` (live erlebt nach Container-Neustart, 11.12.).
@@ -391,7 +386,7 @@ yolo_mgr = YoloManager(models_dir=BASE_DIR.parent / "models", detector_width=640
                        # Disk-Persistenz (19.11.): KI-Events überleben
                        # App-Neustarts (JSONL je Kamera unter recordings/)
                        events_dir=RECORDINGS_DIR)
-# Echtzeit-Audio (12.11.): eigener Pfad, weil MJPEG kein Audio kann und HLS
+# Echtzeit-Audio (12.11.): eigener Pfad, weil MJPEG kein Audio kann (HLS
 # segment-gebunden ist (2s Segmente + Puffer = nicht echtzeitfähig).
 audio_mgr = AudioManager()
 
@@ -731,14 +726,6 @@ async def api_log(lines: int = 200, level: str = ""):
 @app.get("/api/cameras")
 async def list_cameras():
     snap = manager.health_snapshot()
-    # WebRTC-Relay-Zustand (2.12.): das Menue und der Audio-Button
-    # sollen wissen, dass der WebRTC-Kanal laeuft — der Relay liegt
-    # AUSSERHALB der mjpeg/hls-Pipeline, cam.state bleibt davon
-    # unberuehrt. Ohne dieses Feld kennt das UI nur "stopped".
-    try:
-        wr = await webrtc.status_all([c["id"] for c in snap])
-    except Exception:
-        wr = {}
     # Proxy-Status ALLER Kameras parallel + gecacht holen (11.12.,
     # Optimierung): vorher 2 synchrone MediaMTX-HTTP-Calls je Kamera im
     # Event-Loop — 20 parallele UI-Polls stauten den Loop auf >100ms.
@@ -748,12 +735,6 @@ async def list_cameras():
     except Exception:
         proxy_all = {}
     for c in snap:
-        st = wr.get(c["id"]) or {}
-        c["webrtc"] = {
-            "active": bool(st.get("active")),
-            "ready": bool(st.get("ready")),
-            "available": bool(st.get("available")),
-        }
         # Kameramenü-Badges (8.12., Mikes Auftrag): wird diese Kamera gerade
         # rollierend gebuffert (Rolling-Recorder aktiv) und/oder läuft ein
         # KI-Kanal auf ihr? Beide sind O(1)-Dict-Lookups — kein extra-Poll,
@@ -794,7 +775,6 @@ async def remove_camera(cam_id: str):
     if not cam:
         raise HTTPException(404, "Kamera nicht gefunden")
     await manager.stop_mjpeg(cam_id)
-    await manager.stop_hls(cam_id)
     await motion.stop(cam_id)
     await yolo_mgr.stop(cam_id)
     await recorder.stop_snapshot(cam_id)
@@ -819,7 +799,7 @@ async def probe_camera(cam_id: str):
     source = "main"
     # 5.12. (Garten .252): Kameras wie die Hikvision-Klasse erlauben auf dem
     # HAUPTstream (stream=0) nur eine RTSP-Session — hält die Vorschau
-    # (MJPEG/HLS) ihn, wird der Probe mit „Operation not permitted"
+    # (MJPEG) ihn, wird der Probe mit „Operation not permitted"
     # abgewiesen und liefert null Infos (bewiesen 5.12.: stream=0 scheitert,
     # stream=1 liefert 640x720 HEVC). Fallback auf den Substream: der ist
     # frei, und Codec/Auflösung reichen für die Anzeige. "source" kennzeichnet,
@@ -847,7 +827,7 @@ async def probe_camera(cam_id: str):
 # ------------------------------------------------------------------ Power
 # Kamera ein-/ausschalten (15.11., Mikes Wunsch, v2 nach Rollback).
 # "Ein"  = enabled-Flag + MJPEG starten (Viewer-Kanal).
-# "Aus"  = Flag löschen + MJPEG/HLS/Motion/KI/Rolling stoppen — keine
+# "Aus"  = Flag löschen + MJPEG/Motion/KI/Rolling stoppen — keine
 #          Waisen-ffmpeg. Zustand wird persistiert und wirkt als Autostart-
 #          Entscheidung beim nächsten App-Start.
 
@@ -875,7 +855,6 @@ async def camera_power(cam_id: str, payload: dict):
             logger.warning("Power ON %s: MJPEG-Start fehlgeschlagen", cam.name)
     else:
         await manager.stop_mjpeg(cam_id)
-        await manager.stop_hls(cam_id)
         await motion.stop(cam_id)
         await yolo_mgr.stop(cam_id)
         await recorder.stop_rolling(cam_id)
@@ -939,7 +918,7 @@ async def view_settings_set(cam_id: str, payload: dict):
     _persist_cameras()
 
     # Läuft der View-Kanal, neu starten damit die Filter greifen (nur der
-    # MJPEG-Kanal — HLS hat eigene Einstellungen, KI hat ki_fps).
+    # MJPEG-Kanal; KI hat ki_fps).
     restarted = False
     if cam.mjpeg_process and cam.mjpeg_process.returncode is None:
         await manager.start_mjpeg(cam_id)   # start_mjpeg stoppt sauber zuerst
@@ -1072,7 +1051,6 @@ async def select_stream(cam_id: str, payload: dict):
         return {"ok": True, "changed": False, "rtsp_url": cam.rtsp_url}
     war_an = cam.enabled
     await manager.stop_mjpeg(cam_id)
-    await manager.stop_hls(cam_id)
     cam.rtsp_url = url
     proxy_sync_camera(cam)
     if war_an:
@@ -1096,140 +1074,6 @@ async def stop_mjpeg(cam_id: str):
         raise HTTPException(404, "Kamera nicht gefunden")
     await manager.stop_mjpeg(cam_id)
     return {"ok": True, "state": manager.get_camera(cam_id).state.value}
-
-
-# ---------- WebRTC (1.12.): Kamera→MediaMTX-Relay + WHEP-Proxy ----------
-# Medien laufen NICHT durch diese Routen — nur das Relay-Orchestrieren
-# (start/stop/status) und die WHEP-Signalisierung (SDP-hin/zurück). ICE/RTP/
-# DTLS geht direkt zu den MediaMTX-Candidates (LAN- + VPN-IP). Siehe
-# camera/webrtc.py Modul-Doku.
-
-# ------------------------------------------------------------------
-# MediaMTX-Zentral-Proxy: Status + Steuerung (Stufe 2)
-# ------------------------------------------------------------------
-
-@app.get("/api/cameras/{cam_id}/proxy/status")
-async def proxy_cam_status(cam_id: str):
-    """Proxy-Zustand einer Kamera (Pfad + aktive Kamera-Session).
-
-    configured = Pfad in MediaMTX gesetzt; ready = MediaMTX hält gerade
-    die Kamera-Verbindung (Consumer aktiv). Fehlt MediaMTX oder ist
-    DVR_PROXY=off, ist configured=false und die Consumer laufen direkt.
-    """
-    if not manager.get_camera(cam_id):
-        raise HTTPException(404, "Kamera nicht gefunden")
-    st = await stream_proxy.proxy_status(cam_id)
-    cam = manager.get_camera(cam_id)
-    # Per-Kamera-Schalter (UI/ Config) hat Vorrang vor dem globalen
-    # DVR_PROXY-Default. Bug vor 11.12.: st["proxy_enabled"] wurde mit
-    # dem globalen Wert überschrieben — die Checkbox sprang nach dem
-    # Speichern optisch wieder an.
-    per_cam = getattr(cam, "proxy_enabled", None)
-    st["proxy_enabled"] = (stream_proxy.proxy_enabled()
-                           if per_cam is None else bool(per_cam))
-    st["mmtx_available"] = stream_proxy.proxy_available()
-    st["local_url"] = stream_proxy.proxy_rtsp_url(cam_id) \
-        if st.get("configured") else None
-    return st
-
-
-@app.post("/api/cameras/{cam_id}/proxy/refresh")
-async def proxy_cam_refresh(cam_id: str):
-    """Proxy-Pfad neu setzen (z. B. nach URL-Wechsel/Diagnose)."""
-    cam = manager.get_camera(cam_id)
-    if not cam:
-        raise HTTPException(404, "Kamera nicht gefunden")
-    result = await asyncio.to_thread(stream_proxy.ensure_proxy_path, cam)
-    stream_proxy.invalidate_status_cache()
-    return result
-
-
-@app.post("/api/cameras/{cam_id}/proxy/enable")
-async def proxy_cam_enable(cam_id: str, payload: Optional[dict] = None):
-    """Proxy-Modus für EINE Kamera umschalten (Stufe 2 Einstellbarkeit).
-
-    Body: {"enabled": true|false}. false = Kamera läuft klassisch direkt
-    (kein MediaMTX-Pfad); true = Pfad wird angelegt.
-    """
-    cam = manager.get_camera(cam_id)
-    if not cam:
-        raise HTTPException(404, "Kamera nicht gefunden")
-    payload = payload or {}
-    want = bool(payload.get("enabled", True))
-    if not hasattr(cam, "proxy_enabled") or cam.proxy_enabled is None:
-        cam.proxy_enabled = True
-    cam.proxy_enabled = want
-    if want:
-        stream_proxy.ensure_proxy_path(cam)
-    else:
-        stream_proxy.remove_proxy_path(cam_id)
-    save_config([camera_config(c) for c in manager.list_cameras()])
-    stream_proxy.invalidate_status_cache()
-    return {"ok": True, "proxy_enabled": want}
-
-
-@app.post("/api/cameras/{cam_id}/webrtc/start")
-async def start_webrtc(cam_id: str, payload: dict | None = None):
-    if not manager.get_camera(cam_id):
-        raise HTTPException(404, "Kamera nicht gefunden")
-    # audio aus dem Body (2.12.): der UI-Sound-Button schickt explizit
-    # an/aus; fehlt das Feld, entscheidet die Server-Policy.
-    audio = None
-    if isinstance(payload, dict) and "audio" in payload:
-        audio = bool(payload.get("audio"))
-    ok = await webrtc.start(cam_id, audio=audio)
-    return {"ok": ok, **(await webrtc.status(cam_id))}
-
-
-@app.post("/api/cameras/{cam_id}/webrtc/stop")
-async def stop_webrtc(cam_id: str):
-    if not manager.get_camera(cam_id):
-        raise HTTPException(404, "Kamera nicht gefunden")
-    await webrtc.stop(cam_id)
-    return {"ok": True, **(await webrtc.status(cam_id))}
-
-
-@app.get("/api/cameras/{cam_id}/webrtc/status")
-async def webrtc_status(cam_id: str):
-    if not manager.get_camera(cam_id):
-        raise HTTPException(404, "Kamera nicht gefunden")
-    return await webrtc.status(cam_id)
-
-
-@app.post("/api/cameras/{cam_id}/webrtc/whep")
-async def webrtc_whep(cam_id: str, request: Request):
-    """WHEP-Signaling-Proxy: Client-Offer (SDP) an MediaMTX weiterleiten.
-
-    Die UI ist auf HTTPS (Pangolin/SSO) — direktes http://host:8889/whep
-    wäre Mixed Content und blockiert. Hier kommt nur das SDP (klein), die
-    eigentlichen Medien laufen direkt über die ICE-Candidates.
-    """
-    if not manager.get_camera(cam_id):
-        raise HTTPException(404, "Kamera nicht gefunden")
-    offer = await request.body()
-    loop = asyncio.get_running_loop()
-    status, answer, location = await loop.run_in_executor(
-        None, webrtc._whep_proxy, cam_id, offer.decode(errors="replace"))
-    if status == 201:
-        # 1.12. BUGFIX: JSONResponse WUERDE das SDP als JSON-String
-        # codieren (Anfuehrungszeichen + escapierte \r\n) — der Browser
-        # koennte es nicht parsen, ICE startete nie, MediaMTX meldete
-        # "deadline exceeded". Rohes SDP mit media_type (keine JSON-Huelle).
-        return Response(
-            content=answer, status_code=201,
-            media_type="application/sdp",
-            headers={"Location": location or ""})
-    # Fehler: MediaMTX meldet z.B. 400 "codecs not supported" oder 404
-    # (Pfad fehlt / Relay nicht gestartet).
-    raise HTTPException(status_code=status, detail=answer[:300] or "WHEP-Fehler")
-
-
-@app.get("/api/cameras/{cam_id}/watchdog")
-async def watchdog_status(cam_id: str):
-    """MJPEG-Watchdog-Status: aktiv? Restarts? letzter Fehler?"""
-    if not manager.get_camera(cam_id):
-        raise HTTPException(404, "Kamera nicht gefunden")
-    return manager.watchdog_status(cam_id)
 
 
 @app.get("/api/cameras/{cam_id}/mjpeg")
@@ -1330,64 +1174,10 @@ async def mjpeg_stream(cam_id: str):
     )
 
 
-@app.post("/api/cameras/{cam_id}/hls/start")
-async def start_hls(cam_id: str):
-    if not manager.get_camera(cam_id):
-        raise HTTPException(404, "Kamera nicht gefunden")
-    await _await_proxy_ready(manager.get_camera(cam_id))
-    ok = await manager.start_hls(cam_id)
-    return {"ok": ok}
-
-
-@app.post("/api/cameras/{cam_id}/hls/stop")
-async def stop_hls(cam_id: str):
-    if not manager.get_camera(cam_id):
-        raise HTTPException(404, "Kamera nicht gefunden")
-    await manager.stop_hls(cam_id)
-    return {"ok": True}
-
-
-@app.get("/api/cameras/{cam_id}/hls/index.m3u8")
-async def hls_playlist(cam_id: str):
-    cam = manager.get_camera(cam_id)
-    if not cam:
-        raise HTTPException(404, "Kamera nicht gefunden")
-    playlist = manager.hls_dir / cam_id / "index.m3u8"
-    if not playlist.exists():
-        raise HTTPException(404, "HLS-Stream nicht aktiv (erst /hls/start aufrufen)")
-    # HLS-Watchdog (11.11.): ein Playlist-Abruf ist der lebendigste Beweis
-    # für einen zuschauenden Client. Ohne das würde der Idle-Timer einen
-    # laufenden Stream abschießen, während jemand zusieht — genau der Fehler
-    # war beim MJPEG schon mal (62-Sekunden-Bug).
-    manager.note_hls_client_seen(cam_id)
-    return FileResponse(playlist, media_type="application/vnd.apple.mpegurl")
-
-
-@app.get("/api/cameras/{cam_id}/hls/info")
-async def hls_info(cam_id: str):
-    """Multi-Variant-HLS-Details: Varianten + DVR-Fenster."""
-    if not manager.get_camera(cam_id):
-        raise HTTPException(404, "Kamera nicht gefunden")
-    return manager.hls_info(cam_id)
-
-
-@app.get("/api/cameras/{cam_id}/hls/{segment}")
-async def hls_segment(cam_id: str, segment: str):
-    safe_name = Path(segment).name
-    path = manager.hls_dir / cam_id / safe_name
-    if not path.exists():
-        raise HTTPException(404, "Segment nicht gefunden")
-    # HLS-Watchdog (11.11.): Segment-Abruf = Client schaut zu. hls.js holt
-    # im Dauerbetrieb alle ~2s ein Segment — das hält den Idle-Timer frisch.
-    manager.note_hls_client_seen(cam_id)
-    media = "video/mp2t" if safe_name.endswith(".ts") else "application/vnd.apple.mpegurl"
-    return FileResponse(path, media_type=media)
-
-
 # ------------------------------------------- Echtzeit-Audio per WebSocket (12.11.)
 # Warum dieser Pfad existiert:
 #   * MJPEG (<img>) kann KEIN Audio.
-#   * HLS kann Audio, ist aber segment-gebunden (2s Segmente + hls.js-Puffer)
+#   * (HLS kann Audio, ist aber segment-gebunden — entfiel am 12.12.)
 #     — strukturell mehrere Sekunden Versatz, also kein Echtzeit-Gefühl.
 # Ein separater roher-PCM-Stream über WebSocket kommt bei ~0,2-0,5s raus
 # (gemessen im Spike: erstes Byte nach 0,24s).
@@ -1880,312 +1670,6 @@ async def timeline_clips(cam_id: str, page: int = 1, per_page: int = 20):
     return paginate(data, page=page, per_page=per_page)
 
 
-@app.get("/api/cameras/{cam_id}/timeline/nav")
-async def timeline_nav(cam_id: str, hour: int = 0):
-    if not manager.get_camera(cam_id):
-        raise HTTPException(404, "Kamera nicht gefunden")
-    if not 0 <= hour <= 23:
-        raise HTTPException(400, "hour muss 0-23 sein")
-    data = await timeline_index.build_timeline(cam_id)
-    return slot_nav(data, hour=hour)
-
-
-# ------------------------------------------------------------------ Jump-to-event
-# REA-Idee 3 (22.11., AgentZero-Sparring): statt Stunden Leerlauf manuell
-# abzuscrollen, springt der Player direkt auf die Segmente rund um ein
-# (Alarm-)Event. Quelle: der HLS-Ringpuffer auf Platte (hls_dir/<cam>/
-# index_*.ts + die m3u8-Datei mit den EXTINF-Zeilen). Das Event selbst
-# liefert die Zeit (meta.json started_at); daraus werden die passenden
-# Segmente ausgewählt und als VOD-Playlist (ENDLIST) gebaut, die hls.js
-# ohne Live-DVR-Wartezeit abspielt.
-#
-# Wichtig: Die Segmente werden NICHT verschoben — die Playlist verweist auf
-# die Original-Dateien. Der Ringpuffer-Loop darf weiterlaufen, er löscht
-# nur Segmente, die auch aus der Playlist herausfallen (delete_segments).
-
-_jump_m3u8: Dict[str, dict] = {}   # job_id -> {path, exp_at}
-
-
-def _parse_playlist_times(m3u8: Path) -> List[dict]:
-    """Liest eine ffmpeg-HLS-Playlist und liefert
-    [{name, start, dur, seq}, ...].
-
-    ffmpeg schreibt bei -hls_list_size eine Playlist mit #EXT-X-MEDIA-
-    SEQUENCE + EXTINF-Zeilen. Da es sich um einen Ringpuffer handelt, ist
-    das absolute Wall-Clock-Datum unbekannt — die RELATIVEN Abstände
-    (start = Summe der vorangegangenen Duren) genügen für das Anspringen.
-    """
-    try:
-        lines = m3u8.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return []
-    seq = 0
-    dur = 0.0
-    raw: List[dict] = []
-    for ln in lines:
-        ln = ln.strip()
-        if not ln or ln.startswith("#"):
-            if ln.startswith("#EXT-X-MEDIA-SEQUENZ:"):
-                try:
-                    seq = int(ln.split(":", 1)[1])
-                except ValueError:
-                    pass
-            elif ln.startswith("#EXTINF:"):
-                try:
-                    dur = float(ln.split(":", 1)[1].split(",")[0])
-                except ValueError:
-                    dur = 0.0
-            elif ln.startswith("#EXT-X-DURATION:"):
-                try:
-                    dur = float(ln.split(":", 1)[1])
-                except ValueError:
-                    pass
-            # Alle Kommentar-Zeilen (inkl. EXTINF) werden hier consumed —
-            # ein `continue` ist Pflicht, sonst landet die EXTINF-Zeile
-            # unten als Segment-Name (Bug vom 22.11., 1. E2E-Test).
-            continue
-        raw.append({"name": Path(ln).name, "start": 0.0,
-                    "dur": dur, "seq": seq})
-        seq += 1
-    acc = 0.0
-    for s in raw:
-        s["start"] = round(acc, 2)
-        acc += s["dur"]
-    return raw
-
-
-def _segments_around(segs: List[dict], rel_event_s: float,
-                     before_s: float, after_s: float) -> List[dict]:
-    """Wählt Segmente, die [rel_event_s - before_s, rel_event_s + after_s]
-    überlappen. rel_event_s = Sekunden SEIT Playlist-Anfang (relativ, weil
-    der Ringpuffer keine Absolutzeit speichert)."""
-    if not segs:
-        return []
-    lo = rel_event_s - before_s
-    hi = rel_event_s + after_s
-    total = segs[-1]["start"] + segs[-1]["dur"]
-    lo = max(0.0, lo)
-    hi = min(total, hi)
-    return [s for s in segs if s["start"] + s["dur"] > lo and s["start"] < hi]
-
-
-@app.get("/api/cameras/{cam_id}/jump")
-async def jump_to_event(cam_id: str, ts: Optional[float] = None,
-                        event_id: Optional[str] = None,
-                        before: float = 6, after: float = 6):
-    """VOD-Playlist rund um einen Zeitpunkt bauen.
-
-    Parameter (einer der beiden):
-      ts        – Epoche (Sekunden, lokal), z. B. aus der Historie
-      event_id  – Alarm-Event-ID; die Zeit kommt aus meta.json started_at
-    before/after – Sekunden vor/nach dem Ereignis (Default je 6s).
-
-    Antwort:
-      {"ok": true, "playlist_url": "/api/cameras/<id>/jump/<job>.m3u8",
-       "segments": 9, "from_s": ..., "to_s": ..., "event_ts": 123.45,
-       "window_seconds": 60, "note": ...}
-    """
-    cam = manager.get_camera(cam_id)
-    if not cam:
-        raise HTTPException(404, "Kamera nicht gefunden")
-
-    # Zeit ermitteln
-    event_ts: Optional[float] = ts
-    if event_ts is None and event_id:
-        meta = recorder.events_dir / cam_id / Path(event_id).name / "meta.json"
-        try:
-            event_ts = float(json.loads(
-                meta.read_text(encoding="utf-8")).get("started_at"))
-        except Exception:
-            raise HTTPException(404, f"Event/Zeit nicht gefunden: {event_id}")
-    if event_ts is None:
-        raise HTTPException(400, "Entweder ts oder event_id angeben")
-    if not 0 < before <= 60 or not 0 < after <= 60:
-        raise HTTPException(400, "before/after müssen 1-60s sein")
-
-    cam_hls = manager.hls_dir / cam_id
-    variants = list(cam_hls.glob("index_*.m3u8")) if cam_hls.is_dir() else []
-    if not variants:
-        return {"ok": False,
-                "error": ("Kein HLS-Fenster verfügbar — der Live-HLS-Stream"
-                          " läuft nicht (deshalb ist nichts auf Platte).")}
-
-    # Variante mit höchster Auflösung wählen (ffmpeg: index_0 = niedrigste,
-    # 1 = höchste bei 2 Maps). Einfacher: die längste Playlist.
-    variant = max(variants, key=lambda p: len(
-        p.read_text(encoding="utf-8", errors="replace").splitlines()))
-
-    # Fenster aus den ECHTEN Segmenten berechnen (22.11. E2E): ffmpeg-
-    # Segmente sind hier 3.2s (Keyframe-Distanz -g 48 @ ~15fps), nicht die
-    # nominale hls_segment_time=2s — die Nenn-Fenstergröße (60s) würde die
-    # Event-Position um ~12s falsch verorten. Letztes Segment endet bei
-    # „jetzt“ (live edge) → Summe der Duren = echtes Fenster.
-    all_segs = _parse_playlist_times(variant)
-    if not all_segs:
-        return {"ok": False,
-                "error": "HLS-Fenster liegt an, aber Playlist ist leer/kaputt"}
-    window_s = all_segs[-1]["start"] + all_segs[-1]["dur"]
-    now = time.time()
-    age = now - event_ts          # wie alt das Event ist (Sekunden)
-    # Playlist reicht von (window_s - N*dur) ... window_s (relativ zu jetzt,
-    # letztes Segment endet bei ~0 „von jetzt“). In playlist-relativ (0 =
-    # erstes Segment): event_pos = window_s - age.
-    event_pos = window_s - age
-    if event_pos < 0 or event_pos > window_s:
-        # Event liegt außerhalb des Rings (z. B. > 60s alt) → kein Jump
-        # möglich, aber ein Standbild/Clip aus dem Event-Verzeichnis ja.
-        return {"ok": False,
-                "error": (f"Event ist {int(age)}s alt — das HLS-Fenster"
-                          f" reicht nur {int(window_s)}s zurück. Nutze"
-                          f" stattdessen den Clip-Link des Events (Historie"
-                          f" → 🎬).")}
-
-    chosen = _segments_around(all_segs, event_pos, before, after)
-    if not chosen:
-        return {"ok": False,
-                "error": "Keine passenden Segmente gefunden (Fenster zu klein?)"}
-
-    # VOD-Playlist bauen: EXT-X-TARGETDURATION, EXT-X-ENDLIST, absolute
-    # Segment-URLs auf die Original-Dateien (kein Kopieren nötig).
-    target = int(max(s["dur"] for s in chosen)) + 1
-    job = f"jp_{cam_id}_{int(now)}_{int(event_ts)}"
-    lines = ["#EXTM3U", "#EXT-X-VERSION:3",
-             f"#EXT-X-TARGETDURATION:{target}",
-             "#EXT-X-MEDIA-SEQUENCE:0"]
-    first_start = chosen[0]["start"]
-    for s in chosen:
-        lines.append(f"#EXTINF:{s['dur']:.3f},")
-        lines.append(f"/api/cameras/{cam_id}/hls/{s['name']}")
-    lines.append("#EXT-X-ENDLIST")
-    job_dir = cam_hls / "jump"
-    job_dir.mkdir(exist_ok=True)
-    pl = job_dir / f"{job}.m3u8"
-    pl.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    _jump_m3u8[job] = {"path": str(pl), "exp_at": now + 3600}
-    # Aufräumen alter Job-Playlists (die TS-Dateien bleiben im Ring)
-    for j, meta2 in list(_jump_m3u8.items()):
-        if time.time() > meta2["exp_at"]:
-            try:
-                Path(meta2["path"]).unlink(missing_ok=True)
-            except OSError:
-                pass
-            _jump_m3u8.pop(j, None)
-
-    return {
-        "ok": True,
-        "playlist_url": f"/api/cameras/{cam_id}/jump/{job}.m3u8",
-        "segments": len(chosen),
-        "from_s": round(first_start, 2),
-        "to_s": round(chosen[-1]["start"] + chosen[-1]["dur"], 2),
-        "event_ts": event_ts,
-        "window_seconds": window_s,
-        "age_s": round(age, 1),
-    }
-
-
-@app.get("/api/cameras/{cam_id}/jump/{job}.m3u8")
-async def jump_playlist(cam_id: str, job: str):
-    if job not in _jump_m3u8:
-        raise HTTPException(404, "Jump-Playlist nicht gefunden (veraltet?)")
-    manager.note_hls_client_seen(cam_id)
-    return FileResponse(_jump_m3u8[job]["path"],
-                        media_type="application/vnd.apple.mpegurl")
-
-
-# ------------------------------------------------------------------ DVR-Modus
-# Timeline-DVR (23.11., Mike): das komplette Rolling-Buffer-Fenster als
-# seekbare VOD — statt nur des 60s-HLS-Live-Fensters. Baut eine ENDLIST-
-# Playlist über die abgeschlossenen Buffer-Segmente; neue Segmente fallen
-# auf (der Ringpuffer läuft weiter, die Playlist ist ein Foto-Moment).
-# Segments werden nicht kopiert — die Playlist verweist auf die
-# Original-Dateien (gleiche Architektur wie Jump-to-Event).
-
-_dvr_jobs: Dict[str, dict] = {}
-
-
-def _prune_dvr_jobs() -> None:
-    for j, meta in list(_dvr_jobs.items()):
-        if time.time() > meta["exp_at"]:
-            try:
-                Path(meta["path"]).unlink(missing_ok=True)
-            except OSError:
-                pass
-            _dvr_jobs.pop(j, None)
-
-
-@app.get("/api/cameras/{cam_id}/dvr")
-async def dvr_window(cam_id: str):
-    """VOD-Playlist über das komplette Rolling-Buffer-Fenster bauen.
-
-    Antwort: {ok, playlist_url, segments, window_s, from_ts, to_ts, note}
-    from_ts/to_ts = Wall-Clock-Epoche des Fenster-Anfangs/-Endes (aus den
-    Segment-mtimes) — für die UI-Uhr im DVR-Modus.
-    """
-    cam = manager.get_camera(cam_id)
-    if not cam:
-        raise HTTPException(404, "Kamera nicht gefunden")
-
-    segs = recorder.get_dvr_segments(cam_id)
-    if len(segs) < 2:
-        return {"ok": False,
-                "error": ("Rolling-Buffer ist leer (Kamera liefert keinen"
-                          " Stream oder Aufnahme aus). DVR-Modus braucht"
-                          " mindestens 2 abgeschlossene Segments.")}
-
-    # Segmentdauer: nominal aus der Config (2s), mit der echten Datei-
-    # größe als Plausibilitäts-Hinweis. Für hls.js ist die Dauer in der
-    # Playlist wichtig — hier 2s nominal (segment_time), +1 Puffer für
-    # TARGETDURATION.
-    cfg = recorder.configs.get(cam_id)
-    seg_dur = float(cfg.segment_time) if cfg else 2.0
-    buf = recorder.cam_buffer_dir(cam_id)
-    # Echte Segment-Dauer aus der letzten Datei abschätzen (Dateigröße /
-    # mittlerer Bitrate ist zu ungenau — stattdessen: mtime-Abstände)
-    if len(segs) >= 3:
-        deltas = [segs[i + 1]["mtime"] - segs[i]["mtime"]
-                  for i in range(len(segs) - 1)]
-        deltas = [d for d in deltas if 0.5 < d < 60]
-        if deltas:
-            seg_dur = sum(deltas) / len(deltas)
-
-    now = time.time()
-    job = f"dvr_{cam_id}_{int(now)}"
-    lines = ["#EXTM3U", "#EXT-X-VERSION:3",
-             f"#EXT-X-TARGETDURATION:{int(seg_dur) + 1}",
-             "#EXT-X-MEDIA-SEQUENCE:0"]
-    for s in segs:
-        lines.append(f"#EXTINF:{seg_dur:.3f},")
-        lines.append(f"/api/cameras/{cam_id}/buffer/{s['name']}")
-    lines.append("#EXT-X-ENDLIST")
-    job_dir = buf / "dvr"
-    job_dir.mkdir(exist_ok=True)
-    pl = job_dir / f"{job}.m3u8"
-    pl.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    _dvr_jobs[job] = {"path": str(pl), "exp_at": now + 600}
-    _prune_dvr_jobs()
-
-    window_s = seg_dur * len(segs)
-    from_ts = segs[0]["mtime"] - seg_dur      # erstes Segment endet bei mtime[0]
-    to_ts = segs[-1]["mtime"]
-    return {
-        "ok": True,
-        "playlist_url": f"/api/cameras/{cam_id}/dvr/{job}.m3u8",
-        "segments": len(segs),
-        "segment_s": round(seg_dur, 2),
-        "window_s": round(window_s, 1),
-        "from_ts": from_ts,
-        "to_ts": to_ts,
-    }
-
-
-@app.get("/api/cameras/{cam_id}/dvr/{job}.m3u8")
-async def dvr_playlist(cam_id: str, job: str):
-    if job not in _dvr_jobs:
-        raise HTTPException(404, "DVR-Playlist nicht gefunden (veraltet?)")
-    return FileResponse(_dvr_jobs[job]["path"],
-                        media_type="application/vnd.apple.mpegurl")
-
-
 @app.get("/api/cameras/{cam_id}/buffer/{segment}")
 async def buffer_segment(cam_id: str, segment: str):
     """Raw TS-Segment aus dem Rolling-Buffer (DVR-Modus-Quelle)."""
@@ -2203,13 +1687,13 @@ async def buffer_segment(cam_id: str, segment: str):
 
 # ------------------------------------------------------------------ Zeitraffer
 # Zeitraffer-/Zeitraum-Export (19.11., Mikes Wunsch): Aus den
-# Motion-Snapshots (oder einem HLS-Zeitfenster) ein Video bauen.
+# Motion-Snapshots (oder den Rolling-Buffer-Segmenten) ein Video bauen.
 #
 # Zwei Baupläne teilen sich den Endpoint:
 #   1. **Snapshots** (source=snapshots, Default): Bildsequenz → Video via
 #      ffmpeg concat — JPGs in ein MP4, wählbare Zeitraffer-Geschwindigkeit
 #      (fps der AUSGABE; Snapshots bleiben in Originalabständen).
-#   2. **HLS-Fenster** (source=hls): die TS-Segmente aus dem Ringpuffer-
+#   2. **Buffer-Fenster** (source=buffer): die TS-Segmente aus dem Ringpuffer-
 #      Fenster direkt concatenieren — ein echter Mitschnitt des
 #      betrachteten Zeitraums (kein Zeitraffer, sondern Export).
 #
@@ -2222,7 +1706,7 @@ _timelapse_jobs: Dict[str, dict] = {}
 @app.post("/api/cameras/{cam_id}/timelapse")
 async def timelapse_start(cam_id: str, payload: Optional[dict] = None):
     """Zeitraffer bauen (Hintergrund-Job). Body:
-    {"source": "snapshots"|"hls", "fps": 10, "limit": 300,
+    {"source": "snapshots"|"buffer", "fps": 10, "limit": 300,
      "day": "YYYY-MM-DD"}
     Antwort sofort, Fortschritt per GET /timelapse/status.
     """
@@ -2230,8 +1714,8 @@ async def timelapse_start(cam_id: str, payload: Optional[dict] = None):
         raise HTTPException(404, "Kamera nicht gefunden")
     payload = payload or {}
     source = payload.get("source", "snapshots")
-    if source not in ("snapshots", "hls"):
-        raise HTTPException(400, "source muss 'snapshots' oder 'hls' sein")
+    if source not in ("snapshots", "buffer"):
+        raise HTTPException(400, "source muss 'snapshots' oder 'buffer' sein")
     try:
         fps = max(1, min(60, int(payload.get("fps", 10))))
     except (TypeError, ValueError):
@@ -2283,7 +1767,7 @@ async def timelapse_start(cam_id: str, payload: Optional[dict] = None):
                 if proc.returncode != 0:
                     job["error"] = err.decode(errors="replace")[-200:]
                     return
-            else:  # hls
+            else:  # buffer (Rolling-Buffer-Segmente)
                 if event_id:
                     # Gezielter Event-Ausschnitt: die TS-Segmente des
                     # Event-Verzeichnisses (pre_seg_*.ts + post_buffer) —
@@ -2297,8 +1781,8 @@ async def timelapse_start(cam_id: str, payload: Optional[dict] = None):
                     if (ev_dir / "event_full.mp4").exists():
                         segs = [ev_dir / "event_full.mp4"]
                 else:
-                    seg_dir = manager.hls_dir / cam_id
-                    segs = sorted(seg_dir.glob("index_*_*.ts")) if seg_dir.is_dir() else []
+                    seg_dir = recorder.cam_buffer_dir(cam_id)
+                    segs = sorted(seg_dir.glob("seg_*.ts")) if seg_dir.is_dir() else []
                 if day:
                     # Timeline-Zeitraum: TS-Segmente nach mtime filtern
                     t0 = time.mktime(time.strptime(day, "%Y-%m-%d"))
@@ -2306,7 +1790,7 @@ async def timelapse_start(cam_id: str, payload: Optional[dict] = None):
                     segs = [s for s in segs if t0 <= s.stat().st_mtime < t1]
                 segs = segs[-limit:]
                 if not segs:
-                    job["error"] = "keine HLS-Segmente im Fenster"
+                    job["error"] = "keine Buffer-Segmente im Fenster"
                     return
                 job["frames"] = len(segs)
                 list_file = tmp.with_suffix(".txt")
@@ -3270,7 +2754,7 @@ async def config_import(request: Request):
 
     Body: JSON-Export (vom Export-Endpoint, NICHT der redigierte).
     Der App-Prozess wird danach sauber neu gestartet: alle Manager
-    stoppen (MJPEG/HLS/KI/Motion/Recorder/Audio — inkl. ffmpeg-Kinder),
+    stoppen (MJPEG/KI/Motion/Recorder/Audio — inkl. ffmpeg-Kinder),
     dann Exit → Prozess-Manager zieht auf:
       * Standalone-Container: Entry-point wartet auf uvicorn, beendet
         sich → `restart: unless-stopped` startet den Container neu.
