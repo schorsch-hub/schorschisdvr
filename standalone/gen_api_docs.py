@@ -129,7 +129,7 @@ def main():
     L.append("")
     L.append(f"> **Version:** {info.get('version', '?')} · **Generiert:** {now} UTC  ")
     L.append(f"> **Grundlage:** Live-OpenAPI-Schema von `{args.base_url}/openapi.json` "
-             "(78 Endpoints, automatisch von FastAPI).  ")
+             f"({len(paths)} Endpoints, automatisch von FastAPI).  ")
     L.append("> **Neu generieren:** `python3 standalone/gen_api_docs.py --base-url "
              f"{args.base_url} --out API.md` — die Doku driftet nie vom Code ab, "
              "weil sie aus dem Schema gebaut wird.")

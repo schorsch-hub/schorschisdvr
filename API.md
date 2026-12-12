@@ -1,7 +1,7 @@
 # SchorschisDVR — REST-API
 
-> **Version:** 0.1.0 · **Generiert:** 2026-12-07 01:24 UTC  
-> **Grundlage:** Live-OpenAPI-Schema von `http://127.0.0.1:8091/openapi.json` (78 Endpoints, automatisch von FastAPI).  
+> **Version:** 0.1.0 · **Generiert:** 2026-12-12 20:28 UTC  
+> **Grundlage:** Live-OpenAPI-Schema von `http://127.0.0.1:8091/openapi.json` (80 Endpoints, automatisch von FastAPI).  
 > **Neu generieren:** `python3 standalone/gen_api_docs.py --base-url http://127.0.0.1:8091 --out API.md` — die Doku driftet nie vom Code ab, weil sie aus dem Schema gebaut wird.
 
 **Base-URL:** `http://127.0.0.1:8091`  
@@ -156,14 +156,6 @@ wird er neu gestartet (kurze Bildpause), sonst nur gespeichert.
 |---|---|---|---|---|
 | `cam_id` | path | `string` | ✅ | – |
 
-### `GET /api/cameras/{cam_id}/watchdog`
-
-MJPEG-Watchdog-Status: aktiv? Restarts? letzter Fehler?
-
-| Parameter | Ort | Typ | Pflicht | Beschreibung |
-|---|---|---|---|---|
-| `cam_id` | path | `string` | ✅ | – |
-
 ### `GET /api/cameras/{cam_id}/audio/stats`
 
 Audio-Pfad-Diagnose: läuft? Clients? Bytes? Format?
@@ -212,47 +204,6 @@ freies Einschleusen beliebiger URLs.
 |---|---|---|---|---|
 | `cam_id` | path | `string` | ✅ | – |
 
-### `POST /api/cameras/{cam_id}/hls/start`
-
-Start Hls
-
-| Parameter | Ort | Typ | Pflicht | Beschreibung |
-|---|---|---|---|---|
-| `cam_id` | path | `string` | ✅ | – |
-
-### `POST /api/cameras/{cam_id}/hls/stop`
-
-Stop Hls
-
-| Parameter | Ort | Typ | Pflicht | Beschreibung |
-|---|---|---|---|---|
-| `cam_id` | path | `string` | ✅ | – |
-
-### `GET /api/cameras/{cam_id}/hls/index.m3u8`
-
-Hls Playlist
-
-| Parameter | Ort | Typ | Pflicht | Beschreibung |
-|---|---|---|---|---|
-| `cam_id` | path | `string` | ✅ | – |
-
-### `GET /api/cameras/{cam_id}/hls/info`
-
-Multi-Variant-HLS-Details: Varianten + DVR-Fenster.
-
-| Parameter | Ort | Typ | Pflicht | Beschreibung |
-|---|---|---|---|---|
-| `cam_id` | path | `string` | ✅ | – |
-
-### `GET /api/cameras/{cam_id}/hls/{segment}`
-
-Hls Segment
-
-| Parameter | Ort | Typ | Pflicht | Beschreibung |
-|---|---|---|---|---|
-| `cam_id` | path | `string` | ✅ | – |
-| `segment` | path | `string` | ✅ | – |
-
 ### `GET /api/motion/events/snapshots/{image}`
 
 Motion Snapshot
@@ -261,6 +212,44 @@ Motion Snapshot
 |---|---|---|---|---|
 | `image` | path | `string` | ✅ | – |
 | `cam_id` | query | `any` |  | – |
+
+### `POST /api/cameras/{cam_id}/record/snapshot/start`
+
+Dauer-Snapshot starten/Ändern. Intervall 2–3600 s; 0/leer = aus.
+
+| Parameter | Ort | Typ | Pflicht | Beschreibung |
+|---|---|---|---|---|
+| `cam_id` | path | `string` | ✅ | – |
+
+### `POST /api/cameras/{cam_id}/record/snapshot/stop`
+
+Record Snapshot Stop
+
+| Parameter | Ort | Typ | Pflicht | Beschreibung |
+|---|---|---|---|---|
+| `cam_id` | path | `string` | ✅ | – |
+
+### `GET /api/cameras/{cam_id}/record/snapshot`
+
+Record Snapshot Status
+
+| Parameter | Ort | Typ | Pflicht | Beschreibung |
+|---|---|---|---|---|
+| `cam_id` | path | `string` | ✅ | – |
+
+### `POST /api/cameras/{cam_id}/record/snapshot/now`
+
+Einmal-Standbild sofort (unabhängig von Motion, kein Dauer-Loop).
+
+<details><summary>Details</summary>
+
+Landet im selben Snapshot-Store — erscheint in Historie + Zeitraffer.
+
+</details>
+
+| Parameter | Ort | Typ | Pflicht | Beschreibung |
+|---|---|---|---|---|
+| `cam_id` | path | `string` | ✅ | – |
 
 ### `GET /api/cameras/{cam_id}/snapshot.jpg`
 
@@ -298,39 +287,38 @@ Mjpeg Stream
 
 ## Sonstiges
 
-### `POST /api/cameras/{cam_id}/webrtc/start`
+### `GET /api/cameras/{cam_id}/proxy/status`
 
-Start Webrtc
-
-| Parameter | Ort | Typ | Pflicht | Beschreibung |
-|---|---|---|---|---|
-| `cam_id` | path | `string` | ✅ | – |
-
-### `POST /api/cameras/{cam_id}/webrtc/stop`
-
-Stop Webrtc
-
-| Parameter | Ort | Typ | Pflicht | Beschreibung |
-|---|---|---|---|---|
-| `cam_id` | path | `string` | ✅ | – |
-
-### `GET /api/cameras/{cam_id}/webrtc/status`
-
-Webrtc Status
-
-| Parameter | Ort | Typ | Pflicht | Beschreibung |
-|---|---|---|---|---|
-| `cam_id` | path | `string` | ✅ | – |
-
-### `POST /api/cameras/{cam_id}/webrtc/whep`
-
-WHEP-Signaling-Proxy: Client-Offer (SDP) an MediaMTX weiterleiten.
+Proxy-Zustand einer Kamera (Pfad + aktive Kamera-Session).
 
 <details><summary>Details</summary>
 
-Die UI ist auf HTTPS (Pangolin/SSO) — direktes http://host:8889/whep
-wäre Mixed Content und blockiert. Hier kommt nur das SDP (klein), die
-eigentlichen Medien laufen direkt über die ICE-Candidates.
+configured = Pfad in MediaMTX gesetzt; ready = MediaMTX hält gerade
+die Kamera-Verbindung. Fehlt MediaMTX oder ist DVR_PROXY=off, ist
+configured=false und die Consumer laufen direkt.
+
+</details>
+
+| Parameter | Ort | Typ | Pflicht | Beschreibung |
+|---|---|---|---|---|
+| `cam_id` | path | `string` | ✅ | – |
+
+### `POST /api/cameras/{cam_id}/proxy/refresh`
+
+Proxy-Pfad neu setzen (z. B. nach URL-Wechsel/Diagnose).
+
+| Parameter | Ort | Typ | Pflicht | Beschreibung |
+|---|---|---|---|---|
+| `cam_id` | path | `string` | ✅ | – |
+
+### `POST /api/cameras/{cam_id}/proxy/enable`
+
+Proxy-Modus für EINE Kamera umschalten (Stufe 2 Einstellbarkeit).
+
+<details><summary>Details</summary>
+
+Body: {"enabled": true|false}. false = Kamera läuft klassisch direkt
+(kein MediaMTX-Pfad); true = Pfad wird angelegt.
 
 </details>
 
@@ -502,75 +490,6 @@ Timeline Clips
 | `page` | query | `integer` |  | Default: `1` |
 | `per_page` | query | `integer` |  | Default: `20` |
 
-### `GET /api/cameras/{cam_id}/timeline/nav`
-
-Timeline Nav
-
-| Parameter | Ort | Typ | Pflicht | Beschreibung |
-|---|---|---|---|---|
-| `cam_id` | path | `string` | ✅ | – |
-| `hour` | query | `integer` |  | Default: `0` |
-
-### `GET /api/cameras/{cam_id}/jump`
-
-VOD-Playlist rund um einen Zeitpunkt bauen.
-
-<details><summary>Details</summary>
-
-Parameter (einer der beiden):
-  ts        – Epoche (Sekunden, lokal), z. B. aus der Historie
-  event_id  – Alarm-Event-ID; die Zeit kommt aus meta.json started_at
-before/after – Sekunden vor/nach dem Ereignis (Default je 6s).
-
-Antwort:
-  {"ok": true, "playlist_url": "/api/cameras/<id>/jump/<job>.m3u8",
-   "segments": 9, "from_s": ..., "to_s": ..., "event_ts": 123.45,
-   "window_seconds": 60, "note": ...}
-
-</details>
-
-| Parameter | Ort | Typ | Pflicht | Beschreibung |
-|---|---|---|---|---|
-| `cam_id` | path | `string` | ✅ | – |
-| `ts` | query | `any` |  | – |
-| `event_id` | query | `any` |  | – |
-| `before` | query | `number` |  | Default: `6` |
-| `after` | query | `number` |  | Default: `6` |
-
-### `GET /api/cameras/{cam_id}/jump/{job}.m3u8`
-
-Jump Playlist
-
-| Parameter | Ort | Typ | Pflicht | Beschreibung |
-|---|---|---|---|---|
-| `cam_id` | path | `string` | ✅ | – |
-| `job` | path | `string` | ✅ | – |
-
-### `GET /api/cameras/{cam_id}/dvr`
-
-VOD-Playlist über das komplette Rolling-Buffer-Fenster bauen.
-
-<details><summary>Details</summary>
-
-Antwort: {ok, playlist_url, segments, window_s, from_ts, to_ts, note}
-from_ts/to_ts = Wall-Clock-Epoche des Fenster-Anfangs/-Endes (aus den
-Segment-mtimes) — für die UI-Uhr im DVR-Modus.
-
-</details>
-
-| Parameter | Ort | Typ | Pflicht | Beschreibung |
-|---|---|---|---|---|
-| `cam_id` | path | `string` | ✅ | – |
-
-### `GET /api/cameras/{cam_id}/dvr/{job}.m3u8`
-
-Dvr Playlist
-
-| Parameter | Ort | Typ | Pflicht | Beschreibung |
-|---|---|---|---|---|
-| `cam_id` | path | `string` | ✅ | – |
-| `job` | path | `string` | ✅ | – |
-
 ### `GET /api/cameras/{cam_id}/buffer/{segment}`
 
 Raw TS-Segment aus dem Rolling-Buffer (DVR-Modus-Quelle).
@@ -588,7 +507,7 @@ Zeitraffer bauen (Hintergrund-Job). Body:
 
 <details><summary>Details</summary>
 
-{"source": "snapshots"|"hls", "fps": 10, "limit": 300,
+{"source": "snapshots"|"buffer", "fps": 10, "limit": 300,
  "day": "YYYY-MM-DD"}
 Antwort sofort, Fortschritt per GET /timelapse/status.
 
@@ -831,7 +750,7 @@ Config-Paket importieren (RESTORE aus dem Export).
 
 Body: JSON-Export (vom Export-Endpoint, NICHT der redigierte).
 Der App-Prozess wird danach sauber neu gestartet: alle Manager
-stoppen (MJPEG/HLS/KI/Motion/Recorder/Audio — inkl. ffmpeg-Kinder),
+stoppen (MJPEG/KI/Motion/Recorder/Audio — inkl. ffmpeg-Kinder),
 dann Exit → Prozess-Manager zieht auf:
   * Standalone-Container: Entry-point wartet auf uvicorn, beendet
     sich → `restart: unless-stopped` startet den Container neu.

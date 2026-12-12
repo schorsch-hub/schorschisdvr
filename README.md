@@ -64,10 +64,10 @@ RTSP-Kamera ──→ MediaMTX-Pfad cam_<id>  (EINE Session pro Kamera)
 ```
 
 - **Backend:** Python 3.12, FastAPI + Uvicorn, async
-- **Frontend:** einzelne HTML-SPA (Jinja2-Templat) + Vanilla JS + hls.js
+- **Frontend:** einzelne HTML-SPA (Jinja2-Template) + Vanilla JS
 - **KI:** YOLO-ONNX-Modell (COCO 80), CPU-optimiert (ONNX Runtime), Framerate-Limitierung per ffmpeg-`fps`-Filter
 - **Container:** `python:3.12-slim` + ffmpeg; Code im Image, **Daten als Bind-Mounts** (überleben Rebuilds/Recreates)
-- **API:** 85 REST-Endpunkte — vollständig dokumentiert in [`API.md`](API.md) (aus dem OpenAPI-Schema generiert)
+- **API:** 80 REST-Endpunkte — vollständig dokumentiert in [`API.md`](API.md) (aus dem OpenAPI-Schema generiert)
 
 ## Installation
 
@@ -169,17 +169,16 @@ bei belegtem Hauptstream fällt der Check automatisch auf den Substream zurück.
 | `DVR_PROXY_CAM_TRANSPORT` | — | Pro Kamera überschreiben, z. B. `onvif_192_168_178_55=tcp` |
 | `DVR_PROXY_RELAY_CAMS` | — | Kameras mit SDP-Relay (kommagetrennt), z. B. `macrovideo59` |
 
-**Netzwerk: Host-Modus** (29.11., WebRTC). Der Container teilt die Host-Netzwerk-Schnittstelle — dadurch sind die WebRTC-ICE-Candidates mit der echten LAN-IP erreichbar (im Docker-Bridge-Modus hätte MediaMTX nur `127.0.0.1` + Bridge-IP offeriert; MediaMTX v1.12.3 hat keinen Config-Key, um die Advertised-IP zu überschreiben). **Offene Host-Ports:**
+**Netzwerk: Host-Modus.** Der Container teilt die Host-Netzwerk-Schnittstelle — dadurch offeriert MediaMTX die echte LAN-IP statt `127.0.0.1` (Bridge-Modus) und die App-Ports lauschen direkt auf dem Host. **Offene Host-Ports:**
 
 | Port | Protokoll | Dienst |
 |---|---|---|
 | `8091` | TCP | Web-UI + REST-API |
-| `8554` | TCP | MediaMTX RTSP (Fixture-Relay fuzo/kitest) |
+| `8554` | TCP | MediaMTX RTSP (Zentral-Proxy + Relays, Fallback-Quellen) |
+| `9997` | TCP | MediaMTX API (nur 127.0.0.1) |
 | `1935` | TCP | MediaMTX RTMP |
-| `8898` | TCP | MediaMTX HLS (ungenutzt — Anwendung spielt nur MJPEG) |
-| `8889` | TCP | **WebRTC-WHEP-Signalisierung** (`POST /<pfad>/whep` mit SDP-Offer) |
-| `8189` | UDP | **WebRTC-ICE-Media** |
-| `8890` | UDP | MediaMTX SRT |
+
+Die übrigen MediaMTX-Standardlistener (HLS 8898, WebRTC 8889/8189, SRT 8890) lauschen zwar noch, werden aber seit der HLS/WebRTC-Entfernung (12.12.) von der App **nicht** mehr genutzt.
 
 Alle Kamera-Settings (URLs, Streams, Zonen, Motion, KI, PTZ) werden zur Laufzeit über UI/API gepflegt und in `config.json` persistiert.
 
@@ -192,8 +191,8 @@ installer/
   dialog.sh      # Dialog-Routinen für die Installation
 app/
   camera/        # Kamera-Logik: RTSP, Motion, YOLO, Recording, Timeline,
-                 #              Zonen, Storage, ONVIF (Scan/PTZ/Imaging/Token), WebRTC, Creds
-  web/           # FastAPI-App (app.py), SPA-Template, CSS, hls.js
+                 #              Zonen, Storage, ONVIF (Scan/PTZ/Imaging/Token), Proxy, Creds
+  web/           # FastAPI-App (app.py), SPA-Template, CSS
 standalone/
   Dockerfile     # Python 3.12 + ffmpeg, Pfade /app, /data
   docker-compose.yml

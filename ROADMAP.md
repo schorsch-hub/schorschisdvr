@@ -14,10 +14,10 @@
 |---|---|
 | **Deployment** | Standalone-Container (Host-Netz), `install.sh`/`uninstall.sh`, Docker oder native + systemd |
 | **Zwei Boxen** | Homelab + Garten-PC, beide per SSH-Deploy-Key aktuell zu halten |
-| **Streaming** | MJPEG + HLS + **WebRTC** (WHEP) mit automatischem Fallback |
+| **Streaming** | MJPEG (einzige Ansichts-Methode) über den **Zentral-Proxy** (MediaMTX) — eine RTSP-Session pro Kamera, alle Consumer lesen lokal |
 | **Kameras** | 5 registriert; ONVIF-Discovery, Token-Refresh, Idle-Freigabe, Probe-Substream-Fallback |
 | **KI** | YOLO11n (onnxruntime, CPU), Live-Overlay + Alarm-Aufnahmen; Modell wird beim Install eingerichtet |
-| **Aufnahme/Timeline** | Rolling + Event-Recording, Slot-Timeline, Zeitraffer-Export, DVR-Scrubbing |
+| **Aufnahme/Timeline** | Rolling + Event-Recording, Slot-Timeline mit Clip-Navigation, Zeitraffer-Export (liest Rolling-Segmente) |
 | **Steuerung** | PTZ (inkl. GLY/NAV-Sonderfälle), ONVIF-Imaging, Audio-WebSocket |
 | **Public-Repo** | `schorsch-hub/schorschisdvr` — saubere Historie, keine echten Geräte-Daten |
 
@@ -31,18 +31,85 @@
 6. **Speicher-Traffic-Licht** — Belegung + Resttage-Projektion im Storage-Panel (`/api/storage/usage` existiert; Rolling-Buffer hat seit 8.12. eine GB-Obergrenze `buffer_max_gb`).
 7. **Kamera-Gesundheits-Ticker** — Stillstands-Alert pro Kamera (> 10 min ohne Frame). *A0: einfacher, sofortige Sichtbarkeit bei stummen Ausfällen.*
 8. ~~**Container-Zeitzone**~~ — ✅ **erledigt 6.12.** (eigene Zeile unten; Mikes Auftrag): `TZ=Europe/Berlin` + localtime-Mount.
-9. **WebRTC-Optimierungen** — H264-Quellen per `-c:v copy` durchreichen (spart CPU); Audio im WebRTC-Pfad.
+9. **Synchroner Ton über MediaMTX** — Audio läuft aktuell direkt von der Kamera (der 8-kHz-AAC der GLY/NAV wird von MediaMTX nicht sauber weitergereicht). Klare AAC-Passthrough-Story wäre der letzte offene Punkt von Mikes Auftrag „ein synchroner audio-ton übern proxy wäre super“.
 10. ~~**Config-Export/Backup**~~ — ✅ **erledigt 7.12. (53c6d74)**: Export/Restore mit App-Neustart (A0-Lücken-Auftrag).
 
 ### Klein / kosmetisch
 
 - `kitest169`-Publisher läuft ad hoc (nicht per Supervisor) — nur relevant, wenn der Pfad öfter gebraucht wird.
-- Echter Browser-Test hinter SSO für WebRTC (Kette per aiortc-Client bewiesen, UI-Klick nicht selbst gemacht).
 - Inline-URL-Credentials an zwei Kameras (`.59`, Tapo `.66`) — functional, aber Klartext in der config.json; ideal wäre `cred_file` wie die anderen (A0-Sparring 6.12.).
 
 ---
 
-## ✅ Erledigt 12.12.: HLS/WebRTC raus, synchroner Ton über Proxy
+## ✅ Erledigt 11.–12.12.: Proxy-Härtung — AnyPort, Relay-Wache, Routen-Restore
+
+Drei Nachschärfungen, nachdem der Proxy produktiv lief — alles aus echtem
+Betrieb an den beiden Boxen.
+
+### Kameras ohne SDP-Ports: AnyPort (`0423378`)
+
+Die Garten-Kamera (XM535, HEVC Main 2304×2592) nennt im SDP **keine
+RTP-Ports**. MediaMTX lehnte das ab („server ports have not been provided.
+Use AnyPortEnable") — der Pfad stand als `ready` mit Tracks da und lieferte
+**0 Frames** (nur „decode errors").
+
+Fix: `DVR_PROXY_ANYPORT_CAMS` (kommagetrennt, `kamera_id[=transport]`)
+setzt für den Pfad `rtspAnyPort: true` (Transport bleibt explizit `tcp`).
+Live-Abnahme: `.252` ready, MJPEG **6,7 MB/6 s** — der bisher beste Wert
+auf dem Garten-PC.
+
+### Relay-Wache: stumme Quellen-Relays starten neu (`d484c55`)
+
+Das `.59`-Relay startete nur **einmal** beim App-Start (`sync_relays` im
+Lifespan). Starb das ffmpeg danach — oder scheiterte der Start beim
+Bootstrap, weil MediaMTX noch nicht bereit war — blieb der Pfad für immer
+stumm: MediaMTX „no stream is available on path 'relay_cam_…'".
+
+Jetzt prüft eine async-Wache (20-s-Intervall) die Relay-Prozesse und startet
+abgestürzte neu (Backoff 15 s in `start_relay`). Registrierung über
+`proxy_sync_camera`/`sync_relays`, Start im Lifespan, idempotent.
+
+### Proxy-Routen versehentlich mitgelöscht — wiederhergestellt (`c1b304d`)
+
+Beim HLS-Cleanup (`dfb7355`) waren `proxy/status`, `proxy/refresh` und
+`proxy/enable` mit dem Block weg — die UI meldete „Proxy-Status nicht
+lesbar“, im Dialog `404 / {"detail":"Not Found"}`. Aus `8a77f4f`
+wiederhergestellt (ohne den WebRTC-Teil); alle drei Routen live geprüft
+(Status mit echten Werten, Refresh, Enable aus→an → `ready=true`).
+
+**Lektion (zweites Mal, nach `add_camera`):** Bei großen Lösch-Blöcken die
+Routen-/Methoden-Liste vorher-nachher diffen, nicht nur den Diff lesen.
+
+### Offline-Start ohne Restart-Schleife (`371a4a6`)
+
+MJPEG-Start prüft die Proxy-Bereitschaft: Offline-Kamera → **kein** ffmpeg
+(war: 404-Restarts alle 1–8 s), Zustand bleibt `connecting` mit Fehlertext,
+der Watchdog übernimmt bei Rückkehr. Autostart wartet parallel (max 8 s).
+(Deutlich ausgeführt im Performance-Abschnitt unten.)
+
+### Ports konfigurierbar (`8a77f4f`)
+
+`DVR_APP_PORT` und `DVR_MMTX_*` (RTSP/RTMP/HLS/API/…) kommen aus der
+Umgebung, damit eine **zweite Instanz** parallel zur produktiven läuft
+(gebraucht für den echten Fresh-Install-Test; siehe „Nicht getestet" im
+install.sh-Abschnitt).
+
+### Deploy
+
+Beide Boxen auf `c1b304d`; Garten-PC per SSH inklusive Build deployed und
+verifiziert (MJPEG `.252` 6,7 MB/6 s).
+
+### Doku: aktuelle Screenshots (`61c1850`)
+
+Die README-Bilder waren vom 6.12. und zeigten die entfernten HLS/WebRTC-
+Buttons. Neu aufgenommen (echte Instanz, Playwright): Live-View über den
+Zentral-Proxy, KI-Panel, Kamera-Dialog mit Proxy-Schalter. Vor dem Commit
+geprüft: Viewer rendert echtes Bild, keine Fehlertexte im DOM, Button-Leiste
+ohne HLS/WebRTC. Veraltetes `ki-persist-home.png` entfernt.
+
+---
+
+## ✅ Erledigt 12.12.: HLS/WebRTC raus, synchroner Ton (direkt an der Quelle)
 
 **Mikes Auftrag:** „nimm hls und webrtc komplett raus, mjpeg langt und ein
 synchroner audio-ton übern proxy wäre super".

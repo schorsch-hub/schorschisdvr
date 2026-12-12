@@ -15,10 +15,9 @@ mit Host-Netzwerk; Code im Image, Daten als Bind-Mounts (überleben Rebuilds).
 
 | Bereich | Was dazukam |
 |---|---|
-| **Deployment** | `standalone/docker-compose.yml` + Dockerfile (Python 3.12 + ffmpeg); Host-Netzwerk-Modus für WebRTC-fähige ICE-Candidates |
-| **Installation** | `install.sh` (Docker *oder* native + systemd), `uninstall.sh`, `installer/dialog.sh` — Weg von der festen AgentZero-Einbettung |
+| **Deployment** | `standalone/docker-compose.yml` + Dockerfile (Python 3.12 + ffmpeg); Host-Netzwerk-Modus, damit MediaMTX LAN-reichbare RTSP-Adressen anbieten kann |
+| **Installation** | `install.sh` (Docker *oder* native + systemd), `uninstall.sh`, `installer/dialog.sh` — Weg von der festen AgentZero-Einbettung; **MediaMTX-Binary (v1.12.3, SHA-256-geprüft) wird beim Fresh-Install automatisch mitgeliefert** |
 | **KI-Setup** | YOLO-Modell wird beim Install automatisch geladen (Download + SHA-Check + Opset-Konvertierung) |
-| **WebRTC-Live-View** | WHEP-Signalisierung (TCP 8889) + ICE-Media (UDP 8189), MediaMTX-seitig |
 | **Kamera-Setup** | ONVIF-Autodiscovery (Scan → Identifikation → Stream-URI), Credentials pro Kamera im Datei-Store, Klartext-Passwort-Toggle im Prüf-Dialog |
 | **Streaming** | Token-basierte Stream-URIs mit Auto-Refresh vor jedem ffmpeg-Start; Idle-Freigabe: unbeobachtete Streams geben die Kamera nach ~60 s frei |
 | **Diagnose** | Probe-Substream-Fallback: wenn der Hauptstream durch eine andere Session belegt ist, prüft der Probe-Pfad automatisch den Substream |
@@ -30,18 +29,22 @@ mit Host-Netzwerk; Code im Image, Daten als Bind-Mounts (überleben Rebuilds).
 | **Zeitzone** | `TZ=Europe/Berlin` (per `.env` überschreibbar) + localtime-Mounts — UI- und ffmpeg-Zeiten stimmen mit der Wanduhr überein |
 | **Streaming-Fix** | Rolling/Motion-URLs übernehmen Query-Parameter-Credentials korrekt; Hikvision-Substream für den Fall, dass der Hauptstream belegt ist (Garten-.252) |
 
-### Verifikation (Stand 7.12.2026)
+### Verifikation (Stand 12.12.2026)
 
 | Prüfung | Ergebnis |
 |---|---|
 | App-Health | ✅ `ok`, 5 Kameras registriert |
-| REST-API | ✅ 88 Pfade im OpenAPI-Schema |
+| REST-API | ✅ 80 Pfade im OpenAPI-Schema |
 | Docker standalone | ✅ Container healthy, Bind-Mounts für config/creds/recordings/models/mediamtx |
 | Frisch-Installation | ✅ `install.sh`-E2E auf einer zweiten Box grün (Modell-Download + Opset inklusive) |
 | Auto-Discovery | ✅ findet Kameras im LAN, Stream-Check mit Credentials-Dialog übernommen |
 | KI-Engine | ✅ YOLO11n onnxruntime (CPU), Live-Overlay + Event-Log |
 | KI pro Kamera | ✅ Save → config.json → Container-Neustart → Panel zeigt gespeicherte Werte; Kamerawechsel lädt pro Kamera die eigene Config (Playwright-Livetest) |
 | Config-Export/Restore | ✅ Export (5 Kameras + Credentials + Policy), redigierter Export ohne Secrets, 3× abgelehnte Imports (scrub/falsches Format/Pfad-Trick) mit unveränderter config; Import-Zyklus mit App-Neustart auf beiden Boxen grün |
+| Zentral-Proxy | ✅ 5/5 Pfade `ready` (fuzo, `.55`, `.59`+Relay, `.61`, `.66`), Rolling auf allen echten Kameras, MJPEG über Proxy (`.61`: 8,8 MB/3 s; Garten `.252`: 6,7 MB/6 s) |
+| Proxy-Steuerung | ✅ `proxy/status` + `refresh` + `enable` (aus/an) live geprüft, persistent über Neustart |
+| Audio | ✅ Audio-WS liefert in 12 s ≈10,5 s PCM (Echtzeit) direkt von der Kamera |
+| Screenshots | ✅ README-Bilder neu aufgenommen (12.12.), Viewer rendert echtes Bild, keine Fehlertexte, Button-Leiste ohne HLS/WebRTC |
 
 ---
 
@@ -49,19 +52,26 @@ mit Host-Netzwerk; Code im Image, Daten als Bind-Mounts (überleben Rebuilds).
 
 | Bereich | Was dazukam |
 |---|---|
-| **Zentral-Proxy** | MediaMTX als eine Session pro Kamera; alle Consumer (Live-View, KI, Motion, Aufnahme, Ton, WebRTC) lesen lokal. Pro Kamera abschaltbar, weicher Fallback auf Direkt-URL. 🔗-Badge im Kameramenü. |
+| **Zentral-Proxy** | MediaMTX als eine Session pro Kamera; alle Consumer (Live-View, KI, Motion, Aufnahme, Ton) lesen lokal. Pro Kamera abschaltbar, weicher Fallback auf Direkt-URL. 🔗-Badge im Kameramenü. |
 | **SDP-Relay** | Für Quellen, deren SDP MediaMTX strikt ablehnt (Hikvision `.59`: AAC-Track ohne config): ffmpeg-Relay publiziert nur das Video (`-c:v copy`) in `relay_cam_<id>`. |
 | **Transport pro Kamera** | `DVR_PROXY_CAM_TRANSPORT` — nötig, wenn `automatic` bei einer Kamera „unexpected interleaved frame“ erzeugt. |
+| **AnyPort pro Kamera** | `DVR_PROXY_ANYPORT_CAMS` — für Kameras, die im SDP keine RTP-Ports nennen (Garten-`.252`): Pfad mit `rtspAnyPort`, liefert jetzt Frames statt „decode errors“. |
+| **Relay-Wache** | Async-Wache (20 s) startet abgestürzte Quellen-Relays neu — sonst blieb der Pfad nach einem ffmpeg-Exit für immer stumm. |
+| **Proxy-Steuerung** | `proxy/status`, `proxy/refresh`, `proxy/enable` als eigene API-Routen (aus-/anschalten pro Kamera, persistent). |
+| **HLS + WebRTC entfernt** | MJPEG ist die einzige Ansichts-Methode (≈2.180 Zeilen weniger: webrtc.py, HLS-Pipeline, Jump-to-Event, DVR-Scrubbing, hls.js, UI-Buttons). Zeitraffer-Export liest jetzt Rolling-Segmente. |
+| **Ton** | Audio-WebSocket läuft **direkt von der Kamera** (AAC-Passthrough klappt über MediaMTX nicht bei 8-kHz-Quellen); Sync-Fix im Client: Rückstand > 1,5 s → Puffer neu verankern statt dem Bild hinterherzulaufen. |
 | **Aufnahme-Menü** | Dauer-Snapshot (Intervall) und „📸 Jetzt“ als eigenes Feature (nicht mehr an Motion gebunden). |
-| **Performance** | Proxy-Status async mit Sammelcache, WebRTC-Status in einem Call, Consumer warten auf Pfad-Bereitschaft, KI/Motion mit `fps`-Filter (5/6 fps), ONNX-Spinning aus. `/api/cameras` 20× parallel 130 → 21 ms, CPU ~125 → ~50 %. |
-| **Rolling** | Segmentierung per Stream-Copy statt Re-Encode (spart ~50 % CPU, blockiert nicht mehr bei widerspenstigen Quellen); Ton-Fallback auf bildlos. |
+| **Performance** | Proxy-Status async mit Sammelcache, Consumer warten auf Pfad-Bereitschaft (Offline → kein ffmpeg-Restart-Loop), KI/Motion mit `fps`-Filter (5/6 fps), ONNX-Spinning aus. `/api/cameras` 20× parallel 130 → 21 ms, App-CPU ~125 → ~50 %. |
+| **Rolling** | Segmentierung per Stream-Copy statt Re-Encode (spart ~50 % CPU, blockiert nicht mehr bei widerspenstigen Quellen); Ton-Fallback auf bildlos; explizites `-map 0:v` (AAC `.61` brach sonst den Segmentierer). |
+| **Installation** | MediaMTX-Binary (v1.12.3, SHA-256-geprüft) wird beim Fresh-Install heruntergeladen und installiert; zuvor gab es nur ein leeres Verzeichnis. |
+| **Deployment** | App- und MediaMTX-Ports per Env konfigurierbar (`DVR_APP_PORT`, `DVR_MMTX_*`) — zweite Instanz parallel zur produktiven startbar; Versions-Badge = Git-Short-Hash im UI. |
 
 ## Was es kann (Feature-Übersicht)
 
 | Bereich | Details |
 |---|---|
 | **Kameras** | RTSP (TCP/UDP), ONVIF-Autodiscovery, Token-basierte URIs mit Auto-Refresh, Credentials pro Kamera (Datei, `chmod 600`) |
-| **Streaming** | MJPEG-Relay (Ansicht) + HLS via MediaMTX; Idle-Freigabe nicht beobachteter Streams |
+| **Streaming** | MJPEG-Relay (Ansicht) über den **Zentral-Proxy** — eine RTSP-Session pro Kamera, alle Consumer lesen lokal; Idle-Freigabe nicht beobachteter Streams |
 | **Motion** | Bildvergleich pro Kamera, Schwelle/Bereiche konfigurierbar, Snapshot-Events |
 | **KI (YOLO)** | 80 COCO-Klassen, Live-Overlay, konfigurierbare Confidence/Cooldown/FPS, Alarm-Aufnahmen mit Pre/Post-Buffer, parallele Slots mit CPU-Budget |
 | **Aufnahme** | Rolling-Recording + Event-Trigger (Pre/Post), Merged-Clips, Download |
@@ -74,9 +84,9 @@ mit Host-Netzwerk; Code im Image, Daten als Bind-Mounts (überleben Rebuilds).
 ## Architektur
 
 ```
-RTSP-Kameras ──→ ffmpeg (Relay) ──→ MJPEG (Ansicht) ──→ Browser
+RTSP-Kameras ──→ MediaMTX (Zentral-Proxy, 1 Session/Kamera)
                     │
-                    ├──→ MediaMTX (HLS / WebRTC-WHEP)
+                    ├──→ ffmpeg (Relay) ──→ MJPEG (Ansicht) ──→ Browser
                     │
                     ├──→ Motion-/YOLO-Analyse (OpenCV + onnxruntime)
                     │
@@ -84,22 +94,23 @@ RTSP-Kameras ──→ ffmpeg (Relay) ──→ MJPEG (Ansicht) ──→ Browse
 ```
 
 - **Backend:** Python 3.12, FastAPI + Uvicorn, async
-- **Frontend:** einzelne HTML-SPA (Jinja2-Template) + Vanilla JS + lokal eingebundenes hls.js
+- **Frontend:** einzelne HTML-SPA (Jinja2-Template) + Vanilla JS
 - **KI:** YOLO-ONNX (COCO 80) auf onnxruntime, Framerate-Limit per ffmpeg-`fps`-Filter
 - **Container:** `python:3.12-slim` + ffmpeg, Host-Netzwerk
-- **API:** 85 REST-Endpunkte — vollständig in [`API.md`](API.md) (aus dem OpenAPI-Schema generiert)
+- **API:** 80 REST-Endpunkte — vollständig in [`API.md`](API.md) (aus dem OpenAPI-Schema generiert)
 
 ## Ports (Host-Netz)
 
 | Port | Protokoll | Dienst |
 |---|---|---|
 | `8091` | TCP | Web-UI + REST-API |
-| `8554` | TCP | MediaMTX RTSP (Fixture-Relay) |
+| `8554` | TCP | MediaMTX RTSP (Zentral-Proxy + Relays) |
+| `9997` | TCP | MediaMTX API (nur 127.0.0.1) |
 | `1935` | TCP | MediaMTX RTMP |
-| `8898` | TCP | MediaMTX HLS |
-| `8889` | TCP | WebRTC-WHEP-Signalisierung |
-| `8189` | UDP | WebRTC-ICE-Media |
-| `8890` | UDP | MediaMTX SRT |
+
+Die übrigen MediaMTX-Standardlistener (HLS 8898, WebRTC 8889/8189, SRT
+8890) lauschen zwar noch, werden aber seit der HLS/WebRTC-Entfernung
+(12.12.) von der App **nicht** mehr genutzt.
 
 ## Betrieb
 
@@ -126,7 +137,7 @@ Health-Checks: `curl -s localhost:8091/api/health` (u. a. `…/api/ki/status`, `
 | Datei | Inhalt |
 |---|---|
 | `README.md` | Überblick, Quickstart, Konfiguration |
-| `API.md` | Vollständige REST-API (85 Endpunkte, aus dem Schema generiert) |
+| `API.md` | Vollständige REST-API (aus dem Schema generiert, aktuell 80 Endpunkte) |
 | `ROADMAP.md` | Feature-Roadmap und Status |
 | `standalone/CUTOVER.md` | Hintergrund zum eigenständigen Container |
 
