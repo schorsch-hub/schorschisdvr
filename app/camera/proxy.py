@@ -580,6 +580,12 @@ def sync_relays(cameras) -> dict:
 # Diese Schleife prüft alle 20 s und startet neu (Backoff steckt bereits
 # in start_relay, hier wird sie nicht umgangen).
 RELAY_GUARD_S = 20.0
+# Relay-Prozess LÄUFT, aber der MediaMTX-Pfad liefert nicht (stolpern/EOF-
+# nach dem Peer-Trennung, RTSP-Session ohne Daten). Live-Fund 13.12.: Das
+# .59-Relay lief 6,5 Stunden am Stück, während MediaMTX die Publish-Session
+# schon um 20:01 als "not in use" zerstört hatte — der Wache sah nur
+# poll() != None und blieb stumm. Nach N Minuten ohne ready-Pfad → Neustart.
+RELAY_STUCK_MIN = 5.0
 
 _guard_cams: dict = {}          # cam_id -> Camera-Objekt (für Neustart)
 _guard_task = None
@@ -596,13 +602,39 @@ def guard_unregister(cam_id: str) -> None:
 
 
 async def _guard_loop() -> None:
+    stuck_since: dict = {}
     while True:
         try:
             for cid in list(_guard_cams):
+                # 1) Prozess tot → neu starten.
                 if not relay_running(cid):
+                    stuck_since.pop(cid, None)
                     start_relay(_guard_cams[cid])
                     if relay_running(cid):
                         logger.info("Relay-Wache: %s neu gestartet", cid)
+                    continue
+                # 2) Prozess lebt, aber Pfad liefert nicht → Stuck.
+                path = f"relay_{proxy_path(cid)}"
+                try:
+                    st = await _api_async("GET", f"/v3/paths/list")
+                    entry = next(
+                        (p for p in st.get("items", [])
+                         if p.get("name") == path), {})
+                    ready = bool(entry.get("ready"))
+                except Exception as exc:
+                    logger.debug("Relay-Wache %s: Status-Call: %s", cid, exc)
+                    continue
+                if ready:
+                    stuck_since.pop(cid, None)
+                else:
+                    since = stuck_since.setdefault(cid, time.time())
+                    if time.time() - since >= RELAY_STUCK_MIN * 60:
+                        logger.warning(
+                            "Relay-Wache: %s hängt (%.0f min ohne Daten) — Restart",
+                            cid, (time.time() - since) / 60)
+                        stuck_since.pop(cid)
+                        stop_relay(cid)
+                        start_relay(_guard_cams[cid])
         except Exception as exc:
             logger.warning("Relay-Wache: %s", exc)
         await asyncio.sleep(RELAY_GUARD_S)

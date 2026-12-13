@@ -1285,23 +1285,64 @@ async def audio_socket(websocket: WebSocket, cam_id: str):
     if queue is None:
         await websocket.close(code=4500, reason="Audio-Start fehlgeschlagen")
         return
+
+    async def _pump() -> None:
+        """PCM aus der Queue in den WebSocket; bei EOF (None) fertig."""
+        try:
+            while True:
+                block = await queue.get()
+                if block is None:
+                    break  # ffmpeg beendet — Client schließen
+                await websocket.send_bytes(block)
+        except WebSocketDisconnect:
+            pass
+        except Exception as exc:
+            logger.warning("Audio-WS-Pump %s: %s", cam_id, exc)
+
+    async def _watch_disconnect() -> None:
+        """Bis zum Client-Disconnect warten (Close-Frame oder Abreißen).
+
+        Starlette meldet den Disconnect je Version als WebSocketDisconnect-
+        Raise oder als Message-Dict — beide Fälle abfangen.
+        """
+        try:
+            while True:
+                msg = await websocket.receive()
+                if isinstance(msg, dict) and msg.get("type") == "websocket.disconnect":
+                    return
+        except WebSocketDisconnect:
+            pass
+        except Exception as exc:
+            logger.warning("Audio-WS-Watch %s: %s", cam_id, exc)
+            return
+
+    # Live-Fund 13.12.: Der frühere Handler wartete NUR auf queue.get().
+    # Brach der Client ohne WS-Close weg (geschlossenes Tab, Mobilfunk,
+    # Test-Script), lief der Loop ewig gegen eine tote Queue — der
+    # Audio-ffmpeg blieb am Leben und hielt die RTSP-Session der Kamera
+    # (26 Min auf der .61, Ein-Session-Kamera; MediaMTX bekam die Session
+    # nie wieder: endlose "request timed out"). Jetzt: Pump und Disconnect-
+    # Watch im Rennen — wer zuerst fertig ist, beendet beide.
+    send_task = asyncio.create_task(_pump())
+    watch_task = asyncio.create_task(_watch_disconnect())
     try:
-        while True:
-            block = await queue.get()
-            if block is None:
-                # EOF: ffmpeg beendet. Verbindung schließen statt den Client
-                # ewig auf nichts warten zu lassen.
-                break
-            # bytes direkt senden — kein base64, kein JSON. PCM ist binär.
-            await websocket.send_bytes(block)
-    except WebSocketDisconnect:
-        logger.info("Audio-WS-Client getrennt: %s", cam_id)
-    except Exception as exc:
-        logger.warning("Audio-WS-Fehler %s: %s", cam_id, exc)
+        await asyncio.wait(
+            {send_task, watch_task},
+            return_when=asyncio.FIRST_COMPLETED)
+        if send_task.done() and not watch_task.done():
+            # ffmpeg lief aus (EOF) — sauberes Close an den Client.
+            try:
+                await websocket.close()
+            except Exception:
+                pass
     finally:
-        # WICHTIG auch bei Disconnect: sonst bleibt der ffmpeg-Prozess (und
-        # die Kamera-Verbindung) für immer belegt. Bei P2P-Kameras haben wir
-        # genau das als „Kamera voll" erlebt.
+        for t in (send_task, watch_task):
+            if not t.done():
+                t.cancel()
+        await asyncio.gather(send_task, watch_task, return_exceptions=True)
+        # Immer den Stream melden (killt den ffmpeg beim letzten Client):
+        # sonst bleibt der Prozess (und die Kamera-Verbindung) belegt.
+        logger.info("Audio-WS-Client getrennt: %s", cam_id)
         await audio_mgr.unsubscribe(cam_id, queue)
 
 
