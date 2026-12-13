@@ -2865,6 +2865,9 @@ function kiTriggerList() {
 function kiTriggerSet(liste) {
   $("ki-trigger-classes").value = liste.join(", ");
   kiRenderTriggerChips();
+  // 14.12.: Event-Liste sofort neu rendern (gefiltert/ungefiltert),
+  // ohne auf den nächsten 5-s-Refresh zu warten.
+  if (typeof kiRefresh === "function" && state.selected) kiRefresh();
 }
 
 function kiRenderTriggerChips() {
@@ -3068,14 +3071,29 @@ async function kiRefresh() {
     if (count) count.textContent = `${st.event_count} Events`;
 
     const el = $("ki-events");
-    if (!evs.events.length) {
-      el.innerHTML = st.running
-        ? "<p class='muted'>Läuft – noch keine Objekte erkannt.</p>"
-        : "<p class='muted'>Inaktiv.</p>";
+    // 14.12. (Mikes Auftrag): Ist der Auslöser-Filter aktiv (mind. eine
+    // Klasse gesetzt), zeigt die Liste nur noch Events, die mindestens
+    // EINE der gefilterten Klassen enthalten — sonst alle.
+    const filter = kiTriggerList();
+    const events = filter.length
+      ? evs.events.filter(ev => (ev.objects || []).some(o => filter.includes(o.class)))
+      : evs.events;
+    if (!events.length) {
+      let msg;
+      if (filter.length) {
+        msg = st.running
+          ? `<p class='muted'>Läuft – keine der ${filter.length} gefilterten Klassen erkannt.</p>`
+          : `<p class='muted'>Inaktiv – gefiltert auf ${filter.length} Klassen.</p>`;
+      } else {
+        msg = st.running
+          ? "<p class='muted'>Läuft – noch keine Objekte erkannt.</p>"
+          : "<p class='muted'>Inaktiv.</p>";
+      }
+      el.innerHTML = msg;
       return;
     }
     el.innerHTML = "";
-    for (const ev of evs.events) {
+    for (const ev of events) {
       const row = document.createElement("div");
       row.className = "ki-event";
       const objs = ev.objects.map(o =>
