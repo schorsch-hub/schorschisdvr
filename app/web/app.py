@@ -254,16 +254,20 @@ def consumer_args(cam) -> list:
 
 def proxy_sync_camera(cam) -> None:
     """Proxy-Pfad einer Kamera nachführen (add/edit/token/transport).
-    # Relay-Kamera für die Wache merken (12.12.: sonst bleibt ein
-    # abgestürzter Relay für immer tot).
+
+    Merkt die Kamera für die Relay-Wache und Pfad-Recovery (12./13.12.):
+    sonst bleiben ein abgestürzter Relay bzw. nach einem MediaMTX-Neustart
+    verlorene Pfade für immer weg.
+
+    proxy_enabled=False → Pfad entfernen (Kamera läuft direkt, z. B. für
+    eine exotische Quelle, die der Proxy nicht sauber durchreicht).
+    """
     try:
         stream_proxy.guard_register(cam)
+        stream_proxy.recovery_register(cam)
     except Exception:
         pass
 
-    proxy_enabled=False → Pfad entfernen (Kamera läuft direkt, z. B.
-    für eine exotische Quelle, die der Proxy nicht sauber durchreicht).
-    """
     if getattr(cam, "proxy_enabled", None) is False:
         stream_proxy.remove_proxy_path(cam.id)
         return
@@ -310,6 +314,15 @@ def proxy_drop_camera(cam_id: str) -> None:
         stream_proxy.remove_proxy_path(cam_id)
     except Exception as exc:
         logger.warning("Proxy-Pfad für %s nicht entfernt: %s", cam_id, exc)
+    # Aus Relay-Wache + Pfad-Recovery rausschmeißen (12./13.12.):
+    # sonst würde die Wache den Relay einer gelöschten Kamera neu starten
+    # bzw. die Recovery deren Pfad nach einem MediaMTX-Neustart wieder
+    # anlegen (Phantom-Pfad).
+    try:
+        stream_proxy.guard_unregister(cam_id)
+        stream_proxy.recovery_unregister(cam_id)
+    except Exception:
+        pass
 
 
 # Modul-Hooks: MJPEG (rtsp.py) und Audio (audio_ws.py) laufen ab hier

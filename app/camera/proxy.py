@@ -641,15 +641,88 @@ async def _guard_loop() -> None:
 
 
 def guard_start() -> None:
-    """Wache starten (idempotent) — APP ruft das im Lifespan auf."""
-    global _guard_task
+    """Wache starten (idempotent) — APP ruft das im Lifespan auf.
+
+    Startet zwei Loops: Relay-Wache + Pfad-Recovery (13.12.).
+    """
+    global _guard_task, _recovery_task
     if _guard_task is None or _guard_task.done():
         _guard_task = asyncio.create_task(_guard_loop())
         logger.info("Relay-Wache gestartet (alle %ss)", int(RELAY_GUARD_S))
+    if _recovery_task is None or _recovery_task.done():
+        _recovery_task = asyncio.create_task(_recovery_loop())
+        logger.info("Pfad-Recovery gestartet (alle %ss)", int(RECOVERY_CHECK_S))
 
 
 def guard_stop() -> None:
-    global _guard_task
-    if _guard_task and not _guard_task.done():
-        _guard_task.cancel()
+    global _guard_task, _recovery_task
+    for t in ("_guard_task", "_recovery_task"):
+        task = globals().get(t)
+        if task and not task.done():
+            task.cancel()
     _guard_task = None
+    _recovery_task = None
+
+
+# ---------------------------------------------------------------- Pfad-Recovery
+# Live-Befund 13.12. (Mikes SRT-Tests): MediaMTX-Neustarts/Config-Reloads
+# ballern die RUNTIME-Kamera-Pfade (cam_*, relay_cam_*), weil die nur im
+# Mediamtx-Speicher leben (nicht in mediamtx.yml). Baut die App die Pfade
+# nur beim eigenen Start an, laufen die Kameras danach "direkt" bzw.
+# Relay-stumm — und bei einem Start-Race (App vor Mediamtx hoch: "Connection
+# refused") bleiben die Pfade für immer weg. Diese Wache merkt sich alle
+# proxy-fähigen Kameras und legt nach einem Mediamtx-Ausfall die Pfade
+# wieder an.
+RECOVERY_CHECK_S = 30.0   # Intervall des MediaMTX-Ausfall-Checks
+RECOVERY_DOWN_S = 15.0    # erst nach so langer Ausfallzeit wird neu angelegt
+
+_recovery_cams: dict = {}
+_recovery_down_since: float = 0.0
+_recovery_task = None
+
+
+def recovery_register(cam) -> None:
+    """Kamera für die Pfad-Recovery merken (aus proxy_sync_camera)."""
+    if getattr(cam, "proxy_enabled", None) is False:
+        _recovery_cams.pop(cam.id, None)
+    else:
+        _recovery_cams[cam.id] = cam
+
+
+def recovery_unregister(cam_id: str) -> None:
+    _recovery_cams.pop(cam_id, None)
+
+
+async def _recovery_loop() -> None:
+    global _recovery_down_since
+    while True:
+        try:
+            ok = await asyncio.to_thread(proxy_available)
+            if not ok:
+                if _recovery_down_since == 0.0:
+                    _recovery_down_since = time.time()
+            elif _recovery_down_since:
+                down_for = time.time() - _recovery_down_since
+                _recovery_down_since = 0.0
+                if down_for >= RECOVERY_DOWN_S and _recovery_cams:
+                    logger.warning(
+                        "Pfad-Recovery: MediaMTX zurück nach %.0f s — %d "
+                        "Pfade neu anlegen",
+                        down_for, len(_recovery_cams))
+                    for cid in list(_recovery_cams):
+                        cam = _recovery_cams[cid]
+                        try:
+                            await asyncio.to_thread(ensure_proxy_path, cam)
+                        except Exception as exc:
+                            logger.warning("Pfad-Recovery %s: %s", cid, exc)
+                        if needs_relay(cid):
+                            try:
+                                await asyncio.to_thread(
+                                    _ensure_relay_path, cid)
+                            except Exception as exc:
+                                logger.warning(
+                                    "Relay-Pfad-Recovery %s: %s", cid, exc)
+                    invalidate_status_cache()
+        except Exception as exc:
+            logger.warning("Pfad-Recovery: %s", exc)
+        await asyncio.sleep(RECOVERY_CHECK_S)
