@@ -6,6 +6,7 @@ logDestinations: [stdout]
 api: true
 apiAddress: 127.0.0.1:9997
 rtspAddress: :8554
+srtAddress: :8890
 rtspTransports: [tcp]
 # 29.11., WebRTC-Option A (host-Netz): die Box hat searxng auf Host-:8888 —
 # im Bridge-Modus stört das nichts, im host-Modus kühlt MediaMTX ab.
@@ -31,6 +32,9 @@ paths:
   kitest:
     source: publisher
   kitest169:
+    source: publisher
+  # SRT-Testpfad (13.12., SRT-Publish/Read-Test)
+  srtpub:
     source: publisher
   # Fuzo-Testquelle (17.11.): KI-generierte Fußgängerzone als MP4-Loop —
   # realistische Bewegung für Motion/KI-Tests (statische Testbilder
