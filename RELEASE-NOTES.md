@@ -1,6 +1,6 @@
 # SchorschisDVR — Release-Notes
 
-**Stand:** 12. Dezember 2026
+**Stand:** 14. Dezember 2026
 **Status:** Produktiv im Einsatz (Homelab + Garten-PC, Docker, Host-Netz)
 **Ursprung:** Funktionaler Nachbau von [AgentDVR](https://github.com/ispysoftware/agentdvr) mit eigener Vertiefung
 
@@ -66,6 +66,17 @@ mit Host-Netzwerk; Code im Image, Daten als Bind-Mounts (überleben Rebuilds).
 | **Installation** | MediaMTX-Binary (v1.12.3, SHA-256-geprüft) wird beim Fresh-Install heruntergeladen und installiert; zuvor gab es nur ein leeres Verzeichnis. |
 | **Deployment** | App- und MediaMTX-Ports per Env konfigurierbar (`DVR_APP_PORT`, `DVR_MMTX_*`) — zweite Instanz parallel zur produktiven startbar; Versions-Badge = Git-Short-Hash im UI. |
 
+### Nachgetragen 13.–14. Dezember 2026
+
+| Bereich | Was dazukam |
+|---|---|
+| **SRT-Output** | `srtAddress :8890` + Pfad `srtpub` in MediaMTX — externes SRT-Streaming der Pfade (Mikes Tests erfolgreich). |
+| **Pfad-Recovery** | Async-Recovery-Loop in `proxy.py` merkt sich alle proxy-fähigen Kameras; nach einem MediaMTX-Ausfall (z. B. SRT-Neustarts) legt er alle Kamera- + Relay-Pfade automatisch nach — ohne manuellen `proxy/refresh`. |
+| **Watchdog-Lücken** | Audio-WS: No-Data-Watch (Kamera liefert keine Daten → Disconnect erkannt statt ffmpeg für 26 min eine RTSP-Session zu halten); Relay-Wache: prozessbasiert statt Sessionbasiert (stummer ffmpeg 6,5 h → erkannt + Neustart). |
+| **KI-Event-Filter** | Event-Liste im KI-Panel zeigt bei aktivem Auslöser nur die gefilterten Events (mindestens eine Treffende Klasse), sonst alle; rendert sofort. |
+| **Filter-Refresh-Bug** | Der 5-s-Refresh überschrieb die Trigger-Klassen vom Server-Config (ungespeichert = leer) und machte den Filter wirkungslos; wird jetzt nur noch beim Kamerawechsel geladen. |
+| **Doku** | Screenshots neu (Playwright, Live-UI) im README; README-Streaming-Abschnitt auf MJPEG + Zentral-Proxy umgestellt. |
+
 ## Was es kann (Feature-Übersicht)
 
 | Bereich | Details |
@@ -107,10 +118,11 @@ RTSP-Kameras ──→ MediaMTX (Zentral-Proxy, 1 Session/Kamera)
 | `8554` | TCP | MediaMTX RTSP (Zentral-Proxy + Relays) |
 | `9997` | TCP | MediaMTX API (nur 127.0.0.1) |
 | `1935` | TCP | MediaMTX RTMP |
+| `8890` | TCP | MediaMTX SRT (`srtpub`-Pfad, externes SRT-Streaming seit 13.12.) |
 
-Die übrigen MediaMTX-Standardlistener (HLS 8898, WebRTC 8889/8189, SRT
-8890) lauschen zwar noch, werden aber seit der HLS/WebRTC-Entfernung
-(12.12.) von der App **nicht** mehr genutzt.
+Die übrigen MediaMTX-Standardlistener (HLS 8898, WebRTC 8889/8189)
+lauschen zwar noch, werden aber seit der HLS/WebRTC-Entfernung
+(12.12.) von der App **nicht** mehr genutzt. SRT (8890) ist aktiv.
 
 ## Betrieb
 

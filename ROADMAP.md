@@ -16,7 +16,7 @@
 | **Zwei Boxen** | Homelab + Garten-PC, beide per SSH-Deploy-Key aktuell zu halten |
 | **Streaming** | MJPEG (einzige Ansichts-Methode) über den **Zentral-Proxy** (MediaMTX) — eine RTSP-Session pro Kamera, alle Consumer lesen lokal |
 | **Kameras** | 5 registriert; ONVIF-Discovery, Token-Refresh, Idle-Freigabe, Probe-Substream-Fallback |
-| **KI** | YOLO11n (onnxruntime, CPU), Live-Overlay + Alarm-Aufnahmen; Modell wird beim Install eingerichtet |
+| **KI** | YOLO11n (onnxruntime, CPU), Live-Overlay + Alarm-Aufnahmen; Event-Liste mit **Auslöser-Filter** (14.12.); Modell wird beim Install eingerichtet |
 | **Aufnahme/Timeline** | Rolling + Event-Recording, Slot-Timeline mit Clip-Navigation, Zeitraffer-Export (liest Rolling-Segmente) |
 | **Steuerung** | PTZ (inkl. GLY/NAV-Sonderfälle), ONVIF-Imaging, Audio-WebSocket |
 | **Public-Repo** | `schorsch-hub/schorschisdvr` — saubere Historie, keine echten Geräte-Daten |
@@ -28,6 +28,7 @@
 3. **KI-Slot-Priorität** — bei knappem CPU-Budget: welche Kamera inferiert zuerst.
 4. **Home/Away-Schaltung** — zu Hause stumm, unterwegs scharf (manuell oder per WLAN-Pickup).
 5. **Falschalarm-Review** — KI-Events mit Konfidenz + Daumen-Runter, daraus Zonen-Empfehlungen.
+6. **Ton über den Zentral-Proxy** — Mikes Wunsch (13.12.): „ein synchroner Audio-Ton über den Proxy wäre super". Aktuell läuft der Audio-WS **direkt von der Kamera** (funktioniert, aber das wäre dann die zweite parallele Session pro Kamera und synchron ist's zum Videostream über den Proxy dadurch nicht garantiert).
 6. **Speicher-Traffic-Licht** — Belegung + Resttage-Projektion im Storage-Panel (`/api/storage/usage` existiert; Rolling-Buffer hat seit 8.12. eine GB-Obergrenze `buffer_max_gb`).
 7. **Kamera-Gesundheits-Ticker** — Stillstands-Alert pro Kamera (> 10 min ohne Frame). *A0: einfacher, sofortige Sichtbarkeit bei stummen Ausfällen.*
 8. ~~**Container-Zeitzone**~~ — ✅ **erledigt 6.12.** (eigene Zeile unten; Mikes Auftrag): `TZ=Europe/Berlin` + localtime-Mount.
@@ -38,6 +39,38 @@
 
 - `kitest169`-Publisher läuft ad hoc (nicht per Supervisor) — nur relevant, wenn der Pfad öfter gebraucht wird.
 - Inline-URL-Credentials an zwei Kameras (`.59`, Tapo `.66`) — functional, aber Klartext in der config.json; ideal wäre `cred_file` wie die anderen (A0-Sparring 6.12.).
+
+---
+
+## ✅ Erledigt 14.12.: KI-Event-Liste — Filter + Refresh-Bug
+
+Zwei zusammenhängende Nachschärfungen am KI-Panel, beide aus Mikes
+Live-Feedback.
+
+### Event-Liste zeigt nur gefilterte Events (`91a9b63`)
+
+Mikes Wunsch: „zeig nur die gefilterten KI-Events in der Liste, wenn
+Filter aktiv, sonst alle". Die Event-Liste filtert jetzt client-seitig
+gegen die Auslöser-Klassen: aktiv → nur Events mit mind. einer
+treffernden Klasse, leer → alle. `kiTriggerSet()` rendert sofort, ohne
+auf den 5-s-Refresh zu warten. Der Server-Endpunkt `/api/ki/events`
+bleibt unverändert (alle Events werden weiterhin protokolgiert) —
+Filterung ist reine Ansicht.
+
+### Filter wurde vom 5-s-Refresh weggerissen (`1027441`)
+
+Mikes Bug-Fund: „die Liste wird allgemein nicht aktualisiert, wenn ein
+Filter gesetzt ist". Ursache: `kiRefresh()` übernahm bei **laufendem
+Betrieb** (`fromServer = st.running`) die `trigger_classes`-Felder jeden
+5. Tick von der Server-Config — ungespeichert = leer. Der Filter wurde
+also jeden 5. Tick auf „leer" zurückgeschrieben und wirkte nie; die
+Liste zeigte weiterhin alle Events. Gleiche Regel wie die von 9.11.
+("setzt sich ständig zurück"), diesmal bei den Trigger-Chips:
+`ki-trigger-classes` wird **nur beim Kamerawechsel** vom Server geladen,
+manuelle Änderungen bleiben im laufenden Betrieb erhalten.
+
+Beide Boxen auf dem neuen Stand, Playwright-Test: Filter bleibt an,
+Liste zieht sich live weiter (top-Event wandert durch die 5-s-Intervalle).
 
 ---
 
