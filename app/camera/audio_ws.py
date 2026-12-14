@@ -60,6 +60,16 @@ def consumer_args(cam) -> list:
     from camera.rtsp import rtsp_args
     return rtsp_args(cam)
 
+
+def audio_source(cam) -> str:
+    """Audio-Quelle (Default = ohne app-Verkabelung): Direkt-Kamera-URL —
+    über `resolve_background_url` mit use_proxy=False. app.py hängt hier
+    den track-geprüften Resolver ein (`audio_source_url` aus proxy.py),
+    der G711-Pfade über den Proxy nimmt und AAC-Pfade direct lässt.
+    Der No-Data-Fallback im Start fängt ab, was die Track-Prüfung
+    nicht sah."""
+    return resolve_background_url(cam, use_proxy=False)
+
 # PCM-Parameter. MÜSSEN exakt zum Client passen (Web Audio API ScriptProcessor
 # / AudioWorker erwartet diese Werte sonst als falsche Samplerate).
 SAMPLE_RATE = 48000
@@ -75,6 +85,15 @@ CHUNK_BYTES = BYTES_PER_SEC // 10
 # wie beim MJPEG-Fan-out am 8.11.).
 QUEUE_MAXSIZE = 4
 
+# No-Data-Watch (14.12.): Der (Proxy-)Source wird nach 12 s geprüft —
+# unter 20 KB PCM = stumm → Direct-Source (Kamera) + Neustart. Mediamtx
+# reicht manche Audio-Codes (AAC, z. B. .61) als Track aus, bleibt aber
+# für RTSP-Leser stumm; der Prozess lebt ewig und der Client bekommt
+# nichts. Gleiche Bug-Klasse wie der MJPEG-Zombie-Fix (58fe206), nur
+# dass hier der Prozess NICHT stirbt.
+NODATA_WATCH_S = 12.0
+NODATA_MIN_BYTES = 20000
+
 
 @dataclass
 class AudioStream:
@@ -83,10 +102,21 @@ class AudioStream:
     process: Optional[asyncio.subprocess.Process] = None
     reader: Optional[asyncio.Task] = None
     drain: Optional[asyncio.Task] = None
+    watch: Optional[asyncio.Task] = None
     queues: List[asyncio.Queue] = field(default_factory=list)
     started_at: Optional[float] = None
     bytes_sent: int = 0
     stderr_tail: Optional[str] = None
+    # True = die (Proxy-)Source lieferte keine Daten; jetzt läuft die
+    # DIRECT-Kamera-URL (No-Data-Fallback 14.12.). Hält bis Stream-Stop.
+    source_direct: bool = False
+    # Die aktive ffmpeg-Input-URL (Proxy oder Direkt) — für stats/Diagnose.
+    source_url: str = ""
+    # Interner Source-Wechsel (Fallback-Neustart): Reader soll KEINE
+    # EOF-Marker in die Queues legen — die Clients bleiben verbunden.
+    internal_restart: bool = False
+    # Kamera-Referenz für Neustarts ohne Client (Token-Refresh & Co.).
+    cam: object = None
 
 
 class AudioManager:
@@ -128,6 +158,9 @@ class AudioManager:
             "sec_running": (round(time.time() - st.started_at, 1)
                             if st.started_at else None),
             "error": st.stderr_tail,
+            "source": ("proxy" if st.source_url.startswith("rtsp://")
+                       and "127.0.0.1" in st.source_url
+                       and "cam_" in st.source_url else "direct"),
             "sample_rate": SAMPLE_RATE,
             "channels": CHANNELS,
         }
@@ -164,6 +197,11 @@ class AudioManager:
             # MJPEG-Pfad (fail-open: lieber degradiert als gar kein Ton).
             logger.warning("Audio-Token-Refresh %s: %s", cam_id, exc)
 
+        # Source-URL: nach dem No-Data-Fallback (source_direct) IMMER die
+        # Direkt-Kamera-URL — nie wieder den (stummen) Proxy, sonst
+        # pendelt es in einer Endlosschleife hin und her.
+        url = (resolve_background_url(cam, use_proxy=False)
+               if st.source_direct else audio_source(cam))
         cmd = [
             _ffmpeg_path(),
             "-hide_banner", "-loglevel", "error",
@@ -173,13 +211,16 @@ class AudioManager:
             "-fflags", "+genpts+nobuffer",
             "-flags", "low_delay",
         ] + consumer_args(cam) + [
-            # Direkt an die Kamera statt über den MediaMTX-Proxy (12.12.):
-            # MediaMTX reicht den AAC-Track der .61 (8 kHz) zwar in seinen
-            # Tracks aus, aber ein RTSP-Leser bleibt dort stumm (0 Bytes,
-            # rc=137 nach Timeout) — direkt von der Kamera kommen in 4 s
-            # 409 KB PCM. Der Ton ist eine eigene Verbindung (wie früher),
-            # das MJPEG-Bild nutzt weiter den Proxy.
-            "-i", resolve_background_url(cam, use_proxy=False),
+            # ZENTRAL-PROXY bevorzugen (14.12., Mikes Wunsch): Ton und Bild
+            # nutzen dieselbe MediaMTX-Session pro Kamera statt zweier
+            # paralleler Kameraverbindungen. `audio_source` liefert den
+            # Proxy-Pfad, wenn der einen sauber durch MediaMTX
+            # passierbaren Audio-Track hat (G711 — live verifiziert);
+            # AAC-Quellen (`.61`, 8 kHz) liefert er direkt, weil MediaMTX
+            # deren Track für RTSP-Leser stumm macht (0 Bytes, 12./14.12.
+            # gemessen). Der No-Data-Fallback unten fängt ab, was der
+            # Track-Check nicht sah.
+            "-i", url,
             "-vn",                       # nur Ton
             "-f", "s16le",               # Rohformat, kein Container
             "-acodec", "pcm_s16le",
@@ -203,11 +244,103 @@ class AudioManager:
         st.started_at = time.time()
         st.stderr_tail = None
         st.bytes_sent = 0
+        st.cam = cam
+        st.source_url = url
         st.reader = asyncio.create_task(self._loop(cam_id))
         await self._start_drain(st)
-        logger.info("Audio gestartet: %s (PCM %dHz/%dch)",
-                    cam_id, SAMPLE_RATE, CHANNELS)
+        # No-Data-Watch (14.12.): NUR bei Proxy-Quelle. Der Reader meldet
+        # EOF bei echtem Ausfall; hier geht's um den stummen Fall
+        # (Prozess lebt, liefert aber nichts — AAC-Passthrough über
+        # MediaMTX). Direct-Quellen laufen wie vor 14.12. (bewährt);
+        # bei stummen Direct-Kameras wäre ein Neustart schlicht sinnlos.
+        via_proxy = False
+        try:
+            from camera import proxy as _px
+            via_proxy = url.startswith(_px.MMTX_RTSP)
+        except Exception:
+            via_proxy = False
+        logger.info("Audio gestartet: %s (PCM %dHz/%dch, %s)",
+                    cam_id, SAMPLE_RATE, CHANNELS,
+                    "Zentral-Proxy" if via_proxy else "Direkt")
+        if via_proxy:
+            st.watch = asyncio.create_task(self._nodata_watch(cam_id))
         return True
+
+    async def _nodata_watch(self, cam_id: str) -> None:
+        """Stumme (Proxy-)Quelle erkennen und auf Direct umschalten.
+
+        Nach NODATA_WATCH_S: < NODATA_MIN_BYTES PCM = kein Ton. Prozess
+        beenden (intern: kein EOF an die Clients — der Queue-Pump läuft
+        weiter) und mit der Direkt-Kamera-URL neu starten. Fällt NICHT
+        zurück auf den Proxy: ein stummer Pfad bleibt stumm, und der
+        Track-Check lässt genau diese Cades ohnehin direct starten.
+        """
+        try:
+            await asyncio.sleep(NODATA_WATCH_S)
+        except asyncio.CancelledError:
+            return
+        st = self.streams.get(cam_id)
+        if not st or st.process is None or st.source_direct:
+            return
+        if st.bytes_sent >= NODATA_MIN_BYTES:
+            return
+        logger.warning(
+            "Audio %s: Proxy-Quelle stumm (%d Bytes nach %.0f s) — "
+            "Fallback auf Direkt-Kamera-URL",
+            cam_id, st.bytes_sent, NODATA_WATCH_S)
+        await self._restart_direct(cam_id)
+
+    async def _restart_direct(self, cam_id: str) -> None:
+        """Läufenden (stummen) Source wechseln: kill + Direct-Neustart.
+
+        Clients bleiben verbunden (KEIN EOF-Marker in die Queues) — der
+        Ton setzt einfach fort. Neustart schief → normales Ende, Clients
+        bekommen EOF und re-subscriben."""
+        async with self._lock_for(cam_id):
+            st = self.streams.get(cam_id)
+            if not st or st.process is None or st.source_direct:
+                return
+            old = st.process
+            # Reader erkennt den EOF und gibt KEINEN Marker raus
+            # (intern = Queue bleibt am Leben, Pump läuft weiter).
+            st.internal_restart = True
+            try:
+                old.kill()
+            except ProcessLookupError:
+                pass
+            # Alten Reader abwarten (Pipe schließt bei Kill sofort) —
+            # und hart kappen, falls es doch zu lang dauert: sonst
+            # könnte sein finally nach dem Neustart in den NEUEN
+            # Stream hineinwirken (EOF-Marker, process=None).
+            try:
+                if st.reader:
+                    await asyncio.wait_for(st.reader, timeout=5)
+            except asyncio.TimeoutError:
+                if st.reader:
+                    st.reader.cancel()
+                    try:
+                        await st.reader
+                    except BaseException:
+                        pass
+            except Exception:
+                pass
+            # Cam referenzieren (Token-Refresh & Co. brauchen ihn).
+            st.source_direct = True
+            st.process = None
+            ok = await self._start(cam_id, st.cam)
+            st.internal_restart = False
+            if not ok or not self.is_running(cam_id):
+                # Fallback-Start schief (oder Prozess ist sofort tot):
+                # normales Ende — EOF an die Clients, sie re-subscriben;
+                # ein frischer Stream beginnt beim nächsten Subscribe.
+                logger.warning(
+                    "Audio %s: Direct-Fallback-Start fehlgeschlagen",
+                    cam_id)
+                for q in list(st.queues):
+                    try:
+                        q.put_nowait(None)
+                    except asyncio.QueueFull:
+                        pass
 
     async def _start_drain(self, st: AudioStream) -> None:
         """stderr-Drain-Task — hält den Pipe-Puffer leer."""
@@ -243,7 +376,7 @@ class AudioManager:
         st = self.streams.pop(cam_id, None)
         if not st:
             return
-        tasks = [st.reader, st.drain]
+        tasks = [st.reader, st.drain, st.watch]
         for t in tasks:
             if t and not t.done():
                 t.cancel()
@@ -341,6 +474,10 @@ class AudioManager:
         except Exception as exc:
             logger.warning("Audio-Loop %s: %s", cam_id, exc)
         finally:
+            if st.internal_restart:
+                # Fallback-Wechsel: Clients bleiben verbunden (kein EOF),
+                # der neue Source legt sich um sie herum (14.12.).
+                return
             # Restpuffer + EOF-Marker an alle Clients — sie sollen nicht im
             # Leeren hängen, sondern die Verbindung schließen können.
             if buffer:

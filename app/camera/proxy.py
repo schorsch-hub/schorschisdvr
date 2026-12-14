@@ -188,6 +188,61 @@ def proxy_available() -> bool:
         return False
 
 
+# Audio über den Proxy (14.12., Mikes Wunsch): welche Audio-Codes liefert
+# MediaMTX sauber durch? G711 (ulaw/alaw) wurde live verifiziert
+# (.55: 10 s → 960 KB PCM s16le, fehlerfrei). AAC (z. B. .61, 8 kHz)
+# taucht zwar als Track auf, bleibt aber für RTSP-Leser stumm (0 Bytes —
+# schon 12.12. gemessen, 14.12. erneut bestätigt). Deshalb: nur die
+# bewährten PCM/Telefon-Codes gelten als "Proxy-tauglich"; alles andere
+# läuft direkt von der Kamera (Altbefehl, bekannt stabil).
+PROXY_SAFE_AUDIO = {"G711", "L16", "PCMU", "PCMA"}
+_VIDEO_CODECS = {"H264", "HEVC", "MPEG-4 Video", "VP8", "VP9"}
+
+# Kurzzeit-Cache: Track-Liste ändert sich nur bei Pfad-/Kamerawechsel,
+# 10 s reichen für Audio-Starts locker (verhindert API-Hämmern).
+_AUDIO_TRACK_TTL_S = 10.0
+_audio_track_cache: dict = {}
+
+
+def path_has_usable_audio(cam_id: str) -> bool:
+    """Liefert der Proxy-Pfad der Kamera einen durch MediaMTX sauber
+    passierbaren Audio-Track? (Blocking — nur im Thread/Executor!
+
+    Fail-safe: API-Fehler/unklar → False → Audio läuft direkt von der
+    Kamera (Altbefehl). Der No-Data-Fallback in audio_ws.py fängt auch
+    Überraschungen ab, die der Track-Check nicht sieht."""
+    if not proxy_enabled():
+        return False
+    now = time.time()
+    hit = _audio_track_cache.get(str(cam_id))
+    if hit and now - hit[0] < _AUDIO_TRACK_TTL_S:
+        return hit[1]
+    has = False
+    try:
+        data = _api("GET", "/v3/paths/list")
+        for item in data.get("items", []):
+            if item.get("name") != proxy_path(cam_id):
+                continue
+            tracks = item.get("tracks") or []
+            if isinstance(tracks, list) and tracks:
+                audio_tracks = [t for t in tracks if t not in _VIDEO_CODECS]
+                has = bool(audio_tracks) and \
+                    any(t in PROXY_SAFE_AUDIO for t in audio_tracks)
+            break
+    except Exception:
+        has = False
+    _audio_track_cache[str(cam_id)] = (now, has)
+    return has
+
+
+def invalidate_audio_track_cache(cam_id: str = None) -> None:
+    """Track-Cache leeren (nach Pfad-Add/Delete oder MediaMTX-Neustart)."""
+    if cam_id is None:
+        _audio_track_cache.clear()
+    else:
+        _audio_track_cache.pop(str(cam_id), None)
+
+
 # Quelle für die Proxy-Quelle (Kamera-URL). app.py hängt hier die
 # Auflösung ein (Haupt- oder Hintergrundstream inkl. Credentials + Token).
 # Default: Hauptstream mit Credentials.
@@ -231,6 +286,23 @@ def consumer_rtsp_args(cam, fallback_args: list) -> list:
     if _proxy_path_configured(cam.id):
         return ["-rtsp_transport", "tcp"]
     return fallback_args
+
+
+def audio_source_url(cam, fallback: str) -> str:
+    """Audio-URL: ZENTRAL-PROXY, wenn der Pfad einen durch MediaMTX
+    sauber passierbaren Audio-Track liefert (G711 & Co. — live
+    verifiziert 14.12.), sonst der Fallback (Direkt-Kamera-URL).
+
+    Damit nutzt der Ton — wie das Bild — die eine MediaMTX-Session
+    pro Kamera statt einer zweiten parallelen Kameraverbindung.
+    AAC-Quellen (`.61`) bleiben direkt, weil MediaMTX deren Track
+    für RTSP-Leser stumm macht (0 Bytes)."""
+    if getattr(cam, "proxy_enabled", None) is False:
+        return fallback
+    if _proxy_path_configured(cam.id) and \
+            path_has_usable_audio(cam.id):
+        return f"{MMTX_RTSP}/{proxy_path(cam.id)}"
+    return fallback
 
 
 # Kameras, deren Quelle über einen lokalen ffmpeg-Relay läuft (statt dass

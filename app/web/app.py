@@ -252,6 +252,16 @@ def consumer_args(cam) -> list:
     return stream_proxy.consumer_rtsp_args(cam, rtsp_args(cam))
 
 
+def audio_source(cam) -> str:
+    """Audio-URL (14.12., Mikes Wunsch: Ton über den Zentral-Proxy).
+
+    Proxy-Pfad, wenn der einen sauber durch MediaMTX passierbaren
+    Audio-Track liefert (G711 & Co.), sonst Direkt-Kamera-URL (AAC,
+    `.61` — deren Track ist für RTSP-Leser stumm). Fallback-Kette:
+    background-URL (Substream-Logik) als Kamera-URL."""
+    return stream_proxy.audio_source_url(cam, resolve_background_url(cam))
+
+
 def proxy_sync_camera(cam) -> None:
     """Proxy-Pfad einer Kamera nachführen (add/edit/token/transport).
 
@@ -334,6 +344,7 @@ _rtsp_mod.consumer_url = consumer_url
 _rtsp_mod.consumer_args = consumer_args
 _audio_mod.consumer_url = consumer_url
 _audio_mod.consumer_args = consumer_args
+_audio_mod.audio_source = audio_source
 
 
 def _proxy_source_url(cam):
