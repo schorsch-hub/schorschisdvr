@@ -3050,7 +3050,13 @@ async function kiRefresh() {
       pb.value = Number.isFinite(cfg.post_buffer_s) ? cfg.post_buffer_s : 10;
     }
     const tc = $("ki-trigger-classes");
-    if (tc && fromServer) {
+    // 14.12. (Mikes Bug-Fund): NUR beim Kamerawechsel vom Server laden —
+    // nicht im laufenden Betrieb. `fromServer` (st.running) würde hier
+    // jeden 5-s-Refresh die manuell gesetzten Trigger-Chips auf den
+    // gespeicherten Wert zurückschreiben (ungespeichert = leer) → der
+    // Event-Filter wirkte nie und die Liste zeigte wieder alle Events.
+    // Gleiche Regel wie 9.11.: UI-Änderungen nicht wegwischen.
+    if (tc && isCamSwitch) {
       tc.value = Array.isArray(cfg.trigger_classes)
         ? cfg.trigger_classes.join(", ") : "";
     }
@@ -3066,7 +3072,9 @@ async function kiRefresh() {
       $("ki-fps").value = Number.isFinite(cfg.ki_fps) ? cfg.ki_fps : "";
     }
     if (fromServer) kiRenderTriggerChips();
-    kiRenderTriggerChips();
+    // Chips rendert kiTriggerSet/kiTriggerList; hier nur bei Kameraswitch
+    // (neue Config geladen) oder einmalig zu Beginn.
+    if (isCamSwitch) kiRenderTriggerChips();
     const count = $("ki-event-count");
     if (count) count.textContent = `${st.event_count} Events`;
 
