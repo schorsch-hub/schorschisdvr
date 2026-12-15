@@ -496,7 +496,7 @@ class YoloManager:
         ] + list(config.get("rtsp_args") or ["-rtsp_transport", "tcp"]) + [
             "-i", rtsp_url,
             "-vf", vf,
-            "-q:v", "5", "-f", "mpjpeg", "-",
+            "-q:v", "5", "-strict", "-2", "-f", "mpjpeg", "-",
         ]
         proc = await asyncio.create_subprocess_exec(
             *cmd,

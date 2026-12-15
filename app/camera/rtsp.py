@@ -688,6 +688,13 @@ class CameraManager:
                 _ffmpeg_path(),
                 "-hide_banner",
                 "-loglevel", "error",
+                # 15.12. (rc=234, Mikes Fund): "Non full-range YUV is
+                # non-standard" — manche Quellen (GLY NAV .61, nach
+                # Reconnect) liefern Limited/TV-Ranges-YUV; der MJPEG-
+                # Encoder lehnt das unter Standard-Compliance ab und
+                # bricht ab (rc=234). -strict -2 (unofficial) ist der
+                # von ffmpeg empfohlene Schalter für genau diesen Fall.
+                "-strict", "-2",
             ] + consumer_args(cam) + [
                 "-i", consumer_url(cam),
                 # View-Filterkette (16.11.): fps zuerst (weniger Frames

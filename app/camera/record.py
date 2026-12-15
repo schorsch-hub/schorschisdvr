@@ -148,7 +148,9 @@ class RecordingManager:
                "-rtsp_transport", transport,
                "-i", rtsp_url,
                "-vf", f"scale={SNAPSHOT_WIDTH}:-2",
-               "-q:v", "4", "-f", "mpjpeg", "-"]
+               "-q:v", "4",
+               "-strict", "-2",  # 15.12.: Limited-Ranges-YUV akzeptieren (MJPEG rc=234)
+               "-f", "mpjpeg", "-"]
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd, stdout=asyncio.subprocess.PIPE,

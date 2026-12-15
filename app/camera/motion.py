@@ -222,6 +222,7 @@ class MotionManager:
             # genug Vergleichsbilder bei deutlich weniger Dekodierlast.
             "-vf", f"fps=6,scale={self.detector_width}:-2",
             "-q:v", "5",
+            "-strict", "-2",  # 15.12.: Limited-Ranges-YUV akzeptieren (MJPEG rc=234)
             "-f", "mpjpeg",
             "-",
         ]
