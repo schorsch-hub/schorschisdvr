@@ -116,13 +116,13 @@ RTSP-Kameras ──→ MediaMTX (Zentral-Proxy, 1 Session/Kamera)
 |---|---|---|
 | `8091` | TCP | Web-UI + REST-API |
 | `8554` | TCP | MediaMTX RTSP (Zentral-Proxy + Relays) |
+| `8890` | UDP | MediaMTX SRT (`srtpub`-Pfad, externes SRT-Publishing) |
 | `9997` | TCP | MediaMTX API (nur 127.0.0.1) |
-| `1935` | TCP | MediaMTX RTMP |
-| `8890` | TCP | MediaMTX SRT (`srtpub`-Pfad, externes SRT-Streaming seit 13.12.) |
 
-Die übrigen MediaMTX-Standardlistener (HLS 8898, WebRTC 8889/8189)
-lauschen zwar noch, werden aber seit der HLS/WebRTC-Entfernung
-(12.12.) von der App **nicht** mehr genutzt. SRT (8890) ist aktiv.
+Nur diese vier Ports lauschen. Die ehemaligen Standard-Listener (RTMP 1935,
+HLS 8898, WebRTC 8889/8189) sind seit dem 15.12. in der `mediamtx.yml`
+komplett deaktiviert (`rtmp/hls/webrtc: false`) — sie wurden seit der
+HLS/WebRTC-Entfernung (12.12.) von der App nicht mehr genutzt.
 
 ## Betrieb
 

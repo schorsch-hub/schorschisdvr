@@ -10,9 +10,10 @@
 # Config-Key, um die Advertised-IP zu überschreiben ("ip" = unknown field).
 # Host-Modus ist die dokumentierte MediaMTX-Methode. Konsequenz:
 #   * DVR_HOST_PORT/DVR_RTSPPORT aus .env sind im Host-Modus wirkungslos —
-#     die Dienste lauschen direkt auf 8091/tcp, 8554/tcp (RTSP-Relay),
-#     1935/tcp (RTMP), 8888/tcp (HLS), 8889/tcp (WebRTC-HTTP/WHEP),
-#     8890/udp (SRT) und 8189/udp (WebRTC-ICE).
+#     die Dienste lauschen direkt auf 8091/tcp, 8554/tcp (RTSP/Zentral-Proxy)
+#     und 8890/udp (SRT) — plus die MediaMTX-API (9997, loopback). RTMP,
+#     HLS und WebRTC sind seit 15.12. in der mediamtx.yml komplett ab
+#     (nur noch die Consumer-Protokolle lauschen).
 #   * Kameras im /24 erreichen der Container weiterhin (direkt statt NAT).
 
 name: schorschisdvr
@@ -71,11 +72,9 @@ services:
       DVR_APP_PORT: "${DVR_APP_PORT:-8091}"
       DVR_MMTX_RTSP_PORT: "${DVR_MMTX_RTSP_PORT:-8554}"
       DVR_MMTX_API_PORT: "${DVR_MMTX_API_PORT:-9997}"
-      DVR_MMTX_WEBRTC_PORT: "${DVR_MMTX_WEBRTC_PORT:-8889}"
-      DVR_MMTX_HLS_PORT: "${DVR_MMTX_HLS_PORT:-8898}"
-      DVR_MMTX_RTMP_PORT: "${DVR_MMTX_RTMP_PORT:-1935}"
+      # 15.12.: WEBRTC/HLS/RTMP/ICE-Port-Env sind weg — die Protokolle sind
+      # in mediamtx.yml komplett deaktiviert (nur RTSP + SRT + API lauschen).
       DVR_MMTX_SRT_PORT: "${DVR_MMTX_SRT_PORT:-8890}"
-      DVR_MMTX_ICE_PORT: "${DVR_MMTX_ICE_PORT:-8189}"
     volumes:
       # Alle Daten sind Bind-Mounts — überleben jeden Rebuild/Recreate
       # (dieselbe Lektion wie 15.11.: nie Daten in den Writable-Layer).

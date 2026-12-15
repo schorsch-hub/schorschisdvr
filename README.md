@@ -176,9 +176,12 @@ bei belegtem Hauptstream fällt der Check automatisch auf den Substream zurück.
 | `8091` | TCP | Web-UI + REST-API |
 | `8554` | TCP | MediaMTX RTSP (Zentral-Proxy + Relays, Fallback-Quellen) |
 | `9997` | TCP | MediaMTX API (nur 127.0.0.1) |
-| `1935` | TCP | MediaMTX RTMP |
+| `8890` | UDP | MediaMTX SRT (`srtpub`-Pfad, externes SRT-Publishing) |
 
-Die übrigen MediaMTX-Standardlistener (HLS 8898, WebRTC 8889/8189, SRT 8890) lauschen zwar noch, werden aber seit der HLS/WebRTC-Entfernung (12.12.) von der App **nicht** mehr genutzt.
+Nur diese vier Ports lauschen. Die ehemaligen Standard-Listener (RTMP 1935,
+HLS 8898, WebRTC 8889/8189) sind seit dem 15.12. in der `mediamtx.yml`
+komplett deaktiviert — sie wurden seit der HLS/WebRTC-Entfernung (12.12.)
+von der App nicht mehr genutzt.
 
 Alle Kamera-Settings (URLs, Streams, Zonen, Motion, KI, PTZ) werden zur Laufzeit über UI/API gepflegt und in `config.json` persistiert.
 

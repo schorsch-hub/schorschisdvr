@@ -1,23 +1,29 @@
-# MediaMTX — minimaler Test-RTSP-Server für den Nachbau
+# MediaMTX — Zentral-Proxy (Stufe 2, 12.12.)
+# Läuft im Standalone-Container (Host-Netz), startet testsrc.sh.
+# Port-Overrides kommen per MTX_*-Env (testsrc.sh), nicht hier —
+# die yml ist das Template für alle Instanzen.
 logLevel: info
 logDestinations: [stdout]
-# 1.12.: API (nur loopback) — WebRTC-Relay legt Kamera-Pfade DYNAMISCH an
+# 1.12.: API (nur loopback) — die App legt Kamera-Pfade DYNAMISCH an
 # (POST /v3/config/paths/add), statt Config editieren + mediamtx-Restart.
 api: true
 apiAddress: 127.0.0.1:9997
+rtsp: true
 rtspAddress: :8554
-srtAddress: :8890
 rtspTransports: [tcp]
-# 29.11., WebRTC-Option A (host-Netz): die Box hat searxng auf Host-:8888 —
-# im Bridge-Modus stört das nichts, im host-Modus kühlt MediaMTX ab.
-# HLS-Adresse daher auf den freien Host-Port 8898 (Produktion nutzt ihn
-# nicht — die App-HLS kommt aus den eigenen cam_hls-Dateien).
-hlsAddress: :8898
-# 2.12.: Host-Netz — MediaMTX advertised sonst 127.0.0.1 als local
-# candidate. Mit der WAN-IP (92.211.1.250) kommt ICE im Garten-LAN
-# und ueber Pangolin direkt zustande, statt ueber prflx/relayed.
-webrtcAdditionalHosts: [92.211.1.250]
-protocols: [tcp]
+# 15.12. (Mikes Aufräumen): Inaktive Protokolle KOMPLETT ab — der
+# MediaMTX-Prozess lauscht nur noch auf die Ports, die SchorschisDVR
+# nutzt (RTSP 8554/tcp, SRT 8890/udp, API 9997/loopback). Vorher
+# hielten RTMP 1935, HLS 8898 und WebRTC 8889+8189(ICE) ihre
+# Listener ohne jeden Consumer (seit der HLS/WebRTC-Entfernung 12.12.
+# ungenutzt). v1.12.3: `<proto>: false` deaktiviert den ganzen
+# Listener-Stack (inkl. ICE/Hilfsports); MTX_*-Env-Overrides
+# machen einen abgeschalteten Server NICHT wieder an (verifiziert).
+srt: true
+srtAddress: :8890
+rtmp: false
+hls: false
+webrtc: false
 paths:
   test:
     source: publisher

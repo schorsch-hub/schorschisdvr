@@ -26,13 +26,13 @@ RTSP_PORT="${DVR_MMTX_RTSP_PORT:-8554}"
 # Ports per MTX_*-Env (12.12.): MediaMTX überschreibt damit die Werte aus
 # der yml. Nötig für eine zweite Instanz auf derselben Box — die yml bleibt
 # eine Datei für alle Instanzen.
+# 15.12. (Aufräumen): RTMP/HLS/WebRTC-Overrides sind WEG — die Protokolle
+# sind in der yml komplett deaktiviert (rtmp/hls/webrtc: false) und ein
+# abgeschalteter Server kommt durch Env-Overrides NICHT wieder an
+# (verifiziert, v1.12.3). Lauschen tut der Prozess nur noch: RTSP, SRT,
+# API (loopback).
 export MTX_RTSPADDRESS=":${RTSP_PORT}"
 export MTX_APIADDRESS="127.0.0.1:${DVR_MMTX_API_PORT:-9997}"
-export MTX_HLSADDRESS=":${DVR_MMTX_HLS_PORT:-8898}"
-export MTX_RTMPADDRESS=":${DVR_MMTX_RTMP_PORT:-1935}"
-export MTX_WEBRTCADDRESS=":${DVR_MMTX_WEBRTC_PORT:-8889}"
-export MTX_WEBRTCICEUDPADDRESS=":${DVR_MMTX_ICE_PORT:-8189}"
-export MTX_WEBRTCLOCALUDPADDRESS=":${DVR_MMTX_ICE_PORT:-8189}"
 export MTX_SRTADDRESS=":${DVR_MMTX_SRT_PORT:-8890}"
 
 # --- /proc-Scan ohne pgrep (slim-Image hat kein procps) -------------------
