@@ -2001,7 +2001,7 @@ $("btn-record-stop").onclick = recordStop;
 // Motion). Dauer-Snapshots + „Jetzt“-Bilder landen im selben Store wie
 // die Motion-Snapshots — Zeitraffer-Export (Quelle „Snapshots") und
 // Historie sehen sie ohne Änderung.
-let snapState = { active: false, interval_s: 0, count: 0 };
+let snapState = { active: false, interval_s: 0, count: 0, lastCam: null };
 // Epoch-Schutz gegen Race: startet ein Poll/Refresh SEIT einem User-
 // Event (z. B. „Jetzt"), darf seine ältere Antwort die Statuszeile
 // NICHT mehr überschreiben (Bug, den der Playwright-Test aufdeckte).
@@ -2022,18 +2022,25 @@ async function snapRefresh() {
   if (!$("snap-status")) return;
   if (!state.selected) {
     $("snap-status").textContent = "";
-    snapState = { active: false, interval_s: 0, count: 0 };
+    snapState = { active: false, interval_s: 0, count: 0, lastCam: null };
     return;
   }
   const myEpoch = snapEpoch;
+  const isCamSwitch = snapState.lastCam !== state.selected;
   try {
     const st = await api("GET", `/api/cameras/${state.selected}/record/snapshot`);
     // Inzwischen hat der Nutzer eine Aktion angestoßen (z. B. Snapshot
     // jetzt) — ältere Antwort verwerfen, sonst wird die neue Meldung
     // von einem langsamen Poll-Zyklus überschrieben.
     if (myEpoch !== snapEpoch) return;
-    snapState = st;
-    $("snap-interval").value = st.interval_s > 0 ? st.interval_s : "";
+    snapState = { ...st, lastCam: state.selected };
+    // 17.12. (Mikes Fund): das Intervall-Eingabefeld NUR beim
+    // Kamerawechsel vom Server befüllen — sonst reißen 10-s-Polls
+    // eine Eingabe weg, die der Nutzer noch nicht per Button bestätigt
+    // hat (selbes Muster wie der KI-Trigger-Filter-Fix vom 15.12.).
+    if (isCamSwitch) {
+      $("snap-interval").value = st.interval_s > 0 ? st.interval_s : "";
+    }
     if (st.active) {
       const last = st.last ? new Date(st.last * 1000).toLocaleTimeString("de-DE") : "–";
       $("snap-status").textContent =
