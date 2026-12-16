@@ -28,12 +28,49 @@
 3. **KI-Slot-Priorität** — bei knappem CPU-Budget: welche Kamera inferiert zuerst.
 4. **Home/Away-Schaltung** — zu Hause stumm, unterwegs scharf (manuell oder per WLAN-Pickup).
 5. **Falschalarm-Review** — KI-Events mit Konfidenz + Daumen-Runter, daraus Zonen-Empfehlungen.
-6. **Ton über den Zentral-Proxy** — Mikes Wunsch (13.12.): „ein synchroner Audio-Ton über den Proxy wäre super". Aktuell läuft der Audio-WS **direkt von der Kamera** (funktioniert, aber das wäre dann die zweite parallele Session pro Kamera und synchron ist's zum Videostream über den Proxy dadurch nicht garantiert).
+6. ~~**Ton über den Zentral-Proxy**~~ — ~~Mikes Wunsch (13.12.): „ein synchroner Audio-Ton über den Proxy wäre super".~~ ✅ **erledigt 16.12. (2eabbc7)**: G711 via MediaMTX-Proxy, AAC direct, No-Data-Fallback. Live getestet (.55 G711 über Proxy, .59/.61 AAC direct).
 6. **Speicher-Traffic-Licht** — Belegung + Resttage-Projektion im Storage-Panel (`/api/storage/usage` existiert; Rolling-Buffer hat seit 8.12. eine GB-Obergrenze `buffer_max_gb`).
 7. **Kamera-Gesundheits-Ticker** — Stillstands-Alert pro Kamera (> 10 min ohne Frame). *A0: einfacher, sofortige Sichtbarkeit bei stummen Ausfällen.*
 8. ~~**Container-Zeitzone**~~ — ✅ **erledigt 6.12.** (eigene Zeile unten; Mikes Auftrag): `TZ=Europe/Berlin` + localtime-Mount.
 9. **Synchroner Ton über MediaMTX** — Audio läuft aktuell direkt von der Kamera (der 8-kHz-AAC der GLY/NAV wird von MediaMTX nicht sauber weitergereicht). Klare AAC-Passthrough-Story wäre der letzte offene Punkt von Mikes Auftrag „ein synchroner audio-ton übern proxy wäre super“.
 10. ~~**Config-Export/Backup**~~ — ✅ **erledigt 7.12. (53c6d74)**: Export/Restore mit App-Neustart (A0-Lücken-Auftrag).
+
+### 🟢 Frische Ideen aus dem A0-Sparring (16.12. ~23:50, nemotron-120B — Mikes Auftrag "merk dir das für später")
+
+AgentZero hat mit Projekt-Kontext + Ausschluss der o.a. offenen Punkte 7 frische
+Ideen geliefert. **Schorschis Einschätzung** (Sparring, nicht 1:1):
+
+1. **Ein-Klick-Beweis-Paket** — Button am Event → ZIP mit Clip, 3 Snapshots,
+   Metadaten (ISO-Zeit, Kamera, Objekte, SHA-256). Versicherungs-/Polizei-Szenario.
+   *Schorsch: ✅ Top-Kandidat für nächsten Sprint — baut auf bestehender
+   Export-Pipeline auf, wenige Stunden, sofort sichtbarer Wert.*
+2. **Story-Mode** — Alarm-Events zu „Story-Karten“ pro Zeitfenster gruppieren
+   (z. B. *15:02–15:04 Lieferant am Hoftor* mit verknüpften Clips + YOLO-Klassen).
+   Neues `event_clustering.py`, `story_id` auf Events, neue UI-Ansicht.
+   *Schorsch: echtes Differenzierungsmerkmal, mittlere Komplexität — nach #1.*
+3. **Audio-Trigger-Log (Sound-Events)** — bei auffälligen Geräuschen (Klingel,
+   Hund, Glas) 3–5 s-Clip + Label. YAMNet-ONNX auf der Audio-Pipeline, eigene
+   `audio_event`-Tabelle + Badge in der Chronik.
+   *Schorsch: frischer als A0 weiß — die Audio-Pipeline ist JETZT produktiv
+   (2eabbc7), Rohstoff läuft gratis in die Queues. Aber zweites ONNX-Modell
+   = extra CPU + Download. Bester Langfrist-Kandidat.*
+4. **Stimmungs-Zeitraffer (gewichtet)** — Time-Lapse, der bei viel Bewegung
+   kürzere Schnitte macht, bei Stille schneller zieht. Python generiert
+   dynamischen FFmpeg-Filter-Graph (`setpts` variabel) aus Motion-Score.
+   *Schorsch: günstig (Time-Lapse-Export + Motion-Scores existieren), nette Spielerei.*
+5. **Adaptive Zonen-Lupe im Live-View** — Zone markieren, bei Motion poppt
+   gecroptes PIP auf (via MediaMTX-Hub, keine 2. Kamera-Session).
+   *Schorsch: geht dank Proxy, aber 2. Consumer + PIP-UI = Nischen-Feature.*
+6. **Blind-Spot-Detektor** — nach 48 h Motion-Daten Heatmap-Overlay, wo im Bild
+   nichts passiert (tote Winkel). *Schorsch: Einmal-Wert, wenn's sich ergibt.*
+7. **Semantische Clip-Suche** („Zeig mir rotes Auto mit Person") — YOLO um
+   Farb-/Attribut-Head erweitern + FAISS-Index.
+   *Schorsch: ❌ Forschungsprojekt, nicht Feature — Stock-YOLO11n-ONNX, kein
+   Training geplant. FAISS-Index obendrauf. Überkill.*
+
+**Einig mit A0:** zuerst #1 (Beweis-Paket), dann #2 (Story-Mode).
+A0 bietet an, die Tech-Spez für beide durchzugehen (steht offen).
+Mikes Auftrag: "merk dir das alles mal für später :o)" (00:03).
 
 ### Klein / kosmetisch
 
