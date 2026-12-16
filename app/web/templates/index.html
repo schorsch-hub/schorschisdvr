@@ -171,8 +171,10 @@
     <!-- App-Log (9.11.): schneller Blick in die Server-Diagnose ohne
          SSH. Filter + Zeilenzahl, Inhalt kommt von /api/log. -->
     <!-- Event-Historie (19.11.): aggregierte Chronik aller Ereignisse
-         (Motion-Snapshots + Alarm-Events + KI-Events), neueste zuerst,
-         mit Vorschaubild je Eintrag. -->
+         (Motion-Snapshots + Dauer-/Einmal-Snapshots + Alarm-Events +
+         KI-Events), neueste zuerst, mit Vorschaubild je Eintrag.
+         16.12.: Snapshots (Dauer/„Jetzt“) tragen ein eigenes Badge
+         (gelb, „📷 Snapshot“) und werden nicht mehr als Motion gezählt. -->
     <div class="history-panel">
       <h3>🕘 Historie <span id="hist-count" class="badge">–</span></h3>
       <div class="hist-controls">

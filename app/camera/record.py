@@ -97,16 +97,26 @@ class RecordingManager:
 
     # --- Dauer-Snapshot (11.12., Mikes Auftrag) ------------------------
     # Standbild-Aufnahme im Aufnahme-Menü, unabhängig von Motion. Wie
-    # Motion schreibt sie JPEGs nach motion/<cam>/<cam>_YYYYMMDD_HHMMSS_
-    # <epoch>.jpg — dieselbe Quelle, die der Zeitraffer-Export
-    # (collect_snapshots) und die Historie (camera.timeline) lesen.
+    # Motion schreibt sie JPEGs nach motion/<cam>/ — dieselbe Quelle, die
+    # der Zeitraffer-Export (collect_snapshots) und die Historie lesen.
+    # 16.12. (Mikes Wunsch): Dauer-/Einmal-Snapshots tragen zusätzlich den
+    # Marker „_snap_“ vor dem Epoch-Zeitstempel im Dateinamen:
+    #   <cam>_<YYYYMMDD>_<HHMMSS>_<epoch>.jpg        → Motion
+    #   <cam>_<YYYYMMDD>_<HHMMSS>_snap_<epoch>.jpg   → Snapshot
+    # Die Chronik (/api/events/history) markiert sie damit als eigene Art
+    # (Badge „Snapshot“, nicht „Motion“). Der Zeitraffer-Export parst nur
+    # das Epoch-Ende und bleibt unverändert. Die Parser im API-Layer
+    # verstehen beide Formate (Alt-Dateien ohne Marker = Motion).
 
     def snapshot_active(self, cam_id: str) -> bool:
         proc = self.snap_processes.get(cam_id)
         return bool(proc and proc.returncode is None)
 
     def snap_dir(self, cam_id: str) -> Path:
-        """Zielordner — bewusst derselbe wie Motion (geteilte Historie)."""
+        """Zielordner — bewusst derselbe wie Motion (geteilte Historie);
+        die Art wird über den _snap_-Namensmarker erkennbar, nicht über
+        einen eigenen Ordner (Zeitraffer + Chronik lesen weiter dieselbe
+        Quelle)."""
         p = self.snapshots_dir / cam_id
         p.mkdir(parents=True, exist_ok=True)
         return p
@@ -225,7 +235,7 @@ class RecordingManager:
             now = time.time()
             name = (f"{cam_id}_"
                     f"{time.strftime('%Y%m%d_%H%M%S', time.localtime(now))}"
-                    f"_{int(now)}.jpg")
+                    f"_snap_{int(now)}.jpg")
             (out_dir / name).write_bytes(tmp.read_bytes())
             self.snap_counts[cam_id] = self.snap_counts.get(cam_id, 0) + 1
             self.snap_last[cam_id] = now
@@ -268,7 +278,7 @@ class RecordingManager:
                     last_saved = now
                     name = (f"{cam_id}_"
                             f"{time.strftime('%Y%m%d_%H%M%S', time.localtime(now))}"
-                            f"_{int(now)}.jpg")
+                            f"_snap_{int(now)}.jpg")
                     try:
                         (self.snap_dir(cam_id) / name).write_bytes(frame)
                         self.snap_counts[cam_id] = \

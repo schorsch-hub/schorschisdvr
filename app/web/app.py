@@ -1622,6 +1622,9 @@ async def events_history(cam_id: Optional[str] = None,
     Filter: cam_id (optional), day = "YYYY-MM-DD" (optional, lokale Zeit),
     limit (max. 200). Quellen:
       1. recordings/motion/<cam>/<cam>_<Datum>_<Epoch>.jpg — Motion-Snapshots
+         (ohne Marker) bzw. ..._<Datum>_<HHMMSS>_snap_<Epoch>.jpg — Dauer-/Einmal-
+         Snapshots (16.12.: eigene Art „snapshot“ mit eigenem Badge, nicht
+         „motion“)
       2. recordings/events/<cam>/<event_id>/ — Alarm-Clips (reason aus
          meta.json; Vorschaubild wird aus event_full.mp4 erzeugt und
          gecacht: thumb.jpg neben dem Event)
@@ -1662,15 +1665,24 @@ async def events_history(cam_id: Optional[str] = None,
             if not _passt_cam(cam.name):
                 continue
             for jpg in cam.glob("*.jpg"):
-                # Name: <cam>_<YYYYMMDD>_<HHMMSS>_<epoch>.jpg
+                # Name: <cam>_<YYYYMMDD>_<HHMMSS>[_snap]_<epoch>.jpg
+                # 16.12.: Dauer-/Einmal-Snapshots tragen den Marker „snap“
+                # vor dem Epoch — die Chronik zeigt sie als eigene Art
+                # (Badge „Snapshot“) statt als Motion. Alt-Dateien ohne
+                # Marker bleiben Motion. Der Datumsteil liegt je nach
+                # Marker bei teile[-3] bzw. teile[-4].
                 teile = jpg.stem.split("_")
                 if len(teile) < 4:
                     continue
+                is_snap = (len(teile) >= 5 and teile[-2] == "snap")
                 try:
                     ts = float(teile[-1])
                 except ValueError:
                     continue
-                dtag = f"{teile[-3][:4]}-{teile[-3][4:6]}-{teile[-3][6:8]}"
+                dtag_raw = teile[-4] if is_snap else teile[-3]
+                if len(dtag_raw) != 8 or not dtag_raw.isdigit():
+                    continue
+                dtag = f"{dtag_raw[:4]}-{dtag_raw[4:6]}-{dtag_raw[6:8]}"
                 if not _passt_day(ts, dtag):
                     continue
                 eintraege.append({
@@ -1678,8 +1690,8 @@ async def events_history(cam_id: Optional[str] = None,
                     "time": time.strftime("%d.%m. %H:%M:%S",
                                            time.localtime(ts)),
                     "cam_id": cam.name,
-                    "kind": "motion",
-                    "label": "Motion",
+                    "kind": "snapshot" if is_snap else "motion",
+                    "label": "📷 Snapshot" if is_snap else "Motion",
                     "image": jpg.name,
                     "image_url": (
                         f"/api/motion/events/snapshots/{jpg.name}"
