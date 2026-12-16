@@ -368,9 +368,17 @@ if [ "$MODE" = "docker" ]; then
   # ACHTUNG: '$ENV_DATA_DIR/mediamtx' ist eine DATEI (Binary), kein
   # Verzeichnis — ein `mkdir -p` darauf würde den Mount-Block zerstören
   # und der Proxy bliebe stumm. Das Binary legt setup_mediamtx() an.
-  run "mkdir -p '$ENV_DATA_DIR/recordings' '$ENV_DATA_DIR/creds' '$ENV_DATA_DIR/models' '$ENV_DATA_DIR/testsrc'"
-  run "[ -f '$ENV_DATA_DIR/config.json' ] || : > '$ENV_DATA_DIR/config.json'"
-  run "[ -f '$ENV_DATA_DIR/mediamtx.yml' ] || cp '$SCRIPT_DIR/app/mediamtx.yml' '$ENV_DATA_DIR/mediamtx.yml'"
+  # 16.12. (VM-Test, Mikes Befund): diese Schritte müssen FEHLERSAUBER
+  # sein — sonst scheitert erst das spätere `compose up` mit der
+  # kryptischen Daemon-Message "error while creating mount source path
+  # /opt/schorschisdvr-data/creds: read-only file system" statt hier
+  # mit einer verständlichen Ansage.
+  run "mkdir -p '$ENV_DATA_DIR/recordings' '$ENV_DATA_DIR/creds' '$ENV_DATA_DIR/models' '$ENV_DATA_DIR/testsrc'" \
+    || fail "Daten-Verzeichnis $ENV_DATA_DIR ist nicht anlegbar (keine Rechte oder Read-Only-FS).\n  -> mit sudo neu starten, oder in $DOCKER_DIR/.env DVR_DATA_DIR auf\n     ein beschreibbares Verzeichnis zeigen (z.B. /home/<user>/schorschisdvr-data)"
+  run "[ -f '$ENV_DATA_DIR/config.json' ] || : > '$ENV_DATA_DIR/config.json'" \
+    || fail "config.json lässt sich in $ENV_DATA_DIR nicht anlegen (Rechte?)"
+  run "[ -f '$ENV_DATA_DIR/mediamtx.yml' ] || cp '$SCRIPT_DIR/app/mediamtx.yml' '$ENV_DATA_DIR/mediamtx.yml'" \
+    || fail "mediamtx.yml lässt sich in $ENV_DATA_DIR nicht anlegen (Rechte?)"
 
   # KI-Modell VOR dem compose up — models/ ist ein Bind-Mount, der App-
   # Check (model_available) liest die Datei pro Request. Ein Start mit
