@@ -2,7 +2,7 @@
 # install.sh — SchorschisDVR installieren (interaktiv ODER per Flags).
 #
 # Liefert:
-#   NATIV   /opt/schorchisdvr (venv + App), /var/lib/schorchisdvr (Daten),
+#   NATIV   /opt/schorschisdvr (venv + App), /opt/schorschisdvr-data (Daten),
 #           systemd-Service "schorchisdvr" auf Port 8091.
 #   DOCKER  docker compose up -d --build im standalone/-Verzeichnis
 #           (empfohlener Weg — identische App, anderes Gehäuse).
@@ -27,8 +27,8 @@ source "$SCRIPT_DIR/installer/dialog.sh"
 
 # ------------------------------------------------------------ Flag-Parsing
 MODE=""                 # "" = noch nicht gewählt (dann Dialog)
-PREFIX="${PREFIX:-/opt/schorchisdvr}"
-DATA="${DATA:-/var/lib/schorchisdvr}"
+PREFIX="${PREFIX:-/opt/schorschisdvr}"
+DATA="${DATA:-/opt/schorschisdvr-data}"
 PORT="${PORT:-8091}"
 DRY_RUN=0
 ASSUME_YES=0
@@ -361,7 +361,7 @@ if [ "$MODE" = "docker" ]; then
     echo "  .env: aus .env.example erstellt ✓"
   fi
   ENV_DATA_DIR="$(grep -E '^DVR_DATA_DIR=' "$DOCKER_DIR/.env" 2>/dev/null | head -1 | cut -d= -f2)"
-  ENV_DATA_DIR="${ENV_DATA_DIR:-/var/lib/schorschisdvr}"
+  ENV_DATA_DIR="${ENV_DATA_DIR:-/opt/schorschisdvr-data}"
   # Daten-Layout für die Mounts: Verzeichnisse + die beiden Datei-Mounts,
   # die Docker als Host-Datei braucht (fehlende Datei-Mount-Quellen
   # killen den Container-Start). Bestehendes wird nie überschrieben.

@@ -131,7 +131,7 @@ HLS/WebRTC-Entfernung (12.12.) von der App nicht mehr genutzt.
 cd standalone && docker compose up -d --build
 
 # Native (systemd)
-./install.sh          # legt /opt/schorschisdvr + /var/lib/schorschisdvr an
+./install.sh          # legt /opt/schorschisdvr + /opt/schorschisdvr-data an
 ./uninstall.sh        # rückstandsfrei (Daten bleiben per Default)
 ```
 

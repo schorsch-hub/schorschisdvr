@@ -2280,7 +2280,8 @@ _6.12.: Public-Release abgenommen — frisches Repo mit sauberer 1-Commit-Histor
 ### ✅ Erledigt: Install-/Uninstall-Routinen (25.11.)
 
 - `install.sh` (Repo-Root): **native Installation ohne Docker** —
-  `/opt/schorschisdvr` (venv + App), `/var/lib/schorschisdvr` (Daten),
+  `/opt/schorschisdvr` (venv + App), `/var/lib/schorschisdvr` (Daten;
+  Default 16.12. auf `/opt/schorschisdvr-data` umgelegt),
   systemd-Service `schorschisdvr`, Port 8091 (default), Health-Check
   mit Rollback-Hinweis. Flags: `--port`, `--prefix`, `--data`, `--dry-run`.
   Vorab-Checks: root, python3 ≥3.10, ffmpeg/ffprobe, Port frei.

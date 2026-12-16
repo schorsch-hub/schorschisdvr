@@ -6,7 +6,7 @@
 # Macht DOCKER: 'docker compose down' im standalone/-Verzeichnis (mit oder
 # ohne -v für die Daten).
 #
-# Daten (/var/lib/schorchisdvr, DVR_DATA_DIR) bleiben PER DEFAULT ERHALTEN —
+# Daten (/opt/schorschisdvr-data, DVR_DATA_DIR) bleiben PER DEFAULT ERHALTEN —
 # Aufnahmen, config.json und Kamera-Creds sind wertvoll und gehören nicht
 # zur App. Erst mit --purge werden sie mitgelöscht (mit Bestätigung).
 #
@@ -25,7 +25,7 @@ source "$SCRIPT_DIR/installer/dialog.sh"
 # ------------------------------------------------------------ Flag-Parsing
 MODE=""                 # "" = noch nicht gewählt (dann Dialog)
 PREFIX="${PREFIX:-/opt/schorschisdvr}"
-DATA="${DATA:-/var/lib/schorschisdvr}"
+DATA="${DATA:-/opt/schorschisdvr-data}"
 DRY_RUN=0
 PURGE=0
 ASSUME_YES=0
