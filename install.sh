@@ -29,6 +29,7 @@ source "$SCRIPT_DIR/installer/dialog.sh"
 MODE=""                 # "" = noch nicht gewählt (dann Dialog)
 PREFIX="${PREFIX:-/opt/schorschisdvr}"
 DATA="${DATA:-/opt/schorschisdvr-data}"
+DATA_SET=0                # 1 wenn --data explizit übergeben wurde (16.12.)
 PORT="${PORT:-8091}"
 DRY_RUN=0
 ASSUME_YES=0
@@ -45,7 +46,7 @@ while [ $# -gt 0 ]; do
     --prefix)  [ -n "${2:-}" ] || { echo "FEHLER: --prefix braucht einen Wert" >&2; exit 2; }
                PREFIX="$2"; FLAGS_GEGEBEN=1; shift 2 ;;
     --data)    [ -n "${2:-}" ] || { echo "FEHLER: --data braucht einen Wert" >&2; exit 2; }
-               DATA="$2"; FLAGS_GEGEBEN=1; shift 2 ;;
+               DATA="$2"; DATA_SET=1; FLAGS_GEGEBEN=1; shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
     --yes|-y)  ASSUME_YES=1; shift ;;
     --help|-h)
@@ -361,6 +362,17 @@ if [ "$MODE" = "docker" ]; then
     echo "  .env: aus .env.example erstellt ✓"
   fi
   ENV_DATA_DIR="$(grep -E '^DVR_DATA_DIR=' "$DOCKER_DIR/.env" 2>/dev/null | head -1 | cut -d= -f2)"
+  # 16.12. (Mikes VM-Test): explizites --data greift auch im Docker-Modus —
+  # sonst muss man für einen anderen Daten-Pfad erst von Hand in die .env.
+  if [ "$DATA_SET" = "1" ]; then
+    ENV_DATA_DIR="$DATA"
+    if grep -q '^DVR_DATA_DIR=' "$DOCKER_DIR/.env" 2>/dev/null; then
+      run "sed -i 's|^DVR_DATA_DIR=.*|DVR_DATA_DIR=$ENV_DATA_DIR|' '$DOCKER_DIR/.env'"
+    else
+      run "echo DVR_DATA_DIR=$ENV_DATA_DIR >> '$DOCKER_DIR/.env'"
+    fi
+    echo "  Daten-Dir (per --data): $ENV_DATA_DIR (in .env persistiert)"
+  fi
   ENV_DATA_DIR="${ENV_DATA_DIR:-/opt/schorschisdvr-data}"
   # Daten-Layout für die Mounts: Verzeichnisse + die beiden Datei-Mounts,
   # die Docker als Host-Datei braucht (fehlende Datei-Mount-Quellen
@@ -410,10 +422,32 @@ if [ "$MODE" = "docker" ]; then
   (
     cd "$DOCKER_DIR" || fail "Verzeichnis $DOCKER_DIR fehlt"
     if [ $DRY_RUN -eq 1 ]; then
-      echo "  [dry-run] docker compose up -d --build"
+      echo "  [dry-run] docker compose build"
+      echo "  [dry-run] Mount-Probe $ENV_DATA_DIR (Kann der Daemon sie rw mounten?)"
+      echo "  [dry-run] docker compose up -d"
       echo "  [dry-run] Health-Check auf :$PORT/api/health"
     else
-      docker compose up -d --build || fail "docker compose up fehlgeschlagen"
+      # Build zuerst: die Mount-Probe benutzt das fertige Image (kein
+      # extra Pull) — und trennt einen Build-Fehler sauber vom Mount-Fehler.
+      docker compose build || fail "Image-Build fehlgeschlagen"
+      # 16.12. (Mikes VM-Test): Der Docker-Daemon kann das Daten-Verzeichnis
+      # sehen, wo er es für read-only hält — obwohl es existiert (wir haben
+      # es gerade angelegt) und /opt vom Shell-User aus normal schreibbar ist.
+      # Ursache: der Daemon hat /opt in einem anderen Mount-Namespace
+      # (VM, wo der Mount nach Daemon-Start kam). Ohne die Probe wirft
+      # der Daemon nur 'creating mount source path: read-only file system'
+      # ohne Ursache. Die Probe macht es konkret + gibt den Fix.
+      # Mount-Probe: bindet das Daten-Verzeichnis in das fertige Image ein
+      # und prüft von DRINNEN, ob es les- und schreibbar ist. Das Image hat
+      # ENTRYPOINT docker-entrypoint.sh (startet die App) — deshalb
+      # --entrypoint python. Scheitert die Probe, ist es der Daemon-Namespace-Fall
+      # (VM: /opt im Daemon-Mount-Namespace nicht sichtbar) — statt der
+      # kryptischen Daemon-Message gibt's jetzt die konkrete Diagnose.
+      if ! docker run --rm --entrypoint python -v "$ENV_DATA_DIR:/mnt" schorschisdvr:local \
+            -c "import os; exit(0 if os.path.isdir('/mnt') and os.access('/mnt', os.W_OK) else 1)" 2>/dev/null; then
+        fail "Der Docker-Daemon kann $ENV_DATA_DIR nicht read-write mounten — der Pfad existiert, ist dem Daemon aber nicht (rw) sichtbar.\n  Ursache: VM — /opt ist im Mount-Namespace des Docker-Daemons nicht gemountet oder read-only.\n  Fix 1 (meist der: Daemon neu starten, dann Install neu ausführen):\n     systemctl restart docker\n  Fix 2 (Daten-Dir an einen Pfad, den Host UND Daemon sehen):\n     --data /home/\$USER/schorschisdvr-data"
+      fi
+      docker compose up -d || fail "docker compose up fehlgeschlagen"
     fi
   )
 
