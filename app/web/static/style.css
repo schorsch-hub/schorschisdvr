@@ -146,6 +146,15 @@ h2:not(:first-child) { margin-top: 20px; }
 .wd-badge.ki-badge { color: var(--accent); }  /* KI bleibt cyan (00b4d8) — unterscheidbar */
 .wd-badge.snap-badge { color: var(--warn); }  /* 17.12.: Dauer-Snapshot — gelb, wie das Badge in der Chronik */
 
+/* Wochen-Timelapse-Archiv (17.12.) */
+.wttl-list { margin-top: 6px; }
+.wttl-row { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 6px; }
+.wttl-row:hover { background: rgba(255,255,255,.04); }
+.wttl-label { font-weight: 600; font-size: 13px; }
+.wttl-actions { margin-left: auto; display: flex; gap: 6px; align-items: center; }
+.wttl-actions a, .wttl-play { text-decoration: none; color: var(--accent); font-size: 13px; }
+.wttl-play { background: none; border: none; cursor: pointer; padding: 0 2px; }
+
 .wd-restarts {
   display: inline-block;
   margin-left: 4px;

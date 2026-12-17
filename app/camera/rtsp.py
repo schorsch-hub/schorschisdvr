@@ -175,6 +175,10 @@ class Camera:
     ki_trigger_classes: Optional[List[str]] = None
     ki_fps: Optional[float] = None
     ki_post_buffer_s: Optional[float] = None
+    # Wochen-Timelapse (17.12., Mikes Wunsch): automatisch ein Clip pro
+    # Woche aus den Dauer-Snapshot-Standbildern. Default AUS — das
+    # Flag sitzt neben dem Dauer-Snapshot im Aufnahme-Menü.
+    weekly_timelapse: bool = False
 
     @property
     def host(self) -> Optional[str]:
@@ -534,7 +538,8 @@ class CameraManager:
                    ki_trigger_classes: Optional[List[str]] = None,
                    ki_fps: Optional[float] = None,
                    ki_post_buffer_s: Optional[float] = None,
-                   proxy_enabled: Optional[bool] = None) -> Camera:
+                   proxy_enabled: Optional[bool] = None,
+                   weekly_timelapse: Optional[bool] = None) -> Camera:
         cam = Camera(id=cam_id, name=name, rtsp_url=rtsp_url,
                      token_ip=token_ip, token_port=token_port,
                      token_cred_file=token_cred_file,
@@ -553,7 +558,8 @@ class CameraManager:
                      ki_trigger_classes=list(ki_trigger_classes) if ki_trigger_classes else None,
                      ki_fps=ki_fps,
                      ki_post_buffer_s=ki_post_buffer_s,
-                     proxy_enabled=proxy_enabled)
+                     proxy_enabled=proxy_enabled,
+                     weekly_timelapse=bool(weekly_timelapse))
         self.cameras[cam_id] = cam
         return cam
 

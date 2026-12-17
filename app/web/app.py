@@ -34,6 +34,7 @@ from camera.rtsp import (CameraManager, probe_stream, StreamState,
                        camera_credentials)
 from camera import proxy as stream_proxy
 from camera import creds_store
+from camera.weekly import WeeklyTimelapse, prev_week_window, week_window_from_label
 from camera.motion import MotionManager, MotionConfig
 from camera.record import RecordingManager, RecordConfig
 from camera.timeline import (TimelineIndex, paginate, slot_nav,
@@ -216,6 +217,10 @@ def camera_config(cam) -> dict:
     # eine deaktivierte Kamera nach dem Zurückspielen wieder auf den Proxy.
     if getattr(cam, "proxy_enabled", None) is not None:
         entry["proxy_enabled"] = bool(cam.proxy_enabled)
+    # Wochen-Timelapse (17.12.): Default ist False, daher nur mitschreiben,
+    # wenn aktiviert — beim Laden greift entry.get("weekly_timelapse", False).
+    if getattr(cam, "weekly_timelapse", False):
+        entry["weekly_timelapse"] = True
     return entry
 
 
@@ -525,7 +530,8 @@ async def lifespan(app: FastAPI):
                            ki_trigger_classes=entry.get("ki_trigger_classes"),
                            ki_fps=entry.get("ki_fps"),
                            ki_post_buffer_s=entry.get("ki_post_buffer_s"),
-                           proxy_enabled=entry.get("proxy_enabled"))
+                           proxy_enabled=entry.get("proxy_enabled"),
+                           weekly_timelapse=entry.get("weekly_timelapse"))
         # 6.12. (Mikes Auftrag): persistierte KI-Einstellungen in den
         # YoloManager heben — sonst zeigt das Panel nach einem Neustart
         # Defaults, obwohl die Config was anderes sagt.
@@ -559,6 +565,9 @@ async def lifespan(app: FastAPI):
     except Exception as exc:
         logger.warning("Relay-Wache nicht startbar: %s", exc)
     storage_mgr.start()  # Auto-Cleanup mit Retention-Policy
+    # Wochen-Timelapse (17.12.): tickt stündlich, baut für Kameras mit
+    # aktivem Flag die letzte abgeschlossene Woche (idempotent).
+    weekly_tl.start()
     # Reachability-Prober (20.11.): TCP-Ping je Kamera alle 60s →
     # Online-Badge im Kamera-Menü.
     reachability = ReachabilityProber(manager, interval_s=60.0)
@@ -597,6 +606,7 @@ async def lifespan(app: FastAPI):
     await recorder.stop_all()
     await storage_mgr.stop()
     reachability.stop()
+    weekly_tl.stop()
 
 
 from camera.reachability import ReachabilityProber
@@ -779,6 +789,9 @@ async def list_cameras():
         # 17.12. (Mikes Auftrag): läuft gerade der Dauer-Snapshot auf der
         # Kamera? Ebenfalls O(1)-Dict-Lookup — der 5-s-Poll trägt es mit.
         c["snap_active"] = recorder.snapshot_active(c["id"])
+        # 17.12.: Wochen-Timelapse-Schalter-State für's Aufnahme-Menü
+        # (persistiert, kein Live-Prozess — daher direkt vom Kamera-Objekt).
+        c["weekly_timelapse"] = bool(getattr(manager.get_camera(c["id"]), "weekly_timelapse", False))
         c["proxy"] = proxy_all.get(c["id"], {
             "configured": False, "ready": False})
     return snap
@@ -1553,6 +1566,76 @@ async def record_snapshot_now(cam_id: str):
         cam_id, consumer_url(cam, background=True),
         rtsp_args=consumer_args(cam))
 
+
+# ------------------------------------------------------------------
+# Wochen-Timelapse (17.12., Mikes Wunsch)
+# Ein Clip pro Kamera pro Woche aus den Dauer-Snapshot-Standbildern.
+# Auto: Scheduler baut die letzte abgeschlossene Woche für Kameras mit
+# aktivem Flag. Manuell: „Jetzt bauen“ (vorherige Woche, default) und
+# „Schalter an/aus“. Clips liegen persist in <recordings>/timelapse/<cam>/.
+
+@app.get("/api/cameras/{cam_id}/timelapse/weeks")
+async def timelapse_weeks_list(cam_id: str):
+    """Vorhandene Wochen-Clips (neueste zuerst) + ob der Scheduler an ist."""
+    cam = manager.get_camera(cam_id)
+    if not cam:
+        raise HTTPException(404, "Kamera nicht gefunden")
+    clips = weekly_tl.list_clips(cam_id)
+    _, _, prev_label = prev_week_window()
+    return {"cam_id": cam_id, "enabled": bool(cam.weekly_timelapse),
+            "prev_week": prev_label, "clips": clips}
+
+
+@app.post("/api/cameras/{cam_id}/timelapse/weeks")
+async def timelapse_weeks_build(cam_id: str, payload: Optional[dict] = None):
+    """Wochen-Clip bauen (default: vorherige Woche). Idempotent."""
+    cam = manager.get_camera(cam_id)
+    if not cam:
+        raise HTTPException(404, "Kamera nicht gefunden")
+    payload = payload or {}
+    week = (payload.get("week") or None)
+    if week:
+        try:
+            t0, t1 = week_window_from_label(week)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        res = await weekly_tl.build(cam_id, week=week, t0=t0.timestamp(),
+                                    t1=t1.timestamp())
+    else:
+        res = await weekly_tl.build(cam_id, week=week)
+    if not res.get("ok"):
+        raise HTTPException(409, f"keine Woche gebaut ({res.get('reason')}"
+                                 f"{', Frames ' + str(res.get('frames')) if res.get('frames') is not None else ''})")
+    return res
+
+
+@app.get("/api/cameras/{cam_id}/timelapse/weeks/{label}")
+async def timelapse_weeks_download(cam_id: str, label: str):
+    """Download eines Wochen-Clips (label = JJJJ-Www)."""
+    cam = manager.get_camera(cam_id)
+    if not cam:
+        raise HTTPException(404, "Kamera nicht gefunden")
+    safe = re.fullmatch(r"\d{4}-W\d{1,2}", label or "")
+    if not safe:
+        raise HTTPException(400, "ungültiges Wochen-Label")
+    path = weekly_tl.clip_path(cam_id, label)
+    if not path.is_file():
+        raise HTTPException(404, "Clip nicht gefunden")
+    return FileResponse(path, media_type="video/mp4",
+                        filename=path.name)
+
+
+@app.post("/api/cameras/{cam_id}/weekly-timelapse")
+async def weekly_timelapse_set(cam_id: str, payload: Optional[dict] = None):
+    """Wochen-Timelapse pro Kamera an/aus (persistiert)."""
+    cam = manager.get_camera(cam_id)
+    if not cam:
+        raise HTTPException(404, "Kamera nicht gefunden")
+    cam.weekly_timelapse = bool((payload or {}).get("enabled"))
+    _persist_cameras()
+    return {"ok": True, "weekly_timelapse": cam.weekly_timelapse}
+
+
 @app.post("/api/cameras/{cam_id}/record/rolling/stop")
 async def record_rolling_stop(cam_id: str):
     await recorder.stop_rolling(cam_id)
@@ -1801,6 +1884,13 @@ timeline_index = TimelineIndex(events_dir=recorder.events_dir)
 # Speicherverwaltung (Retention)
 storage_mgr = StorageManager(recordings_dir=RECORDINGS_DIR)
 storage_mgr.load_policy()
+# Wochen-Timelapse (17.12., Mikes Wunsch): ein Clip pro Kamera pro Woche
+# aus den Dauer-Snapshot-Standbildern — nur für Kameras mit aktivem Flag.
+weekly_tl = WeeklyTimelapse(
+    RECORDINGS_DIR,
+    get_cameras=lambda: [
+        {"id": c.id, "weekly_timelapse": bool(c.weekly_timelapse)}
+        for c in manager.list_cameras()])
 
 # ONVIF-Scan-Cache: cam_id -> Geräte-Infos (für spätere Adoption)
 _onvif_cache: dict = {}

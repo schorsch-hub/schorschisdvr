@@ -249,6 +249,17 @@
         <video id="tl-video" controls style="width:100%; max-height:40vh; background:#000"></video>
         <a id="tl-download" download>⏬ MP4 herunterladen</a>
       </div>
+      <!-- Wochen-Timelapse-Archiv (17.12.): automatisch pro Woche gebaut
+           (Schalter im Aufnahme-Menü). Hier die fertigen Clips mit
+           Preview + Download. -->
+      <div style="margin-top:10px; padding-top:8px; border-top:1px solid var(--border)">
+        <div style="display:flex; align-items:center; gap:8px">
+          <strong style="font-size:13px">🎞 Wochen-Timelapse (automatisch)</strong>
+          <span class="muted small" id="wttl-meta"></span>
+          <button id="wttl-refresh" type="button" style="margin-left:auto">↻</button>
+        </div>
+        <div id="wttl-list" class="wttl-list"><p class="muted small">Kamera wählen…</p></div>
+      </div>
     </div>
 
     <div class="log-panel">
@@ -363,6 +374,12 @@
         <button id="btn-snap-stop" disabled>Dauer-Snapshot aus</button>
         <span id="snap-status" class="muted small"></span>
       </div>
+      <div class="record-controls" style="margin-top:6px">
+        <label class="muted small" title="1× pro Woche automatisch ein Timelapse-Video aus den Dauer-Snapshot-Standbildern bauen (Mo 00:00 → So 24:00, die abgeschlossene Woche). Nur diese Kamera.">🎞 Wochen-Timelapse automatisch
+          <input type="checkbox" id="snap-weekly" style="vertical-align:middle">
+        </label>
+        <span id="snap-weekly-status" class="muted small"></span>
+        <button id="btn-snap-weekly-build" disabled title="Vorherige Woche jetzt bauen (auch ohne Aktivschalter)">▶ letzte Woche bauen</button>
       <div id="record-events" class="record-events">
         <p class="muted">Keine Aufnahmen.</p>
       </div>
@@ -639,7 +656,7 @@ function openPanelModal(cls) {
     "record-panel":  () => typeof recordRefresh === "function" && recordRefresh(),
     "history-panel": () => typeof histLoad === "function" && histLoad(),
     "rules-panel":   () => typeof rulesLoad === "function" && rulesLoad(),
-    "tl-panel":      () => typeof tlBuildLoad === "function" && tlBuildLoad(),
+    "tl-panel":      () => { if (typeof tlBuildLoad === "function") tlBuildLoad(); if (typeof wttlLoad === "function") wttlLoad(); },
     "timeline-panel":() => typeof tlLoad === "function" && tlLoad(),
     "zones-panel":   () => typeof zLoad === "function" && zLoad(),
     "grid-panel":    () => typeof gridRefresh === "function" && gridRefresh(),
@@ -2048,6 +2065,9 @@ async function snapRefresh() {
     if (isCamSwitch) {
       $("snap-interval").value = st.interval_s > 0 ? st.interval_s : "";
     }
+    // Wochen-Timelapse-Schalter: bei Kamerawechsel den echten Config-State
+    // laden (snapWeeklyRefresh ruft die API; hier nur auslösen).
+    if (isCamSwitch && typeof snapWeeklyRefresh === "function") snapWeeklyRefresh();
     if (st.active) {
       const last = st.last ? new Date(st.last * 1000).toLocaleTimeString("de-DE") : "–";
       $("snap-status").textContent =
@@ -2110,12 +2130,110 @@ function snapPollStop() {
   if (_snapTimer) { clearInterval(_snapTimer); _snapTimer = null; }
 }
 
+// --- Wochen-Timelapse (17.12.) --------------------------------------
+// Schalter (persists in der Config, State kommt per 5-s-Poll via
+// /api/cameras -> weekly_timelapse) + "letzte Woche bauen" + Archiv.
+async function snapWeeklyRefresh() {
+  const cb = $("snap-weekly"), status = $("snap-weekly-status"), btn = $("btn-snap-weekly-build");
+  if (!cb) return;
+  if (!state.selected) { cb.disabled = true; if (btn) btn.disabled = true; if (status) status.textContent = ""; return; }
+  cb.disabled = false; if (btn) btn.disabled = false;
+  try {
+    const data = await api("GET", `/api/cameras/${state.selected}/timelapse/weeks`);
+    // Check nur setzen, wenn's nicht frisch vom Toggle geändert wurde
+    // (sonst fights das mit dem User) — wir lesen den echten Config-State.
+    cb.checked = !!data.enabled;
+    const clips = (data.clips || []).length;
+    if (status) status.textContent = data.enabled
+      ? `an · ${clips} Clip${clips===1?"":"s"} · letzte Woche ${data.prev_week}`
+      : `aus · ${clips} Clip${clips===1?"":"s"}`;
+  } catch (e) { if (status) status.textContent = "Status nicht verfügbar"; }
+}
+
+if ($("snap-weekly")) $("snap-weekly").onchange = async () => {
+  if (!state.selected) return;
+  const cb = $("snap-weekly");
+  try {
+    const r = await api("POST", `/api/cameras/${state.selected}/weekly-timelapse`, { enabled: cb.checked });
+    cb.checked = r.weekly_timelapse;
+    snapWeeklyRefresh();
+  } catch (err) { alert("Wochen-Timelapse-Umschalter fehlgeschlagen: " + err.message); }
+};
+
+if ($("btn-snap-weekly-build")) $("btn-snap-weekly-build").onclick = async () => {
+  if (!state.selected) return;
+  const btn = $("btn-snap-weekly-build");
+  btn.disabled = true;
+  btn.textContent = "Baut …";
+  try {
+    const r = await api("POST", `/api/cameras/${state.selected}/timelapse/weeks`, {});
+    alert(`Wochen-Clip gebaut: ${r.label} (${r.frames} Frames, ${r.duration_s}s, ${Math.round(r.size/1048576*10)/10} MB)`);
+    snapWeeklyRefresh();
+  } catch (err) { alert("Wochen-Timelapse-Build: " + err.message); }
+  finally { btn.disabled = false; btn.textContent = "▶ letzte Woche bauen"; }
+};
+
 // In den bestehden Panel-Refresh-Zyklus einklinken (Kamerawechsel).
 const _refreshSnap = refresh;
 refresh = async function() {
   await _refreshSnap();
   if (typeof snapRefresh === "function") snapRefresh();
+  if (typeof snapWeeklyRefresh === "function") snapWeeklyRefresh();
 };
+
+// --- Wochen-Timelapse-Archiv (17.12.) -------------------------------
+// Fertige Wochen-Clips der ausgewählten Kamera: Liste + Vorschau +
+// Download. Die Clips liegen in <recordings>/timelapse/<cam>/, gebaut
+// automatisch (Schalter im Aufnahme-Menü) oder per „letzte Woche bauen".
+let wttlState = { cam: null, clips: [] };
+async function wttlLoad() {
+  const list = $("wttl-list"), meta = $("wttl-meta");
+  if (!list) return;
+  if (!state.selected) { list.innerHTML = "<p class='muted small'>Kamera wählen…</p>"; if (meta) meta.textContent = ""; return; }
+  const cam = state.selected;
+  try {
+    const data = await api("GET", `/api/cameras/${cam}/timelapse/weeks`);
+    if (cam !== state.selected) return;  // Kamera gewechselt, Antwort verwerfen
+    wttlState = { cam, clips: data.clips || [] };
+    if (meta) meta.textContent = data.enabled ? "· Scheduler an" : "· Scheduler aus";
+    if (!wttlState.clips.length) {
+      list.innerHTML = "<p class='muted small'>Noch keine Wochen-Clips. Dauer-Snapshot + Wochen-Timelapse anmachen (Aufnahme-Menü) oder „letzte Woche bauen“.</p>";
+      return;
+    }
+    list.innerHTML = "";
+    for (const c of wttlState.clips) {
+      const mb = (c.size / 1048576).toFixed(1);
+      const t = new Date(c.mtime * 1000).toLocaleDateString("de-DE");
+      const row = document.createElement("div");
+      row.className = "wttl-row";
+      row.innerHTML = `<span class="wttl-label">🎞 ${escapeHtml(c.label)}</span>
+        <span class="muted small">${mb} MB · gebaut ${t}</span>
+        <span class="wttl-actions">
+          <button class="wttl-play" title="Vorschau im Player">▶</button>
+          <a href="/api/cameras/${encodeURIComponent(cam)}/timelapse/weeks/${encodeURIComponent(c.label)}" download>⏬</a>
+        </span>`;
+      row.querySelector(".wttl-play").onclick = () => wttlPlay(c);
+      list.appendChild(row);
+    }
+  } catch (e) {
+    list.innerHTML = `<p class="error">${escapeHtml(e.message)}</p>`;
+  }
+}
+function wttlPlay(c) {
+  // Im bestehenden Zeitraffer-Player wiedergeben (Video + Download-Link).
+  const url = `/api/cameras/${encodeURIComponent(wttlState.cam)}/timelapse/weeks/${encodeURIComponent(c.label)}`;
+  const res = $("tl-result"), vid = $("tl-video"), dl = $("tl-download");
+  if (res && vid && dl) {
+    res.style.display = "";
+    vid.src = url;
+    vid.load();
+    dl.href = url;
+    dl.download = `${wttlState.cam}_${c.label}.mp4`;
+  } else {
+    window.open(url, "_blank");
+  }
+}
+if ($("wttl-refresh")) $("wttl-refresh").onclick = () => wttlLoad();
 
 // --- Baustein 4: Timeline-Wiedergabe ---------------------------------
 const tlState = { page: 1, perPage: 5, total: 0, pages: 0, timer: null };
