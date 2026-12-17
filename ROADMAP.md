@@ -12,12 +12,15 @@
 
 | Baustelle | Zustand |
 |---|---|
-| **Deployment** | Standalone-Container (Host-Netz), `install.sh`/`uninstall.sh`, Docker oder native + systemd |
+| **Deployment** | Standalone-Container (Host-Netz), `install.sh`/`uninstall.sh`, Docker oder native + systemd; **Mount-Probe + `--data`** für VM-Fälle (16.12., `42dca59`) |
 | **Zwei Boxen** | Homelab + Garten-PC, beide per SSH-Deploy-Key aktuell zu halten |
 | **Streaming** | MJPEG (einzige Ansichts-Methode) über den **Zentral-Proxy** (MediaMTX) — eine RTSP-Session pro Kamera, alle Consumer lesen lokal |
 | **Kameras** | 5 registriert; ONVIF-Discovery, Token-Refresh, Idle-Freigabe, Probe-Substream-Fallback |
 | **KI** | YOLO11n (onnxruntime, CPU), Live-Overlay + Alarm-Aufnahmen; Event-Liste mit **Auslöser-Filter** (14.12.); Modell wird beim Install eingerichtet |
-| **Aufnahme/Timeline** | Rolling + Event-Recording, Slot-Timeline mit Clip-Navigation, Zeitraffer-Export (liest Rolling-Segmente) |
+| **Aufnahme/Timeline** | Rolling + Event-Recording, Slot-Timeline mit Clip-Navigation, Zeitraffer-Export (liest Rolling-Segmente), **Dauer-Snapshot** (11.12.) + **Wochen-Timelapse** (17.12., `25bd4b0`): automatisch 1 kompakter Clip pro Woche aus den Standbildern |
+| **Ton** | Echtzeit-Audio per WebSocket (s16le 48 kHz); **über den Zentral-Proxy** bei G711-Quellen, direkt bei AAC (Track-Check + No-Data-Fallback, 16.12., `2eabbc7`) |
+| **Historie** | Aggregierte Chronik (Motion-Snapshots, 📸 **Snapshots mit eigenem Badge** 16.12. `9a40bfa`, Alarm-Clips, KI-Events) + Vorschaubilder + Jump-to-Event |
+| **UI** | **Badges pro Kamera** im Menü (🛡/📺/📡/⏺/🧠/📸), Panels als Modals, Versions-Badge mit Auto-Reload |
 | **Steuerung** | PTZ (inkl. GLY/NAV-Sonderfälle), ONVIF-Imaging, Audio-WebSocket |
 | **Public-Repo** | `schorsch-hub/schorschisdvr` — saubere Historie, keine echten Geräte-Daten |
 
@@ -32,7 +35,7 @@
 6. **Speicher-Traffic-Licht** — Belegung + Resttage-Projektion im Storage-Panel (`/api/storage/usage` existiert; Rolling-Buffer hat seit 8.12. eine GB-Obergrenze `buffer_max_gb`).
 7. **Kamera-Gesundheits-Ticker** — Stillstands-Alert pro Kamera (> 10 min ohne Frame). *A0: einfacher, sofortige Sichtbarkeit bei stummen Ausfällen.*
 8. ~~**Container-Zeitzone**~~ — ✅ **erledigt 6.12.** (eigene Zeile unten; Mikes Auftrag): `TZ=Europe/Berlin` + localtime-Mount.
-9. **Synchroner Ton über MediaMTX** — Audio läuft aktuell direkt von der Kamera (der 8-kHz-AAC der GLY/NAV wird von MediaMTX nicht sauber weitergereicht). Klare AAC-Passthrough-Story wäre der letzte offene Punkt von Mikes Auftrag „ein synchroner audio-ton übern proxy wäre super“.
+9. ~~**Synchroner Ton über MediaMTX**~~ — ✅ **erledigt 16.12. (2eabbc7)**: Gleiche Story wie Punkt 6 — G711 läuft über den Proxy, AAC bleibt direkt (Medien-MTX macht deren Track für RTSP-Leser stumm). Live getestet mit 3 Kameras, gemergt + deployed.
 10. ~~**Config-Export/Backup**~~ — ✅ **erledigt 7.12. (53c6d74)**: Export/Restore mit App-Neustart (A0-Lücken-Auftrag).
 
 ### 🟢 Frische Ideen aus dem A0-Sparring (16.12. ~23:50, nemotron-120B — Mikes Auftrag "merk dir das für später")

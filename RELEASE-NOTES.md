@@ -1,6 +1,6 @@
 # SchorschisDVR — Release-Notes
 
-**Stand:** 14. Dezember 2026
+**Stand:** 17. Dezember 2026
 **Status:** Produktiv im Einsatz (Homelab + Garten-PC, Docker, Host-Netz)
 **Ursprung:** Funktionaler Nachbau von [AgentDVR](https://github.com/ispysoftware/agentdvr) mit eigener Vertiefung
 
@@ -28,6 +28,17 @@ mit Host-Netzwerk; Code im Image, Daten als Bind-Mounts (überleben Rebuilds).
 | **Config & Backup** | Kompletter Config-Export als eine Datei (Kameras inkl. KI-Einstellungen, Credentials, Speicher-Policy, mediamtx) + redigierter Export ohne Secrets; Restore importiert das Paket und startet die App neu, vorher automatisch Re-Backup |
 | **Zeitzone** | `TZ=Europe/Berlin` (per `.env` überschreibbar) + localtime-Mounts — UI- und ffmpeg-Zeiten stimmen mit der Wanduhr überein |
 | **Streaming-Fix** | Rolling/Motion-URLs übernehmen Query-Parameter-Credentials korrekt; Hikvision-Substream für den Fall, dass der Hauptstream belegt ist (Garten-.252) |
+
+### Neue Section (16.–17.12.2026)
+
+| Bereich | Was dazukam |
+|---|---|
+| **Wochen-Timelapse** | `app/camera/weekly.py`: 1×/Woche automatisch ein kompakter H.264-Clip (~90 s, Subsampling auf ≤1800 Frames) aus den Dauer-Snapshot-Standbildern; pro-Kamera-Schalter (Default AUS), idempoter Scheduler, Archiv mit Vorschau + Download im Zeitraffer-Panel (`25bd4b0`) |
+| **Ton über den Zentral-Proxy** | G711-Quellen laufen jetzt über MediaMTX, AAC direkt — Track-Check + No-Data-Fallback (12 s ohne Daten → Direct-Quelle); live getestet mit 3 Kameras (`2eabbc7`) |
+| **Snapshots mit eigenem Badge** | Dauer-/Einzel-Snapshots in der Chronik als „📷 Snapshot" (gelb), nicht mehr als Motion — Dateinamen-Marker `_snap_`, Alt-Dateien bleiben Motion (`9a40bfa`) |
+| **Badges pro Kamera** | 📸 Dauer-Snapshot-Status im linken Kamera-Menü (O(1)-Lookup, 5-s-Poll) (`8d50f2f`) + UI-Fix: Intervall-Eingabefeld wird nicht mehr vom Poll zurückgesetzt (`4a6fc6d`) |
+| **Installation (VM-Fall)** | `install.sh`: Mount-Probe nach dem Build (erkennt, wenn der Docker-Daemon die Daten-Dir read-only sieht → konkrete Diagnose statt Daemon-Raw-Message) + `--data <pfad>` auch im Docker-Modus; Daten-Default `/opt/schorschisdvr-data` (`42dca59`, `7dc5d9e`) |
+| **KI-Event-Filter** | Event-Liste zeigt nur gefilterte KI-Events; 5-s-Refresh zieht den Filter nicht mehr weg (`1027441`) |
 
 ### Verifikation (Stand 12.12.2026)
 

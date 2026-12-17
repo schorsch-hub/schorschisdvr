@@ -38,7 +38,7 @@ _Alle Namen und Bilder hier sind neutralisierte Test-Fixtures._
 | **Streaming** | **MediaMTX-Zentral-Proxy**: eine RTSP-Session pro Kamera, alle Consumer (Live-View, KI, Motion, Aufnahme, Ton) lesen lokal davon — pro Kamera abschaltbar. MJPEG-Relay (Ansicht) + Echtzeit-Ton per WebSocket, Idle-Freigabe: unbeobachtete Streams geben die Kamera automatisch frei |
 | **Motion** | Bildvergleich pro Kamera, Konfiguration (Schwelle, Bereiche), Snapshot-Events |
 | **KI (YOLO)** | 80 COCO-Klassen (Person, Auto, Hund …), Live-Overlay auf dem Kamerabild, konfigurierbare Confidence/Cooldown/FPS/Auslöser-Klassen **pro Kamera** (persistiert in config.json, überlebt Neustart), Alarm-Aufnahmen (Pre/Post-Buffer), parallele Slots mit CPU-Budget |
-| **Aufnahme** | Rolling-Recording (Buffer, rotierend) + Event-Trigger (Pre/Post), Merged-Clips, Download |
+| **Aufnahme** | Rolling-Recording (Buffer, rotierend) + Event-Trigger (Pre/Post), Merged-Clips, Download; **Dauer-Snapshot** (Standbild im Intervall, 📸-Badge im Kamera-Menü) + **Wochen-Timelapse**: 1×/Woche automatisch ein kompakter H.264-Clip aus den Standbildern (Schalter pro Kamera, Archiv mit Vorschau + Download) |
 | **Timeline** | Tägliche Slot-Ansicht, Clips navigieren, Zeitorf-Export |
 | **Zonen** | Polygon-Zonen pro Kamera, Zonen-basierte Auswertung |
 | **Speicher** | Speicherverwaltung mit Policy (Retention), Storage-Übersicht, Cleanup |
@@ -46,8 +46,8 @@ _Alle Namen und Bilder hier sind neutralisierte Test-Fixtures._
 | **Backup** | Kompletter Config-Export (Kameras inkl. KI-Einstellungen, Credentials, Policy, MediaMTX) + redigierter Export ohne Secrets; Restore mit Auto-Backup und App-Neustart (UI: „Backup & Restore" im Speicher-Panel) |
 | **PTZ** | ONVIF-PTZ (Preset, Bewegung, Zoom) — inkl. Special-Cases wie GLY/NAV |
 | **Bild** | ONVIF-Imaging: Helligkeit/Kontrast/Sättigung/Gamma live justierbar |
-| **Ton** | RTSP-Audio (AAC) per WebSocket-Relay, Live-Waveform |
-| **UI** | Dunkle Web-UI (SPA, Vanilla-JS), Panels als Modals, Versions-Badge mit Auto-Reload bei Updates |
+| **Ton** | Echtzeit-Audio per WebSocket (s16le 48 kHz, Live-Waveform); über den Zentral-Proxy bei G711-Quellen, direkt bei AAC — Track-Check + No-Data-Fallback |
+| **UI** | Dunkle Web-UI (SPA, Vanilla-JS), Panels als Modals, Versions-Badge mit Auto-Reload, **Status-Badges pro Kamera** (📡 Proxy, ⏺ Rolling, 📸 Dauer-Snapshot, 🧠 KI, 🛡/📺 Watchdog), aggregierte **Chronik** (Motion/Snapshot/Alarm/KI mit eigenen Badges, Vorschaubild, Jump-to-Event) |
 
 ## Architektur
 
@@ -106,6 +106,15 @@ Konvertierung) und seit dem 12.12. auch das **MediaMTX-Binary** für den
 Zentral-Proxy (Release-Asset mit SHA-256-Prüfung). Danach baut und startet
 es den Container und prüft `/api/health` sowie die Modell-Sichtbarkeit.
 Interaktiv fragt es vorher, ob KI und Proxy eingerichtet werden sollen.
+
+Für **VMs/Exoten** gibt's zwei Schrauben: `--data <pfad>` legt die
+Daten-Dir um (Docker- und nativer Modus, wird in `.env` persistiert) und
+eine **Mount-Probe** nach dem Build prüft vor dem Container-Start, ob
+der Docker-Daemon die Daten-Dir read-write mounten kann — fällt sie
+auf (typisch: `/opt` im Mount-Namespace des Daemons nicht sichtbar,
+VM-Typo), bricht das Script mit konkreter Diagnose + Fix statt einer
+kryptischen Daemon-Message ab. Daten-Default: `/opt/schorschisdvr-data`
+(nur für Fresh-Installs; laufende Installationen behalten ihre `.env`).
 
 ### Manuell
 
