@@ -79,6 +79,19 @@ Mikes Auftrag: "merk dir das alles mal für später :o)" (00:03).
 
 ---
 
+## ✅ Erledigt 17.12.: Wochen-Timelapse (automatisch) — `25bd4b0`
+
+Mikes Überlegung: Dauer-Snapshot-Standbilder pro Woche automatisch zu
+EINEM kompakten Clip zusammenfassen. Neu: `app/camera/weekly.py`
+(WeeklyTimelapse: Build mit Subsampling auf ≤1800 Frames → ~90-s-H.264,
+Scheduler stündlich für die letzte abgeschlossene ISO-Woche, idempotent),
+Pro-Kamera-Schalter `weekly_timelapse` (Default AUS, persistiert),
+API (Liste/Build/Download/Toggle), UI (Schalter im Aufnahme-Menü +
+Wochen-Archiv mit Vorschau im Zeitraffer-Panel). Live-Test fuzo W50:
+1295 Frames → 64,8 s / 3,7 MB. Siehe Memory 17.12.
+
+---
+
 ## ✅ Erledigt 14.12.: KI-Event-Liste — Filter + Refresh-Bug
 
 Zwei zusammenhängende Nachschärfungen am KI-Panel, beide aus Mikes
