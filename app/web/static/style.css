@@ -144,6 +144,7 @@ h2:not(:first-child) { margin-top: 20px; }
 
 .wd-badge.rec-badge { color: #3b82f6; }   /* Aufnahme = klar blau (8.12., Mike) */
 .wd-badge.ki-badge { color: var(--accent); }  /* KI bleibt cyan (00b4d8) — unterscheidbar */
+.wd-badge.snap-badge { color: var(--warn); }  /* 17.12.: Dauer-Snapshot — gelb, wie das Badge in der Chronik */
 
 .wd-restarts {
   display: inline-block;

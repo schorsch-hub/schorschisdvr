@@ -776,6 +776,9 @@ async def list_cameras():
         # der 5-s-Zyklus von /api/cameras trägt sie mit.
         c["rolling"] = recorder.rolling_active(c["id"])
         c["ki_running"] = yolo_mgr.is_running(c["id"])
+        # 17.12. (Mikes Auftrag): läuft gerade der Dauer-Snapshot auf der
+        # Kamera? Ebenfalls O(1)-Dict-Lookup — der 5-s-Poll trägt es mit.
+        c["snap_active"] = recorder.snapshot_active(c["id"])
         c["proxy"] = proxy_all.get(c["id"], {
             "configured": False, "ready": False})
     return snap

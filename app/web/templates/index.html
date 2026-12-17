@@ -1039,6 +1039,13 @@ function renderList(cams) {
     const kb = cam.ki_running
       ? `<span class="wd-badge ki-badge" title="KI-Kanal aktiv (YOLO-Detektion läuft)">🧠</span>`
       : "";
+    // 17.12. (Mikes Auftrag): Dauer-Snapshot-Läuft-Badge pro Kamera.
+    // Kleines 📸 statt großer Kamera, damit es neben den anderen
+    // Mini-Badges (⏺/🧠/📡) im Menü passt — gelb wie das Snapshot-
+    // Badge in der Chronik, damit beide Orte dasselbe Signal geben.
+    const sb = cam.snap_active
+      ? `<span class="wd-badge snap-badge" title="Dauer-Snapshot aktiv — es werden regelmäßig Standbilder aufgenommen">📸</span>`
+      : "";
     const px = cam.proxy && cam.proxy.configured
       ? (cam.proxy.ready
         ? `<span class="wd-badge proxy-badge" title="Zentral-Proxy: Kamera-Stream läuft über MediaMTX (eine Kamera-Session)">🔗</span>`
@@ -1048,7 +1055,7 @@ function renderList(cams) {
       <div>
         <strong>${escapeHtml(cam.name)}</strong>
         <span class="muted small">${escapeHtml(cam.id)}</span>
-        <span class="cam-online ${camBadgeKlasse(cam)}" title="${camBadgeTitel(cam)}"></span>${px}${rb}${kb}${wrc}
+        <span class="cam-online ${camBadgeKlasse(cam)}" title="${camBadgeTitel(cam)}"></span>${px}${rb}${sb}${kb}${wrc}
       </div>
       <div class="state">
         <span class="dot ${cam.state}"></span>${cam.state} ${wd}${rc}${hwd}${hrc}
