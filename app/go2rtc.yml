@@ -1,0 +1,61 @@
+# go2rtc — Quell-Adapter (Mikes GO 19.12., "Option B").
+#
+# WARUM: SchorschisDVR deckt via MediaMTX nur RTSP/SRT/ONVIF ab. go2rtc
+# (vom Frigate-Autor) liest fast jede Camera-Quelle (WebRTC/WHEP, USB/V4L2,
+# HTTP-JPEG, RTMP, Datei, ~20 private Protokolle) und stellt sie als
+# RTSP wieder aus — den SchorschisDVR-Stream kann dann jede App/Kamera-
+# Leser wieder einhängen, ohne dass die App etwas ändern muss.
+#
+# NICHT als MediaMTX-Ersatz (bewusst): go2rtc dient als "Ütungs-Schicht"
+# für Sonder-Kameras, die der Standard-Stack nicht lesen kann. Die 6
+# produktiven Kameras liefern alle RTSP/ONVIF — die brauchen go2rtc NICHT.
+# Bei Bedarf wird hier eine Quelle eingetragen und die App liest dann
+# rtsp://...:8556/<name> statt der rohen Kamera-URL.
+#
+# CONFIG-STRUKTUR go2rtc (anders als MediaMTX!):
+#   api:    {listen: ...}
+#   rtsp:   {listen: ...}
+#   webrtc: {listen: ...}
+#   rtmp:   {listen: ...}
+# Env-Overrides (GO2RTC_*) existieren bei go2rtc v1.11.0 NICHT — Ports
+# werden hier gesetzt (testsrc.sh übergibt die Werte via -c-Flag-Config).
+# Achtung: go2rtc lauscht standardmäßig auf :8554 (RTSP) und :8555
+# (WebRTC) — beides kollidiert MIT MediaMTX (8554) im Host-Netz. Deshalb
+# hier explizit 8556 (RTSP-Output) + WebRTC aus.
+logLevel: info
+api:
+  listen: "127.0.0.1:1984"
+rtsp:
+  listen: ":8556"
+webrtc:
+  # WebRTC-Listener komplett aus — die Ports (ICE/UDP) würden sonst
+  # zusätzlich belegt. Wer WebRTC-Quellen braucht, schaltet das gezielt
+  # ein und gibt einen eigenen Port frei.
+  listen: ""
+rtmp:
+  listen: ""
+
+# --- Quellen ---------------------------------------------------------------
+# Format (Kommentar-Beispiele, damit klar ist, wie eine Quelle aussieht):
+#
+# streams:
+#   # WebRTC-Quelle (nur falls eine Kamera nativ WebRTC anbietet, z. B.
+#   # Wyze via Bridge, OpenIPC, Kinesis). Signalisierung/ICE macht go2rtc.
+#   my_webrtc_cam:
+#     - webrtc://user:pass@192.168.178.100:8555/stream
+#   # RTMP-Quelle (RTMP-URL der Kamera oder eines Relais):
+#   my_rtmp_cam:
+#     - rtmp://192.168.178.101/live/stream
+#   # HTTP-JPEG-Quelle (Einzelbild-Fetcher für langsame Cams):
+#   my_http_cam:
+#     - http://192.168.178.102/snapshot.jpg
+#   # Datei-Quelle (Tests/Demo — FFmpeg-Datei-Input):
+#   my_file:
+#     - /data/testsrc/kitest_img.jpg
+#   # USB-Kamera / Webcam (V4L2) — braucht USB-Passthrough im Container:
+#   my_usb_cam:
+#     - ffmpeg:/dev/video0
+#
+# (aktiv: keine — go2rtc läuft bewusst schlafend, bis eine Sonder-Kamera
+#  dazu kommt. Das ist der gewollte Zustand für Option B.)
+streams: {}

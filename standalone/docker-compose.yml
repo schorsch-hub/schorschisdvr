@@ -75,6 +75,11 @@ services:
       # 15.12.: WEBRTC/HLS/RTMP/ICE-Port-Env sind weg — die Protokolle sind
       # in mediamtx.yml komplett deaktiviert (nur RTSP + SRT + API lauschen).
       DVR_MMTX_SRT_PORT: "${DVR_MMTX_SRT_PORT:-8890}"
+      # go2rtc (19.12., Option B): eigener Quell-Adapter mit eigenen
+      # Ports (1984 API / 8556 RTSP), damit er Koexistenz mit MediaMTX
+      # (8554) möglich ist. testsrc.sh liest die Ports als Env.
+      DVR_GO2RTC_API_PORT: "${DVR_GO2RTC_API_PORT:-1984}"
+      DVR_GO2RTC_RTSP_PORT: "${DVR_GO2RTC_RTSP_PORT:-8556}"
     volumes:
       # Alle Daten sind Bind-Mounts — überleben jeden Rebuild/Recreate
       # (dieselbe Lektion wie 15.11.: nie Daten in den Writable-Layer).
@@ -107,6 +112,13 @@ services:
       # austauschen, ohne das Image neu zu bauen.
       - ${DVR_DATA_DIR}/mediamtx:/data/mediamtx:ro
       - ${DVR_DATA_DIR}/testsrc:/data/testsrc:ro
+      # go2rtc (19.12., Mikes GO "Option B"): Binary als DATEI (wie
+      # mediamtx) — vendor-built, 6 MB, nicht im Image-Layer. Die Config
+      # liegt als /app/go2rtc.yml im Image (COPY im Dockerfile). Fehlt
+      # das Binary, startet testsrc.sh den Adapter trotzdem NICHT und
+      # der DVR-Kern läuft unverändert (schlafender Adapter, kein
+      # Live-Pfad). Mounts bleiben bei Bedarf optional.
+      - ${DVR_DATA_DIR}/go2rtc:/data/go2rtc:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import os,urllib.request,sys; p=os.environ.get('DVR_APP_PORT','8091'); r=urllib.request.urlopen(f'http://127.0.0.1:{p}/api/health',timeout=3); sys.exit(0 if r.status==200 else 1)"]
       interval: 30s

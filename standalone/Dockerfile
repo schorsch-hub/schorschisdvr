@@ -61,6 +61,14 @@ RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 # gepflegt). testsrc.sh startet MediaMTX, die 3 FFmpeg-Publisher und
 # einen 30-s-Watchdog (ersetzt den A0-Supervisor-Eintrag).
 COPY app/mediamtx.yml /app/mediamtx.yml
+# go2rtc (19.12., Mikes GO "Option B"): Quell-Adapter für Camera-Quellen,
+# die der MediaMTX-Stack nicht lesen kann (WebRTC/WHEP, USB/V4L2,
+# HTTP-JPEG, RTMP, Datei, private Protokolle). Binary + Daten wie
+# MediaMTX: Binary per Bind-Mount (/data/go2rtc, nicht im Image —
+# vendor-built, 6 MB, unabhängig aktualisiert), Config als Image-Layer
+# (/app/go2rtc.yml). Läuft als eigener Prozess im selben Container
+# (testsrc.sh startet ihn mit), eigene Ports 1984/8556.
+COPY app/go2rtc.yml /app/go2rtc.yml
 COPY standalone/testsrc.sh /usr/local/bin/testsrc.sh
 RUN chmod +x /usr/local/bin/testsrc.sh
 

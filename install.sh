@@ -103,6 +103,16 @@ if interactive_ok "$FLAGS_GEGEBEN"; then
   ask_yesno PROXY_MODELL "Zentral-Proxy (MediaMTX, ~33 MB) einrichten?" yes
 fi
 
+# go2rtc (19.12., Mikes GO "Option B"): Quell-Adapter für Camera-Quellen,
+# die der MediaMTX-Stack nicht lesen kann (WebRTC/WHEP, USB/V4L2,
+# HTTP-JPEG, RTMP, private Protokolle). Nur ~6 MB, schlafend bis eine
+# Sonder-Kamera dazukommt — die 6 produktiven Kameras brauchen go2rtc NICHT.
+# Default ja (wie MediaMTX), aber optional.
+GO2RTC_OPTIONAL="yes"
+if interactive_ok "$FLAGS_GEGEBEN"; then
+  ask_yesno GO2RTC_OPTIONAL "go2rtc-Quell-Adapter (~6 MB, für WebRTC/USB/HTTP-JPEG/RTMP-Cams) einrichten?" yes
+fi
+
 # Auto-Bestätigung wenn --yes, sonst (interaktiv) eine Zusammenfassung.
 ZUSAMMENFASSUNG=(
   "Modus:        $MODE"
@@ -130,6 +140,11 @@ if [ "$PROXY_MODELL" = "yes" ]; then
   ZUSAMMENFASSUNG+=("MediaMTX:     Zentral-Proxy (Binary nach DVR_DATA_DIR/mediamtx)")
 else
   ZUSAMMENFASSUNG+=("MediaMTX:     übersprungen (Kameras laufen direkt)")
+fi
+if [ "$GO2RTC_OPTIONAL" = "yes" ]; then
+  ZUSAMMENFASSUNG+=("go2rtc:       Quell-Adapter (Binary nach DVR_DATA_DIR/go2rtc)")
+else
+  ZUSAMMENFASSUNG+=("go2rtc:       übersprungen (Adapter bleibt aus)")
 fi
 [ $DRY_RUN -eq 1 ] && ZUSAMMENFASSUNG+=("MODUS:        dry-run (nichts wird geändert)")
 
@@ -343,6 +358,77 @@ setup_mediamtx() {
   echo "  MediaMTX: $MEDIAMTX_VERSION bereit ✓ ($target)"
 }
 
+# ------------------------------------------------------------ go2rtc
+# go2rtc (19.12., Mikes GO "Option B"): Quell-Adapter für Camera-Quellen,
+# die der MediaMTX-Stack nicht lesen kann (WebRTC/WHEP, USB/V4L2,
+# HTTP-JPEG, RTMP, Datei, private Protokolle). Läuft als schlafender
+# Adapter im selben Container (testsrc.sh startet ihn), eigene Ports
+# (1984 API / 8556 RTSP). NUR ein Zusatzbaustein — die 6 produktiven
+# Kameras liefern RTSP/ONVIF, die brauchen go2rtc NICHT. Ohne Binary
+# bleibt der Adapter einfach aus, der DVR-Kern läuft unverändert.
+GO2RTC_VERSION="v1.11.0"
+GO2RTC_ASSET="go2rtc_linux_amd64"
+GO2RTC_URL="https://github.com/AlexxIT/go2rtc/releases/download/$GO2RTC_VERSION/$GO2RTC_ASSET"
+# SHA-256 des amd64-Binaries aus dem offiziellen Release (19.12. gegen das
+# Release-Asset gemessen).
+GO2RTC_SHA256="1929e3f41bbb9dae76e0180a25271f019c66e291aef316e225fd044fbb51686c"
+
+# usage: setup_go2rtc <data_dir>
+# Legt das Binary als DATEI "$data_dir/go2rtc" ab (nicht als Verzeichnis!),
+# analog zu setup_mediamtx. Fail-soft: ein Problem hier lässt die
+# Installation NICHT scheitern — der Adapter ist optional.
+setup_go2rtc() {
+  local data_dir="$1"
+  local target="$data_dir/go2rtc"
+
+  if [ "$GO2RTC_OPTIONAL" != "yes" ]; then
+    echo "  go2rtc: übersprungen (Dialog-Auswahl) — Adapter bleibt aus."
+    return 0
+  fi
+  if [ -f "$target" ] && [ -x "$target" ]; then
+    local ist
+    ist=$(sha256sum "$target" 2>/dev/null | awk '{print $1}')
+    if [ "$ist" = "$GO2RTC_SHA256" ]; then
+      echo "  go2rtc: $GO2RTC_VERSION vorhanden — übersprungen ✓"
+      return 0
+    else
+      echo "  go2rtc: vorhandenes Binary weicht ab (${ist:0:12}…) — wird ersetzt."
+    fi
+    [ "$ist" = "$GO2RTC_SHA256" ] && return 0
+  fi
+  if [ $DRY_RUN -eq 1 ]; then
+    echo "  [dry-run] go2rtc: $GO2RTC_ASSET laden, SHA prüfen → $target"
+    return 0
+  fi
+  if [ -d "$target" ]; then
+    rmdir "$target" 2>/dev/null || { echo "  ${C_WARN}go2rtc: $target ist ein Verzeichnis und nicht leer — bitte manuell prüfen.${C_OFF}"; return 0; }
+  fi
+  mkdir -p "$data_dir"
+  local tmp
+  tmp=$(mktemp -d) || { echo "  ${C_WARN}go2rtc: tmp-Dir nicht anlegbar.${C_OFF}"; return 0; }
+  echo "  go2rtc: lade ~6 MB (Release $GO2RTC_VERSION) …"
+  if ! curl -fL --retry 2 --connect-timeout 15 -o "$tmp/$GO2RTC_ASSET" "$GO2RTC_URL"; then
+    rm -rf "$tmp"
+    echo "  ${C_WARN}go2rtc: Download fehlgeschlagen — Adapter bleibt aus, DVR läuft unverändert.${C_OFF}"
+    echo "  ${C_WARN}Nachholen: Binary als $target ablegen, Skript erneut ausführen.${C_OFF}"
+    return 0
+  fi
+  local ist
+  ist=$(sha256sum "$tmp/$GO2RTC_ASSET" | awk '{print $1}')
+  if [ "$ist" != "$GO2RTC_SHA256" ]; then
+    rm -rf "$tmp"
+    echo "  ${C_WARN}go2rtc: SHA-256 passt nicht (erwartet ${GO2RTC_SHA256:0:12}…, gefunden ${ist:0:12}…) — verworfen.${C_OFF}"
+    return 0
+  fi
+  install -m 0755 "$tmp/$GO2RTC_ASSET" "$target" || {
+    rm -rf "$tmp"
+    echo "  ${C_WARN}go2rtc: Binary nicht nach $target installierbar (Rechte?).${C_OFF}"
+    return 0
+  }
+  rm -rf "$tmp"
+  echo "  go2rtc: $GO2RTC_VERSION bereit ✓ ($target)"
+}
+
 # ------------------------------------------------------------ Docker-Zweig
 if [ "$MODE" = "docker" ]; then
   command -v docker >/dev/null 2>&1 || fail "docker fehlt (apt install docker.io docker-compose-plugin)"
@@ -400,6 +486,10 @@ if [ "$MODE" = "docker" ]; then
   # MediaMTX-Binary für den Zentral-Proxy (vor dem compose up — der
   # Entry-Point startet testsrc.sh sofort, und das braucht /data/mediamtx).
   setup_mediamtx "$ENV_DATA_DIR"
+  # go2rtc (19.12., Option B): Adapter-Binary — vor dem compose up (der
+  # Entry-Point startet den Adapter sofort mit). Fail-soft: bleibt der
+  # Adapter aus, läuft der DVR unverändert.
+  setup_go2rtc "$ENV_DATA_DIR"
 
   echo "  Baue + starte Container in $DOCKER_DIR …"
   # Port-Check vs. .env: der Host-Port steht in DVR_HOST_PORT (.env) — wer
@@ -545,6 +635,10 @@ if [ $DRY_RUN -eq 0 ]; then
   run "mkdir -p '$DATA'"
 fi
 setup_mediamtx "$DATA"
+# go2rtc (19.12., Option B): Adapter-Binary (nativ: testsrc.sh wird nicht
+# gestartet, der Adapter läuft als eigener Prozess im Docker-Container —
+# für nativ nur vorbereitet, falls später ein go2rtc-Prozess nötig wird).
+setup_go2rtc "$DATA"
 # Runtime-Proof: öffnet die Datei mit onnxruntime (Bounds statt exakt —
 # exakt 1.19 hätte auf Python ≥3.13 kein Wheel, s. Konvertierung oben).
 # opset-21-Dateien sind nach definiert abwärtskompatibel: was ein neueres
