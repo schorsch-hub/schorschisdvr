@@ -424,12 +424,14 @@
 
     <div class="grid-panel">
       <h3>Mehrkamera-Raster</h3>
+      <div class="muted small" id="grid-hidden-hint"></div>
       <div id="cam-grid" class="cam-grid">
         <p class="muted">Keine Kameras.</p>
       </div>
       <div class="grid-controls">
         <button id="grid-start-all">Alle Streams starten</button>
         <button id="grid-stop-all">Alle stoppen</button>
+        <span class="muted small">Klick auf eine Kachel: Stream an/aus</span>
         <!-- Grid-Sync (20.11.): KI-Overlays in ALLEN Kacheln gleichzeitig —
              gemeinsamer 1s-Poll über /ki/last je Kamera. -->
         <label class="grid-sync-label" title="KI-Bounding-Boxen in allen Kacheln anzeigen (1s-Poll)">
@@ -2477,13 +2479,32 @@ $("zones-clear").onclick = async () => {
 };
 
 // --- Baustein 5b: Mehrkamera-Raster -----------------------------------
-const gridState = { streamsOn: false };
+const gridState = { on: {} };   // camId → true: Stream dieser Kachel aktiv (18.12.)
+
+// 18.12. (Mikes Auftrag): Nur ONLINE/erreichbare Kameras im Raster zeigen.
+// reachable kommt vom ReachabilityProber (60-s-TCP-Ping) und ist schon
+// im 5-s-/api/cameras-Poll — true = online, false = offline, null =
+// noch nie geprobt (wird beim nächsten Tick gefüllt).
+function gridVisibleCams() {
+  return (state.cameras || []).filter(c => c.reachable === true);
+}
 
 async function gridLoad() {
   const el = $("cam-grid");
   if (!el) return;
-  const cams = state.cameras;
-  if (!cams.length) { el.innerHTML = "<p class='muted'>Keine Kameras.</p>"; return; }
+  const all = state.cameras || [];
+  if (!all.length) { el.innerHTML = "<p class='muted'>Keine Kameras.</p>"; return; }
+  const cams = gridVisibleCams();
+  const hint = $("grid-hidden-hint");
+  if (!cams.length) {
+    el.innerHTML = "<p class='muted'>Keine erreichbaren Kameras (alle offline).</p>";
+    if (hint) hint.textContent = "";
+    return;
+  }
+  // offline Kameras andeuten (statt stumm zu verschwinden)
+  const hidden = all.length - cams.length;
+  if (hint) hint.textContent = hidden > 0
+    ? `${hidden} offline ${hidden === 1 ? "Kamera ist" : "Kameras sind"} ausgeblendet` : "";
   el.innerHTML = "";
   for (const cam of cams) {
     const tile = document.createElement("div");
@@ -2497,41 +2518,52 @@ async function gridLoad() {
         <img data-cam="${cam.id}" alt="${escapeHtml(cam.name)}">
         <canvas class="grid-ki-canvas" data-cam="${cam.id}"></canvas>
       </div>`;
-    tile.onclick = () => select(cam.id);
+    // 18.12. (Mikes Auftrag): Klick = Stream dieser Kamera an/aus —
+    // kein select()/Kamera-Dialog, kein Wechsel des Haupt-Viewers.
+    tile.onclick = () => gridToggleTile(cam.id);
     el.appendChild(tile);
   }
   gridRefresh();
 }
 
+// Kachel-Klick: MJPEG-Kanal nur dieser Kamera an/aus.
+async function gridToggleTile(camId) {
+  const turnOn = !gridState.on[camId];
+  try {
+    await api("POST", `/api/cameras/${camId}/mjpeg/${turnOn ? "start" : "stop"}`);
+  } catch (e) { /* offline/Fehler — gridRefresh zieht den echten Stand nach */ }
+  gridState.on[camId] = turnOn;
+  gridRefresh();
+}
+
 async function gridStartAll() {
-  for (const cam of state.cameras) {
+  // Alle ANZEIGEBAREN (online) Kameras starten.
+  for (const cam of gridVisibleCams()) {
+    gridState.on[cam.id] = true;
     await api("POST", `/api/cameras/${cam.id}/mjpeg/start`).catch(() => {});
   }
-  gridState.streamsOn = true;
   gridRefresh();
 }
 
 async function gridStopAll() {
-  for (const cam of state.cameras) {
+  for (const cam of gridVisibleCams()) {
+    gridState.on[cam.id] = false;
     await api("POST", `/api/cameras/${cam.id}/mjpeg/stop`).catch(() => {});
   }
-  gridState.streamsOn = false;
   gridRefresh();
 }
 
 function gridRefresh() {
-  // Streams nur laden wenn explizit eingeschaltet (sonst hängen
-  // Headless-Browser und leere Streams endlos nach)
-  if (!gridState.streamsOn) {
-    document.querySelectorAll("#cam-grid img[data-cam]").forEach(img => img.removeAttribute("src"));
-    return;
-  }
+  // 18.12.: pro Kachel — Bild nur wenn (a) der lokale Stream-Toggle an
+  // ist UND (b) der MJPEG-Kanal der Kamera wirklich läuft. Headless-
+  // Schutz wie gehabt: kein img.src ohne laufenden Stream.
   document.querySelectorAll("#cam-grid img[data-cam]").forEach(img => {
     const camId = img.dataset.cam;
-    const cam = state.cameras.find(c => c.id === camId);
-    if (cam && cam.state === "running") {
-      if (!img.src) img.src = `/api/cameras/${camId}/mjpeg?t=${Date.now()}`;
-    } else {
+    const cam = (state.cameras || []).find(c => c.id === camId);
+    const on = gridState.on[camId] && cam && cam.state === "running";
+    if (on && !img.src) {
+      img.src = `/api/cameras/${camId}/mjpeg?t=${Date.now()}`;
+    } else if (!on) {
       img.removeAttribute("src");
     }
   });
