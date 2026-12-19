@@ -701,10 +701,29 @@ run "chmod 0750 '$DATA'"   # Aufnahmen + Creds: nicht world-readable
 # Code kopieren (Rein: nur app/ — dieselbe Trennung wie der Dockerfile).
 run "cp -r '$SCRIPT_DIR/app/camera' '$SCRIPT_DIR/app/web' '$PREFIX/app/'"
 # venv + dependencies (gepinnt, identisch zum Dockerfile).
-run "python3 -m venv '$PREFIX/venv'"
-run "'$PREFIX/venv/bin/pip' install --no-cache-dir --upgrade pip"
-run "'$PREFIX/venv/bin/pip' install --no-cache-dir -r '$SCRIPT_DIR/standalone/requirements.txt'"
-[ $DRY_RUN -eq 0 ] && touch "$PREFIX/installed"
+# 19.12. (Mikes VM-Test, 203/EXEC): venv/pip FEHLER wurden vorher
+# übergangen (run() ist eval ohne Fehler-Abfang, kein set -e) — der
+# Service wurde dann mit NICHT-vorhandenem venv/bin/python angelegt →
+# systemd startete mit 203/EXEC. Jetzt: venv-Erstellung + pip werden
+# VERIFIZIERT, und der Service-Block unten prüft das venv vorab.
+if [ $DRY_RUN -eq 0 ]; then
+  if ! python3 -m venv "$PREFIX/venv"; then
+    fail "venv-Erstellung fehlgeschlagen ($PREFIX/venv).\n  → python3-venv fehlt vielleicht: sudo apt install python3.X-venv (X = deine Python-Version, z. B. 3.10)\n  → oder: python3 -m venv --help zeigt, ob das venv-Modul da ist."
+  fi
+  if ! "$PREFIX/venv/bin/pip" install --no-cache-dir --upgrade pip; then
+    fail "pip-Upgrade in der venv fehlgeschlagen."
+  fi
+  if ! "$PREFIX/venv/bin/pip" install --no-cache-dir -r "$SCRIPT_DIR/standalone/requirements.txt"; then
+    fail "requirements-Installation in der venv fehlgeschlagen."
+  fi
+  # Hier ist das venv wirklich COMPLETE — erst jetzt als installiert markieren.
+  touch "$PREFIX/installed"
+else
+  run "python3 -m venv '$PREFIX/venv'"
+  run "'$PREFIX/venv/bin/pip' install --no-cache-dir --upgrade pip"
+  run "'$PREFIX/venv/bin/pip' install --no-cache-dir -r '$SCRIPT_DIR/standalone/requirements.txt'"
+  [ $DRY_RUN -eq 0 ] && touch "$PREFIX/installed"
+fi
 
 # KI-Modell: nativ liest die App BASE_DIR.parent/models, und BASE_DIR ist
 # $PREFIX/app/web (dort liegt app.py) → models-Dir ist $PREFIX/app/models.
@@ -766,6 +785,13 @@ fi
 # ---------------------------------------------------------------- 5. systemd
 UNIT=/etc/systemd/system/schorchisdvr.service
 if [ $DRY_RUN -eq 0 ]; then
+  # 19.12. (Mikes VM-Test, 203/EXEC): Der Service darf NUR angelegt werden,
+  # wenn das venv + der Python-Binary wirklich existieren. Vorher wurde der
+  # Service blind angelegt — fehlte das venv (übersehener Fehler), startete
+  # systemd mit 203/EXEC in eine Endlosschleife (auto-restart).
+  if [ ! -x "$PREFIX/venv/bin/python" ]; then
+    fail "venv/bin/python fehlt ($PREFIX/venv) — Service würde mit 203/EXEC starten.\n  → venv-Erstellung ist oben fehlgeschlagen (siehe Fehlermeldung).\n  → Nachholen: sudo python3 -m venv $PREFIX/venv && sudo $PREFIX/venv/bin/pip install -r $SCRIPT_DIR/standalone/requirements.txt\n  → Dann install.sh erneut ausführen."
+  fi
   cat > "$UNIT" <<EOF
 # SchorschisDVR — nativer Service (install.sh)
 [Unit]
