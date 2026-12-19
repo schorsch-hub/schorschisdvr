@@ -3829,10 +3829,10 @@ async function histLoad() {
       const row = document.createElement("div");
       row.className = `hist-item hist-${ev.kind}`;
       const bild = ev.image_url
-        ? `<img loading="lazy" src="${ev.image_url}" alt="${ev.kind}">`
+        ? `<img loading="lazy" src="${escapeHtml(ev.image_url)}" alt="${escapeHtml(ev.kind)}">`
         : "";
       const clip = ev.video_url
-        ? `<a href="${ev.video_url}" download>🎬 Clip</a>` : "";
+        ? `<a href="${escapeHtml(ev.video_url)}" download>🎬 Clip</a>` : "";
       const infos = [ev.inference_ms ? `${ev.inference_ms} ms` : ""].filter(Boolean).join(" · ");
       // Tag-Option (falls neu) — Wert = "TT.MM" (UI-Format), analog Filter
       const dayVal = ev.time.slice(0, 2) + "." + ev.time.slice(3, 5);

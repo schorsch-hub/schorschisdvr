@@ -15,6 +15,7 @@ from dataclasses import asdict
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Dict, List, Optional
+from urllib.parse import quote
 
 import cv2
 import numpy as np
@@ -804,6 +805,15 @@ async def add_camera(payload: dict):
     rtsp_url = str(payload.get("rtsp_url", "")).strip()
     if not cam_id or not rtsp_url:
         raise HTTPException(400, "id und rtsp_url sind Pflicht")
+    # 19.12. (Security-Review): cam_id landet in Dateisystem-Pfaden
+    # (recordings/zones/motion/events, weekly-Timelapse, /tmp) — ohne
+    # Zeichen-Check wäre "../evil" ein Path-Traversal AUSSERHALB des
+    # Data-Roots. proxy_path()/creds_store/zones sanitizen bereits —
+    # hier an der Quelle hart ablehnen (konsistent zu denselben
+    # erlaubten Zeichen: A-Z a-z 0-9 _ . -).
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", cam_id):
+        raise HTTPException(
+            400, "id enthält ungültige Zeichen (erlaubt: A-Z a-z 0-9 _ . -)")
     if not rtsp_url.startswith(("rtsp://", "rtsps://", "rtmp://")):
         raise HTTPException(400, "URL muss mit rtsp://, rtsps:// oder rtmp:// beginnen")
     # Pro-Kamera-Credentials (16.11.): wenn User+Passwort mitkommen, in
@@ -1790,9 +1800,14 @@ async def events_history(cam_id: Optional[str] = None,
                     "kind": "snapshot" if is_snap else "motion",
                     "label": "📷 Snapshot" if is_snap else "Motion",
                     "image": jpg.name,
+                    # 19.12. (Security-Review): cam.name als Query-Wert
+                    # URL-encodieren — der Client schießt image_url in ein
+                    # src-Attribut; ein " im Namen wäre sonst ein
+                    # Attribut-Break (XSS). quote(safe="") deckt alle
+                    # Sonderzeichen ab.
                     "image_url": (
-                        f"/api/motion/events/snapshots/{jpg.name}"
-                        f"?cam_id={cam.name}"),
+                        f"/api/motion/events/snapshots/{quote(jpg.name, safe='')}"
+                        f"?cam_id={quote(cam.name, safe='')}")
                 })
 
     # --- Quelle 2: Alarm-Events (Platte) ---
@@ -1811,16 +1826,22 @@ async def events_history(cam_id: Optional[str] = None,
             "event_id": ev.get("event_id"),
             "merged": bool(ev.get("merged")),
             "video_url": (
-                f"/api/record/events/{ev.get('cam_id')}/"
-                f"{ev.get('event_id')}/event_full.mp4"
+                f"/api/record/events/{quote(str(ev.get('cam_id')), safe='')}"
+                f"/{quote(str(ev.get('event_id')), safe='')}"
+                f"/event_full.mp4"
                 if ev.get("merged") else None),
         }
-        # Vorschaubild: aus event_full.mp4 erzeugen (einmalig, danach Cache)
-        thumb = _alarm_thumb(ev.get("cam_id", ""), ev.get("event_id", ""))
+        # Vorschaubild: aus event_full.mp4 erzeugen (einmalig, danach Cache).
+        # 19.12. (Security-Review/Performance): _alarm_thumb kann ffmpeg
+        # mit timeout=30 synchron laufen — im Event-Loopwould das jeden
+        # Parallelsel-request bis zu 30 s blockieren. to_thread schiebt
+        # es in den Thread-Pool.
+        thumb = await asyncio.to_thread(
+            _alarm_thumb, ev.get("cam_id", ""), ev.get("event_id", ""))
         if thumb:
             eintrag["image_url"] = (
-                f"/api/record/events/{ev.get('cam_id')}/"
-                f"{ev.get('event_id')}/{thumb}")
+                f"/api/record/events/{quote(str(ev.get('cam_id')), safe='')}"
+                f"/{quote(str(ev.get('event_id')), safe='')}/{thumb}")
         eintraege.append(eintrag)
 
     # --- Quelle 3: KI-Events (Speicher) ---
@@ -2880,6 +2901,13 @@ def _apply_imported(pkg: dict) -> dict:
     for c in cams:
         if not isinstance(c, dict) or not c.get("id") or not c.get("rtsp_url"):
             raise ValueError(f"Kamera-Eintrag ungültig: {c!r}")
+        # 19.12. (Security-Review): dieselbe cam_id-Härtung wie bei
+        # add_camera — ein Import-Paket darf keine Traversal-IDs
+        # ("../evil") einschmuggeln, die record/weekly/motion-Pfade
+        # aus dem Data-Root+lenken.
+        cid = str(c.get("id", ""))
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", cid):
+            raise ValueError(f"Ungültige Kamera-id im Paket: {cid!r}")
 
     # VOR-VALIDIERUNG (7.12., evil.json-Test-Fund): das gesamte Paket muss
     # vor dem ALLERERSTEN Schreiben geprüft sein — sonst kann ein abgelehnter
