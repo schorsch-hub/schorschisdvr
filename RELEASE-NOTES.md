@@ -1,8 +1,37 @@
 # SchorschisDVR — Release-Notes
 
-**Stand:** 17. Dezember 2026
+**Stand:** 19. Dezember 2026
 **Status:** Produktiv im Einsatz (Homelab + Garten-PC, Docker, Host-Netz)
 **Ursprung:** Funktionaler Nachbau von [AgentDVR](https://github.com/ispysoftware/agentdvr) mit eigener Vertiefung
+
+---
+
+## Version 1.1 (19.12.2026) — go2rtc-Quell-Adapter
+
+### Neu (`06d11ff`, deployed auf beiden Boxen)
+
+| Bereich | Was dazukam |
+|---|---|
+| **Quell-Adapter** | **go2rtc v1.11.0** als schlafender Adapter **neben** MediaMTX (bewusst kein Ersatz). Liest Camera-Quellen, die der MediaMTX-Stack nicht kann: WebRTC/WHEP, USB/V4L2, HTTP-JPEG, RTMP, Datei-Input und ~20 private Protokolle (Tapo/Tuya/Xiaomi/Ring/Wyze … via go2rtc-Brücken). Stellt alles als RTSP auf `:8556` bereit — die App hängt Quellen einfach ein. API loopback `:1984`. Quellen: `app/go2rtc.yml`. **Aktive Zustand = schlafend** (keine Quelle konfiguriert): die 6 produktiven Kameras liefern RTSP/ONVIF und brauchen go2rtc nicht. |
+| **Integration** | Analog MediaMTX: eigener Prozess + Watchdog in `testsrc.sh`, Binary per Bind-Mount (`<data>/go2rtc`, ~6 MB, SHA-256-geprüft, nicht im Image), Config im Image. `install.sh` liefert das Binary beim Fresh-Install mit (Dialog-Option, default ja; Docker- + Native-Zweig). Compose-Env `DVR_GO2RTC_API_PORT`/`DVR_GO2RTC_RTSP_PORT` (Defaults 1984/8556 — bewusst ≠ MediaMTX 8554). |
+| **Recherche** | A0-Feature-Recherchen als Doku: Frigate-Features (`docs/frigate-analyse.md`), Shinobi (`docs/shinobi-analyse.md`), Kamera-Protokolle-Diff (`docs/kamera-protokolle-analyse.md`) — Grundlage der go2rtc-Entscheidung. |
+
+### Stolpersteine (für künftige Adapter-Pflege)
+
+- **go2rtc-Config-Struktur ≠ MediaMTX:** `rtsp: {listen: ...}` statt
+  `rtspAddress:`; Keys wie `apiAddress`/`rtspAddress` werden ignoriert.
+- **go2rtc braucht das `-c`-Flag:** ohne `-c <datei>` (nur Positional-Arg)
+  parst go2rtc die Config NICHT und lauscht auf Defaults :8554/:8555 —
+  Konflikt mit MediaMTX im Host-Netz. Mit `-c` lauscht rtsp korrekt :8556.
+- **go2rtc hat keine `GO2RTC_*`-Env-Overrides** (anders als MediaMTX
+  `MTX_*`): Ports werden in der yml gesetzt.
+- **`webrtc: {listen: ""}` / `rtmp: {listen: ""}`** schalten die
+  Listener sauber ab (keine zusätzlichen ICE/UDP-Ports).
+- **A0-MCP:** `agent-zero.send_message` ist synchron und wartet auf die
+  komplette Antwort — ein MCP-Timeout heißt NICHT, dass der Task verloren
+  ist (asynchron weitergelaufen; Ergebnis-Datei lag danach in
+  `/a0/usr/workdir/`). mcporter muss aus dem Workspace laufen (Config
+  liegt dort).
 
 ---
 
@@ -129,11 +158,15 @@ RTSP-Kameras ──→ MediaMTX (Zentral-Proxy, 1 Session/Kamera)
 | `8554` | TCP | MediaMTX RTSP (Zentral-Proxy + Relays) |
 | `8890` | UDP | MediaMTX SRT (`srtpub`-Pfad, externes SRT-Publishing) |
 | `9997` | TCP | MediaMTX API (nur 127.0.0.1) |
+| `8556` | TCP | go2rtc RTSP-Output (Quell-Adapter, seit 19.12. — leere Quelle = kein Traffic) |
+| `1984` | TCP | go2rtc API (nur 127.0.0.1, seit 19.12.) |
 
-Nur diese vier Ports lauschen. Die ehemaligen Standard-Listener (RTMP 1935,
+Nur diese sechs Ports lauschen. Die ehemaligen Standard-Listener (RTMP 1935,
 HLS 8898, WebRTC 8889/8189) sind seit dem 15.12. in der `mediamtx.yml`
 komplett deaktiviert (`rtmp/hls/webrtc: false`) — sie wurden seit der
-HLS/WebRTC-Entfernung (12.12.) von der App nicht mehr genutzt.
+HLS/WebRTC-Entfernung (12.12.) von der App nicht mehr genutzt. go2rtc
+(19.12.) hält zusätzlich nur 8556/1984; seine eigenen WebRTC-Listener
+(:8555) sind in `app/go2rtc.yml` bewusst deaktiviert.
 
 ## Betrieb
 

@@ -15,14 +15,40 @@
 | **Deployment** | Standalone-Container (Host-Netz), `install.sh`/`uninstall.sh`, Docker oder native + systemd; **Mount-Probe + `--data`** für VM-Fälle (16.12., `42dca59`) |
 | **Zwei Boxen** | Homelab + Garten-PC, beide per SSH-Deploy-Key aktuell zu halten |
 | **Streaming** | MJPEG (einzige Ansichts-Methode) über den **Zentral-Proxy** (MediaMTX) — eine RTSP-Session pro Kamera, alle Consumer lesen lokal |
+| **Quell-Adapter** | **go2rtc (19.12., `06d11ff`)** — schlafender Adapter für Camera-Protokolle außerhalb RTSP/SRT/ONVIF (WebRTC/WHEP, USB/V4L2, HTTP-JPEG, RTMP, Datei, private Protokolle). Ports 8556 (RTSP-Output) + 1984 (API, loopback). Liest Quellen aus `app/go2rtc.yml`. **Kein Ersatz für MediaMTX** — aktive Kameras brauchen ihn nicht. |
 | **Kameras** | 5 registriert; ONVIF-Discovery, Token-Refresh, Idle-Freigabe, Probe-Substream-Fallback |
 | **KI** | YOLO11n (onnxruntime, CPU), Live-Overlay + Alarm-Aufnahmen; Event-Liste mit **Auslöser-Filter** (14.12.); Modell wird beim Install eingerichtet |
 | **Aufnahme/Timeline** | Rolling + Event-Recording, Slot-Timeline mit Clip-Navigation, Zeitraffer-Export (liest Rolling-Segmente), **Dauer-Snapshot** (11.12.) + **Wochen-Timelapse** (17.12., `25bd4b0`): automatisch 1 kompakter Clip pro Woche aus den Standbildern |
 | **Ton** | Echtzeit-Audio per WebSocket (s16le 48 kHz); **über den Zentral-Proxy** bei G711-Quellen, direkt bei AAC (Track-Check + No-Data-Fallback, 16.12., `2eabbc7`) |
 | **Historie** | Aggregierte Chronik (Motion-Snapshots, 📸 **Snapshots mit eigenem Badge** 16.12. `9a40bfa`, Alarm-Clips, KI-Events) + Vorschaubilder + Jump-to-Event |
-| **UI** | **Badges pro Kamera** im Menü (🛡/📺/📡/⏺/🧠/📸), Panels als Modals, Versions-Badge mit Auto-Reload |
+| **UI** | **Badges pro Kamera** im Menü (🛡/📺/📡/⏺/🧠/📸), Panels als Modals, Versions-Badge mit Auto-Reload; **Mehrkamera-Raster**: Kachel-Klick = Stream an/aus, nur erreichbare Kameras (18.12., `3485976`) |
 | **Steuerung** | PTZ (inkl. GLY/NAV-Sonderfälle), ONVIF-Imaging, Audio-WebSocket |
 | **Public-Repo** | `schorsch-hub/schorschisdvr` — saubere Historie, keine echten Geräte-Daten |
+
+### ✅ Erledigt 19.12.: go2rtc-Quell-Adapter + Feature-Recherche (A0) — `06d11ff`
+
+Mikes GO: „Können wir auch go2rtc einbauen?" → **Option B: schlafender
+Quell-Adapter NEBST MediaMTX** (nicht als Ersatz).
+
+- **Warum:** der MediaMTX-Stack deckt nur RTSP/SRT/ONVIF ab. go2rtc
+  (vom Frigate-Autor) liest fast jede Camera-Quelle (WebRTC/WHEP, USB,
+  HTTP-JPEG, RTMP, Datei, ~20 private Protokolle) und stellt sie als RTSP
+  bereit. Die 6 produktiven Kameras liefern alle RTSP/ONVIF → go2rtc
+  läuft bewusst schlafend, bis eine Sonder-Kamera dazukommt.
+- **Integration analog MediaMTX:** `app/go2rtc.yml` (api :1984, rtsp
+  :8556, webrtc/rtmp aus), `testsrc.sh` startet ihn + Watchdog, Dockerfile
+  COPY yml + Binary per Bind-Mount (`/data/go2rtc`, 6 MB), Compose-Env
+  `DVR_GO2RTC_API_PORT`/`DVR_GO2RTC_RTSP_PORT`, `install.sh` liefert das
+  Binary mit (SHA-geprüft, Dialog-Option default ja).
+- **Kritische Lektion:** go2rtc braucht das `-c`-FLAG für die Config —
+  ohne -c parst go2rtc die Datei NICHT und lauscht auf die Defaults
+  :8554/:8555 (Konflikt mit MediaMTX im Host-Netz). Mit -c lauscht rtsp
+  korrekt :8556 (verifiziert an beiden Boxen).
+- **Dazu (gleicher Auftrag, A0-Recherche):** AgentDVR-Vergleich,
+  **Frigate-Feature-Analyse** (`docs/frigate-analyse.md`),
+  **Shinobi-Analyse** (`docs/shinobi-analyse.md`) und der
+  **Kamera-Protokolle-Diff** (`docs/kamera-protokolle-analyse.md`) —
+  letzterer ist die Grundlage der go2rtc-Entscheidung.
 
 ### 🟡 Offene Ideen (nicht beauftragt, priorisiert)
 

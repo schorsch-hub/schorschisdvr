@@ -61,12 +61,18 @@ RTSP-Kamera ──→ MediaMTX-Pfad cam_<id>  (EINE Session pro Kamera)
                  ├──→ Motion-/YOLO-Analyse (OpenCV + onnxruntime)
                  │
                  └──→ Aufnahmen (.ts-Segmente, Stream-Copy, Buffer/Events)
+
+(Sonder-Kameras, optional, 19.12.)
+WebRTC/USB/RTMP/JPEG-Quelle ──→ go2rtc-Adapter ──→ rtsp://…:8556/<name>
+   (app/go2rtc.yml, streams:)                          └─→ MediaMTX/App
+   läuft schlafend, bis eine Quelle eingetragen wird
 ```
 
 - **Backend:** Python 3.12, FastAPI + Uvicorn, async
 - **Frontend:** einzelne HTML-SPA (Jinja2-Template) + Vanilla JS
 - **KI:** YOLO-ONNX-Modell (COCO 80), CPU-optimiert (ONNX Runtime), Framerate-Limitierung per ffmpeg-`fps`-Filter
 - **Container:** `python:3.12-slim` + ffmpeg; Code im Image, **Daten als Bind-Mounts** (überleben Rebuilds/Recreates)
+- **go2rtc (seit 19.12.):** schlafender **Quell-Adapter** für Kamera-Protokolle, die der MediaMTX-Stack nicht kann (WebRTC/WHEP, USB/V4L2, HTTP-JPEG, RTMP, Datei, private Protokolle — Details `docs/kamera-protokolle-analyse.md`). Eigener Prozess im Container (Ports 8556 RTSP-Output, 1984 API loopback), liest Quellen aus `app/go2rtc.yml`, stellt sie als RTSP bereit. **Kein Ersatz für MediaMTX** — die 6 produktiven Kameras liefern alle RTSP/ONVIF.
 - **API:** 80 REST-Endpunkte — vollständig dokumentiert in [`API.md`](API.md) (aus dem OpenAPI-Schema generiert)
 
 ## Installation
@@ -80,6 +86,8 @@ Alle optional, Defaults sind für normale Kameras richtig:
 | `DVR_PROXY` | Zentral-Proxy global an/aus (`on`/`off`). Aus = jede Kamera direkt, kein MediaMTX. |
 | `DVR_PROXY_CAM_TRANSPORT` | RTSP-Transport **pro Kamera** zur Kamera hin, z. B. `onvif_192_168_178_55=tcp`. Nötig, wenn MediaMTX mit `automatic` „unexpected interleaved frame“ meldet und der Pfad flattert. |
 | `DVR_PROXY_RELAY_CAMS` | Kameras (kommagetrennt), deren Quelle ein ffmpeg-Relay übernimmt, weil MediaMTX deren SDP ablehnt (z. B. `macrovideo59`). Das Relay kopiert nur das Video (kein Re-Encode) in `relay_cam_<id>`. |
+| `DVR_GO2RTC_API_PORT` | go2rtc-API-Port (Default `1984`, loopback). Nur relevant, wenn eine go2rtc-Quelle konfiguriert wird. |
+| `DVR_GO2RTC_RTSP_PORT` | go2rtc-RTSP-Output-Port (Default `8556`). Bewusst ≠ MediaMTX (8554), damit beide Koexistieren. |
 
 Beide pro-Kamera-Variablen stehen in `standalone/.env` und werden über
 `docker-compose.yml` in den Container gereicht.
@@ -205,10 +213,13 @@ app/
   camera/        # Kamera-Logik: RTSP, Motion, YOLO, Recording, Timeline,
                  #              Zonen, Storage, ONVIF (Scan/PTZ/Imaging/Token), Proxy, Creds
   web/           # FastAPI-App (app.py), SPA-Template, CSS
+  mediamtx.yml   # MediaMTX-Zentral-Proxy-Template (Ports per MTX_*-Env)
+  go2rtc.yml     # go2rtc-Quell-Adapter (19.12.): Streams für Sonder-Kameras
 standalone/
   Dockerfile     # Python 3.12 + ffmpeg, Pfade /app, /data
   docker-compose.yml
-  docker-entrypoint.sh   # MediaMTX + Uvicorn, App-Log teeing
+  docker-entrypoint.sh   # MediaMTX + go2rtc + Uvicorn, App-Log teeing
+  testsrc.sh             # startet MediaMTX/go2rtc + Test-Publisher + Watchdog
   prepare-data.sh        # Daten-Verzeichnis anlegen
   .env.example
   gen_api_docs.py        # API.md aus dem Live-OpenAPI-Schema erzeugen
