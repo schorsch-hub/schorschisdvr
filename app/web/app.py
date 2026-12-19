@@ -2282,6 +2282,85 @@ def _subnet_from_config() -> Optional[str]:
     return None
 
 
+def _subnets_from_interfaces() -> List[str]:
+    """Eigene /24-Subnetze der Box (19.12., Mikes VM-Test).
+
+    Warum: In einer frischen VM sind (noch) keine Kameras konfiguriert,
+    oder die RTSP-URLs zeigen auf ein anderes Netz als das der Box.
+    Die Auto-Ableitung aus _subnet_from_config() findet dann das falsche
+    (oder gar kein) Subnetz — der Scan läuft ins Leere. Deshalb zusätzlich
+    die SUBNETZE der eigenen Netzwerk-Interfaces ableiten (lokal verbundene
+    /24s). Das ist bei einer VM im echten LAN genau das, was gesucht wird.
+
+    Liefert die lokale /24 je echtem Interface (z. B. '192.168.178.0/24').
+    Docker-/Loopback-Bridges (172.17-31.x, 127.x) werden bewusst NICHT
+    berücksichtigt (dort läuft kein echtes Kamera-LAN).
+
+    Robust ohne Zusatz-Deps: `hostname -I` (alle IPv4 der Box), Fallback
+    `ip -4 -o addr show`. socket.getaddrinfo(gethostname()) ist hier
+    unzuverlässig (liefert auf Headless-Hosts oft nur 127.0.1.1).
+    """
+    ips: List[str] = []
+    # 1) hostname -I (zuverlässigste Quelle für ALLEIPv4 der Box):
+    try:
+        import subprocess
+        r = subprocess.run(["hostname", "-I"], capture_output=True,
+                           text=True, timeout=5)
+        if r.returncode == 0:
+            ips.extend(r.stdout.split())
+    except Exception:
+        pass
+    # 2) Fallback: ip -4 -o addr show:
+    if not ips:
+        try:
+            import subprocess
+            r = subprocess.run(["ip", "-4", "-o", "addr", "show"],
+                               capture_output=True, text=True, timeout=5)
+            if r.returncode == 0:
+                for line in r.stdout.splitlines():
+                    parts = line.split()
+                    # Format: <iface> inet <ip>/<prefix> <scope> ...
+                    if "inet" in parts:
+                        i = parts.index("inet")
+                        if i + 1 < len(parts):
+                            ips.append(parts[i + 1].split("/")[0])
+        except Exception:
+            pass
+    # Auf /24-Netze mappen, Docker-/Loopback-Bridges aussortieren:
+    out: List[str] = []
+    for ip in ips:
+        if ip.startswith(("127.", "172.17.", "172.18.", "172.19.",
+                          "172.2", "172.30.", "172.31.")):
+            continue
+        if ":" in ip:   # IPv6 raus
+            continue
+        try:
+            net = str(ipaddress.ip_network(f"{ip}/24", strict=False))
+        except ValueError:
+            continue
+        if net not in out:
+            out.append(net)
+    return out
+
+
+def _scan_subnets() -> List[str]:
+    """Zu scannende Subnetze: eigene Interface-/24s + Kamera-/24s.
+
+    Kombiniert beides (19.12., Mikes VM-Test): Die Interface-Subnetze
+    decken das echte LAN der Box ab (VM-Fall), die Kamera-Subnetze
+    decken ab, falls Kameras in einem ANDEREN Netz hängen als der Host.
+    Duplikate werden entfernt, Reihenfolge: erst Interfaces, dann Kameras.
+    """
+    subnets: List[str] = []
+    for s in _subnets_from_interfaces():
+        if s not in subnets:
+            subnets.append(s)
+    cfg = _subnet_from_config()
+    if cfg and cfg not in subnets:
+        subnets.append(cfg)
+    return subnets
+
+
 # Scan-Zustand (9.11.): ein Scan dauert bis ~90s — als Hintergrund-Job,
 # nicht als blockierender Request. Sonst hängt der Browser und das Panel
 # zeigt nichts (gleiche Lektion wie beim MJPEG-Fan-out).
@@ -2499,15 +2578,24 @@ async def onvif_scan(payload: Optional[dict] = None):
 
     subnet = (payload.get("subnet") or "").strip() or None
     if not subnet:
-        subnet = _subnet_from_config()
-    if not subnet:
-        raise HTTPException(
-            400, "subnet fehlt (nicht aus Kamera-Config ableitbar) — "
-                 "bitte angeben, z. B. 10.0.0.0/24")
-    try:
-        ipaddress.ip_network(subnet, strict=False)
-    except ValueError as e:
-        raise HTTPException(400, f"ungültiges Subnetz: {e}")
+        # 19.12. (Mikes VM-Test): Ohne explizites Subnetz werden ALLE
+        # auto-ermittelten Subnetze gescannt (eigene Interface-/24s der Box
+        # + Kamera-/24s). Vorher schaute nur _subnet_from_config() — in einer
+        # frischen VM (keine/andere Kameras) fand das kein/kein brauchbares
+        # Subnetz und der Scan lief ins Leere. Jetzt: Interface-Subnetze
+        # zuerst (das echte LAN der Box), dann Kamera-Subnetze (falls die
+        # Kameras in einem anderen Netz hängen). Ergebnis wird gemergt.
+        subnets = _scan_subnets()
+        if not subnets:
+            raise HTTPException(
+                400, "subnet fehlt (auch nicht aus Interfaces/Kamera-Config"
+                     " ableitbar) — bitte angeben, z. B. 10.0.0.0/24")
+    else:
+        try:
+            ipaddress.ip_network(subnet, strict=False)
+        except ValueError as e:
+            raise HTTPException(400, f"ungültiges Subnetz: {e}")
+        subnets = [subnet]
 
     # Ports (17.11., Mikes Wunsch): eigene Portliste für den Port-Scan.
     # Akzeptiert einzelne Ports und Bereiche ("2000,8080-8085,8899") —
@@ -2546,30 +2634,43 @@ async def onvif_scan(payload: Optional[dict] = None):
 
     from camera.onvif_scan import scan_sync
     _onvif_scan_state.update({
-        "running": True, "subnet": subnet, "found": 0, "devices": [],
+        "running": True, "subnet": ",".join(subnets), "found": 0, "devices": [],
         "error": None, "started_at": time.time()})
 
     async def _job():
         try:
-            # scan_sync hat eigenen Thread — to_thread hält den Event-Loop
-            # frei (MJPEG-Relay, Web-UI laufen weiter).
-            devs = await asyncio.to_thread(
-                scan_sync,
-                subnet=subnet,
-                multicast=bool(payload.get("multicast", True)),
-                user=payload.get("user") or None,
-                passwd=payload.get("password") or None,
-                ports=ports,
-            )
+            # 19.12.: MEHERE Subnetze nacheinander scannen + mergen
+            # (scan_sync hat eigenen Thread — to_thread hält den Event-Loop
+            # frei). Geräte werden über die IP dedupliziert.
+            all_devs: List[dict] = []
+            seen_ips: set = set()
+            for sn in subnets:
+                try:
+                    devs = await asyncio.to_thread(
+                        scan_sync,
+                        subnet=sn,
+                        multicast=bool(payload.get("multicast", True)),
+                        user=payload.get("user") or None,
+                        passwd=payload.get("password") or None,
+                        ports=ports,
+                    )
+                except Exception as exc:
+                    logger.warning("ONVIF-Scan %s fehlgeschlagen: %s", sn, exc)
+                    continue
+                for d in devs:
+                    ip = d.get("ip")
+                    if ip and ip not in seen_ips:
+                        seen_ips.add(ip)
+                        all_devs.append(d)
             _onvif_scan_state.update({
-                "found": len(devs), "devices": devs, "running": False})
+                "found": len(all_devs), "devices": all_devs, "running": False})
         except Exception as exc:
             logger.warning("ONVIF-Scan fehlgeschlagen: %s", exc)
             _onvif_scan_state.update({
                 "running": False, "error": str(exc)[:200]})
 
     asyncio.create_task(_job())
-    return {"ok": True, "status": "started", "subnet": subnet}
+    return {"ok": True, "status": "started", "subnet": ",".join(subnets)}
 
 
 @app.get("/api/onvif/scan/status")
