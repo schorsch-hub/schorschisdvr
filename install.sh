@@ -311,7 +311,17 @@ setup_ki_model() {
   #    ebenfalls ein Wheel — kein Build-Pfad.
   echo "  KI-Modell: konvertiere Opset 22 → 21 (einmalig) …"
   local venv="$models_dir/.kiconv-venv"
-  if ! python3 -m venv "$venv" 2>/dev/null; then
+  # 19.12. (Mikes VM-Test): Ein ABGEBROCHENER früherer Lauf (z. B. wegen
+  # dpkg-Lock) kann einen HALBEN venv-Rest hinterlassen, dessen python3
+  # nicht mehr funktioniert. `python3 -m venv` auf einen bestehenden
+  # (kaputten) Ordner schlägt dann fehl — und der eigentliche Fehler
+  # wurde mit 2>/dev/null verschluckt. Deshalb: erst RESTEN bereinigen,
+  # dann creations-Fehler sichtbar machen (nicht mehr verschlucken).
+  if [ -d "$venv" ]; then
+    echo "  KI-Modell: found existing .kiconv-venv — cleaning up (possibly stale from aborted run) …"
+    rm -rf "$venv"
+  fi
+  if ! python3 -m venv "$venv"; then
     rm -rf "$venv" 2>/dev/null
     echo "  ${C_WARN}KI-Modell: python3-venv-Modul nicht nutzbar — KI bleibt aus.${C_OFF}"
     echo "  ${C_WARN}  (eigentlich von ensure_packages gesichert; falls doch leer: apt install python3-venv)${C_OFF}"
