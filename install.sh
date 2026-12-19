@@ -205,9 +205,21 @@ ensure_packages() {
   # Paketmanager bestimmen + Pakete installieren.
   if command -v apt-get >/dev/null 2>&1; then
     export DEBIAN_FRONTEND=noninteractive
+    # 19.12. (Mikes VM-Test, Ubuntu 22.04): Das pauschale `python3-venv`
+    # ist auf neueren Ubuntu-Releases nur ein Meta-Paket; die
+    # versionsspezifische venv-Unterstützung liegt in `python3.X-venv`
+    # (z. B. python3.10-venv). Ohne das richtige Paket fehlt das venv-
+    # Modul trotz installiertem python3-venv. Deshalb: zuerst die
+    # versionsspezifische Variante ermitteln und mitinstallieren, dann
+    # das generische als Fallback.
+    local pyver pyvenv_pkg
+    pyver=$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null)
+    pyvenv_pkg="python${pyver}-venv"
     apt-get update -qq || echo "  ${C_WARN}apt-get update fehlgeschlagen — versuche Installation trotzdem.${C_OFF}"
-    apt-get install -y -qq ffmpeg python3-venv \
-      || fail "ffmpeg/python3-venv Installation fehlgeschlagen (apt). Manuell: apt install ffmpeg python3-venv"
+    # versionsspezifisch vs. generisch — beide versuchen, einer trifft's:
+    apt-get install -y -qq ffmpeg "$pyvenv_pkg" 2>/dev/null \
+      || apt-get install -y -qq ffmpeg python3-venv \
+      || fail "ffmpeg/venv-Modul Installation fehlgeschlagen (apt). Manuell: apt install ffmpeg python${pyver}-venv (oder python3-venv)"
   elif command -v dnf >/dev/null 2>&1; then
     dnf install -y -q ffmpeg python3-venv \
       || fail "ffmpeg/python3-venv Installation fehlgeschlagen (dnf). Manuell: dnf install ffmpeg python3-venv"
