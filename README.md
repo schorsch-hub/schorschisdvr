@@ -231,6 +231,20 @@ RELEASE-NOTES.md # Versionsstände und Änderungen
 
 ## Datensicherheit & Design-Notizen
 
+- **Auth-Modell (bewusst, 19.12.):** Die App selbst hat **kein** Login/Token —
+  die Absicherung kommt von außen: Homelab- und Garten-LAN laufen über
+  **Pangolin** (Reverse-Proxy-Suite mit SSO) vor den DVR-Port. Nur wer bei
+  Pangolin authentifiziert ist, erreicht 8091. Die App lauscht deshalb
+  absichtlich ungesichert auf 0.0.0.0:8091. **Wichtig für den Betrieb:**
+  Wer die Box irgendwann ohne Pangolin exponiert (direkter Portforward,
+  anderes LAN), muss erst eine App-eigene Auth nachrüsten — sonst steht
+  die API offen (siehe Security-Review 19.12.).
+- **Input-Härtung (19.12., `627bedf`):** `cam_id` wird an allen
+  Einschleus-Stellen (Anlegen + Config-Import) gegen `^[A-Za-z0-9_.-]{1,64}$`
+  validiert — Pfad-Traversals wie `../evil` werden abgewiesen. Chronik-URLs
+  (`image_url`/`video_url`) werden serverseitig URL-encodiert + im Template
+  escaped (XSS-Schutz). Alarm-Thumbs laufen in einem Thread (kein
+  Event-Loop-Freeze).
 - **Credentials** liegen in `<data>/creds/<cam_id>.env` (`USER=`/`PW=`, `chmod 600`) — nie im Git-Repo, nie im Log (nur der Dateiname + User). *Ausnahme (dokumentiert):* zwei Kameras (`.59`, Tapo `.66`) nutzen weiterhin inline-URL-Credentials in der config.json — funktional, aber Klartext; der Zielpfad ist die `cred_file` wie bei den anderen (siehe ROADMAP).
 - **Config-Export/Backup:** der vollständige Export enthält alle Credentials — er gehört wie ein Schlüsselbund behandelt. Für das Weitergeben (Debugging, Tickets) gibt es den **redigierten Export** (`?scrub=true`): Passwörter/Token werden ersetzt, Credential-Dateien weggelassen; Restore lehnt ein solches Paket ab.
 - **Token-basierte Stream-URIs** (z. B. GLY/NAV) werden vor jedem ffmpeg-Start per ONVIF `GetStreamUri` erneuert.

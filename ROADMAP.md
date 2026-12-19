@@ -50,6 +50,20 @@ Quell-Adapter NEBST MediaMTX** (nicht als Ersatz).
   **Kamera-Protokolle-Diff** (`docs/kamera-protokolle-analyse.md`) —
   letzterer ist die Grundlage der go2rtc-Entscheidung.
 
+### 🔒 Security-Entscheidung 19.12.: Auth kommt von aussen (Pangolin) — kein App-Login
+
+Mikes Aussage: Homelab- und Garten-LAN sind über **Pangolin** (Reverse-
+Proxy-Suite mit SSO) abgesichert. Damit ist die Auth-Frage aus dem
+Security-Review (19.12.) geklärt: Die App hat **bewusst kein eigenes
+Login** —wer unautorisiert ist, erreicht den Port gar nicht (Pangolin
+TTY-Terminates vor 8091). Dokumentation + harte Merkschrift in README
+("Abschnitt Datensicherheit"). **Kann sich ändern, wenn:** die Box je
+ohne Pangolin exponiert wird (direkter Portforward/anderes LAN) → dann
+zuerst App-eigene Auth nachrüsten.
+
+Bereits umgesetzt aus demselben Review (`627bedf`): cam_id-Validierung
+(Traversal), URL-Encoding + escapeHtml (XSS), to_thread für Alarm-Thumbs.
+
 ### 🟡 Offene Ideen (nicht beauftragt, priorisiert)
 
 1. **Benachrichtigungen bei Alarm** (Telegram/Push/Webhook) — `on_event`-Callback existiert, Verdrahtung fehlt. *A0-Ranking 6.12.: höchste Priorität.*
