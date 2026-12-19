@@ -167,6 +167,67 @@ fail() { echo "FEHLER: $*" >&2; exit 1; }
 run()  { if [ $DRY_RUN -eq 1 ]; then echo "  [dry-run] $*"; else eval "$@"; fi; }
 DRYRUN_PREFIX() { if [ $DRY_RUN -eq 1 ]; then echo "[dry-run] "; fi; }
 
+# ------------------------------------------------------- System-Pakete
+# 19.12. (Mikes VM-Test): Das nativ-Setup braucht ffmpeg/ffprobe UND
+# python3-venv. Bisher brach das Script nur mit "apt install ..." ab,
+# wenn eins fehlte — Mike musste es per Hand nachinstallieren. Jetzt:
+# Fehlende Pakete werden selbst installiert (sofern ein bekannter
+# Paketmanager da ist). Nur was fehlt, wird installiert; Vorhandenes
+# wird nicht angefasst. Installiert wird via apt (Debian/Ubuntu —
+# Hauptpfad) oder dnf/pacman/zypper (Defensiv für andere Distros).
+#
+# Pakete:
+#   ffmpeg     → liefert ffmpeg + ffprobe (Pipeline-Kern)
+#   python3-venv → liefert das venv-Modul (App-venv + KI-Opset-Konvertierung)
+#
+# Usage: ensure_packages   (ruft bei Bedarf apt-get/dnf/pacman/zypper auf)
+ensure_packages() {
+  # Was fehlt? (command -v für die Binaries; venv-Modul separat prüfen)
+  local need_ffmpeg=0 need_venv=0
+  command -v ffmpeg  >/dev/null 2>&1 || need_ffmpeg=1
+  command -v ffprobe >/dev/null 2>&1 || need_ffmpeg=1
+  # python3-venv: das Modul kann fehlen, auch wenn python3 da ist.
+  python3 -c 'import venv' >/dev/null 2>&1 || need_venv=1
+
+  if [ "$need_ffmpeg" = "0" ] && [ "$need_venv" = "0" ]; then
+    echo "  System-Pakete: ffmpeg + python3-venv vorhanden ✓"
+    return 0
+  fi
+
+  [ "$need_ffmpeg" = "1" ] && echo "  System-Pakete: ffmpeg/ffprobe FEHLT — wird installiert …"
+  [ "$need_venv"   = "1" ] && echo "  System-Pakete: python3-venv FEHLT — wird installiert …"
+
+  if [ $DRY_RUN -eq 1 ]; then
+    echo "  [dry-run] würde ffmpeg/python3-venv installieren (apt/dnf/pacman/zypper)"
+    return 0
+  fi
+
+  # Paketmanager bestimmen + Pakete installieren.
+  if command -v apt-get >/dev/null 2>&1; then
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update -qq || echo "  ${C_WARN}apt-get update fehlgeschlagen — versuche Installation trotzdem.${C_OFF}"
+    apt-get install -y -qq ffmpeg python3-venv \
+      || fail "ffmpeg/python3-venv Installation fehlgeschlagen (apt). Manuell: apt install ffmpeg python3-venv"
+  elif command -v dnf >/dev/null 2>&1; then
+    dnf install -y -q ffmpeg python3-venv \
+      || fail "ffmpeg/python3-venv Installation fehlgeschlagen (dnf). Manuell: dnf install ffmpeg python3-venv"
+  elif command -v pacman >/dev/null 2>&1; then
+    pacman -Sy --noconfirm --needed ffmpeg python \
+      || fail "ffmpeg/python Installation fehlgeschlagen (pacman). Manuell: pacman -S ffmpeg python"
+  elif command -v zypper >/dev/null 2>&1; then
+    zypper --non-interactive install ffmpeg python3-venv \
+      || fail "ffmpeg/python3-venv Installation fehlgeschlagen (zypper). Manuell: zypper install ffmpeg python3-venv"
+  else
+    fail "Kein bekannter Paketmanager (apt/dnf/pacman/zypper) — ffmpeg + python3-venv manuell installieren."
+  fi
+
+  # Verifikation: jetzt wirklich da?
+  command -v ffmpeg  >/dev/null 2>&1 || fail "ffmpeg immer noch nicht nach Installation gefunden."
+  command -v ffprobe >/dev/null 2>&1 || fail "ffprobe immer noch nicht nach Installation gefunden."
+  python3 -c 'import venv' >/dev/null 2>&1 || fail "python3-venv-Modul immer noch nicht verfügbar."
+  echo "  System-Pakete: installiert + verifiziert ✓"
+}
+
 # ---------------------------------------------------------------- KI-Modell
 # YOLO11n als ONNX in die models-Dir der Installation bringen. Die App lädt
 # IMMER models/yolo11n_opset21.onnx (YoloManager.model_path) — fehlt die
@@ -252,7 +313,8 @@ setup_ki_model() {
   local venv="$models_dir/.kiconv-venv"
   if ! python3 -m venv "$venv" 2>/dev/null; then
     rm -rf "$venv" 2>/dev/null
-    echo "  ${C_WARN}KI-Modell: python3-venv fehlt (apt install python3-venv) — KI bleibt aus.${C_OFF}"
+    echo "  ${C_WARN}KI-Modell: python3-venv-Modul nicht nutzbar — KI bleibt aus.${C_OFF}"
+    echo "  ${C_WARN}  (eigentlich von ensure_packages gesichert; falls doch leer: apt install python3-venv)${C_OFF}"
     return 0
   fi
   if ! "$venv/bin/pip" install --quiet --no-cache-dir --only-binary :all: 'onnx>=1.16,<2'; then
@@ -589,13 +651,17 @@ echo ""
 [ "$(id -u)" = "0" ] || fail "als root ausführen (sudo ./install.sh)"
 
 command -v python3 >/dev/null 2>&1 || fail "python3 fehlt (apt install python3 python3-venv)"
-command -v ffmpeg  >/dev/null 2>&1 || fail "ffmpeg fehlt (apt install ffmpeg) — Pipeline braucht ihn"
-command -v ffprobe >/dev/null 2>&1 || fail "ffprobe fehlt (Paket ffmpeg)"
+
+# 19.12. (Mikes VM-Test): Fehlende System-Pakete (ffmpeg/ffprobe,
+# python3-venv) werden jetzt SELBST installiert statt nur mit
+# "apt install …" abzubrechen. ensure_packages() installiert nur, was
+# fehlt, und verifiziert danach, dass alles da ist.
+ensure_packages
 
 PYVER=$(python3 -c 'import sys; print("%d.%d" % (sys.version_info[0], sys.version_info[1]))')
 python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3,10) else 1)' \
   || fail "Python $PYVER zu alt — minimum 3.10 (empfohlen: 3.12)"
-echo "  python3: $PYVER ✓   ffmpeg/ffprobe ✓"
+echo "  python3: $PYVER ✓   ffmpeg/ffprobe ✓   python3-venv ✓"
 
 # Port frei?
 if (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; then
