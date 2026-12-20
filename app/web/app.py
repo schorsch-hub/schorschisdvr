@@ -1479,7 +1479,16 @@ async def motion_events(cam_id: Optional[str] = None, limit: int = 50):
 
 
 @app.get("/api/motion/events/snapshots/{image}")
-async def motion_snapshot(image: str, cam_id: Optional[str] = None):
+async def motion_snapshot(image: str, cam_id: Optional[str] = None,
+                          annotate: bool = False):
+    """Motion-Snapshot ausliefern.
+
+    21.12. (Frigate-Muster, Mikes GO): Standard ist der CLEAN Snapshot
+    (unannotiert — der Store behält Originalbilder). Mit ?annotate=1 wird
+    die BBox aus den Event-Metadaten on demand über das Bild gerendert
+    (rotes Rectangle + Zeitstempel) — für die UI-Ansicht, ohne den Store
+    zu verunreinigen.
+    """
     safe_name = Path(image).name
     path = None
     if cam_id:
@@ -1494,7 +1503,60 @@ async def motion_snapshot(image: str, cam_id: Optional[str] = None):
             path = motion.motion_dir / safe_name
     if not path or not path.exists():
         raise HTTPException(404, "Snapshot nicht gefunden")
-    return FileResponse(path, media_type="image/jpeg")
+
+    if not annotate:
+        return FileResponse(path, media_type="image/jpeg")
+
+    # --- on-demand Annotation (Frigate-Muster) -------------------------
+    # BBox aus dem zugehörigen Motion-Event holen (timestamp im Namen:
+    # <cam>_<YYYYMMDD>_<HHMMSS>_<epoch>.jpg). Fällt das Event nicht ein,
+    # bleibt das Bild unannotiert (sauberer Fallback statt Fehler).
+    import cv2
+    import numpy as np
+    frame = cv2.imdecode(np.fromfile(str(path), dtype=np.uint8), cv2.IMREAD_COLOR)
+    if frame is None:
+        return FileResponse(path, media_type="image/jpeg")
+    bbox = _motion_event_bbox_for_snapshot(path)
+    if bbox:
+        x, y, w, h = bbox
+        cv2.rectangle(frame, (x, y), (x + w, y + h), (0, 0, 255), 3)
+    # Zeitstempel unten-links (dezent, wie Frigate)
+    ts_txt = time.strftime("%d.%m.%Y %H:%M:%S", time.localtime(path.stat().st_mtime))
+    cv2.putText(frame, ts_txt, (10, frame.shape[0] - 12),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1, cv2.LINE_AA)
+    ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 88])
+    if not ok:
+        return FileResponse(path, media_type="image/jpeg")
+    from fastapi.responses import Response
+    return Response(content=buf.tobytes(), media_type="image/jpeg",
+                    headers={"Cache-Control": "no-store"})
+
+
+def _motion_event_bbox_for_snapshot(path: Path) -> Optional[tuple]:
+    """BBox (x,y,w,h) des Motion-Events, dessen Snapshot `path` ist.
+
+    Der Snapshot-Name endet auf _<epoch>.jpg; das Event trägt denselben
+    epoch in ts. Wir durchsuchen die letzten Events der Kamera und wählen
+    das mit dem nächstgelegenen ts (Toleranz 2 s).
+    """
+    try:
+        stem = path.stem
+        epoch = float(stem.rsplit("_", 1)[-1])
+    except (ValueError, IndexError):
+        return None
+    cam_id = path.parent.name
+    best = None
+    best_dt = 2.0
+    for ev in motion.recent_events(cam_id=cam_id, limit=200):
+        dt = abs(float(ev.get("ts", 0)) - epoch)
+        if dt < best_dt:
+            best_dt = dt
+            best = ev
+    if best and best.get("bbox"):
+        b = best["bbox"]
+        if isinstance(b, (list, tuple)) and len(b) == 4:
+            return tuple(int(v) for v in b)
+    return None
 
 
 # ------------------------------------------------------------------ Baustein 3
@@ -1807,7 +1869,7 @@ async def events_history(cam_id: Optional[str] = None,
                     # Sonderzeichen ab.
                     "image_url": (
                         f"/api/motion/events/snapshots/{quote(jpg.name, safe='')}"
-                        f"?cam_id={quote(cam.name, safe='')}")
+                        f"?cam_id={quote(cam.name, safe='')}&annotate=1")
                 })
 
     # --- Quelle 2: Alarm-Events (Platte) ---

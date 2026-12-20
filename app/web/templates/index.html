@@ -111,8 +111,12 @@
         <select id="camdlg-view-width" title="Auflösung des Live-View (MJPEG). Kleiner = weniger CPU und Bandbreite."></select>
         <input id="camdlg-view-fps" type="number" min="1" max="60" step="1" placeholder="fps (leer = voll)" style="width:110px" title="Frames pro Sekunde im Live-View. Leer = volle Quell-Framerate.">
         <button id="camdlg-view-apply" type="button">Übernehmen</button>
+        <!-- 21.12. (Shinobi-Idee, Mikes GO): Sparmodus = Schnell-Preset
+             640px/8fps für schwache Verbindungen (z. B. mobiler Garten-PC).
+             Setzt nur die Felder — Speichern wie üblich über Übernehmen. -->
+        <button id="camdlg-view-spar" type="button" title="Sparmodus: 640px / 8 fps — für schmale Verbindungen (mobil). Speichern nicht vergessen!">🪶 Sparmodus</button>
       </div>
-      <p id="camdlg-view-status" class="muted small">Auflösung/FPS des View-Kanals. Greift beim nächsten Start (laufender Stream startet neu).</p>
+      <p id="camdlg-view-status" class="muted small">Auflösung/FPS des View-Kanals. Greift beim nächsten Start (laufender Stream startet neu). 🪶 Sparmodus = 640px/8fps für schmale Leitungen.</p>
       <h4>Zentral-Proxy</h4>
       <div class="camdlg-streams">
         <label class="muted small" title="Kamera-Stream über den lokalen MediaMTX holen und von dort an KI/Live/Aufnahme verteilen — nur eine Kamera-Session">
@@ -918,6 +922,20 @@ function camDlgWire() {
     } finally {
       btn.disabled = false;
     }
+  };
+
+  // Sparmodus (21.12., Shinobi-Idee): Schnell-Preset 640px/8fps für
+  // schmale Verbindungen (mobil). Setzt nur die Felder — Speichern wie
+  // üblich über „Übernehmen“ (bewusst: kein Auto-Save, damit der Nutzer
+  // die Werte sehen/bestätigen kann).
+  const sb = $("camdlg-view-spar");
+  if (sb) sb.onclick = () => {
+    const w = $("camdlg-view-width");
+    const f = $("camdlg-view-fps");
+    if (w) w.value = "640";
+    if (f) f.value = "8";
+    const st = $("camdlg-view-status");
+    if (st) st.textContent = "Sparmodus vorgemerkt (640px / 8 fps) — mit „Übernehmen“ speichern.";
   };
 }
 
@@ -1936,7 +1954,7 @@ async function renderMotionEvents(st) {
     const row = document.createElement("div");
     row.className = "motion-event";
     const imgHtml = ev.snapshot
-      ? `<img src="/api/motion/events/snapshots/${encodeURIComponent(ev.snapshot)}?cam_id=${encodeURIComponent(ev.cam_id)}" alt="Movement">`
+      ? `<img src="/api/motion/events/snapshots/${encodeURIComponent(ev.snapshot)}?cam_id=${encodeURIComponent(ev.cam_id)}&annotate=1" alt="Movement">`
       : "";
     row.innerHTML = `
       <div class="motion-event-info">

@@ -332,8 +332,13 @@ class MotionManager:
 
                     snapshot_name = None
                     if cfg.snapshot:
-                        x, y, w, h = bbox
-                        cv2.rectangle(frame, (x, y), (x + w, y + h), (0, 0, 255), 3)
+                        # 21.12. (Frigate-Muster, Mikes GO): CLEAN Snapshot
+                        # speichern — OHNE BBox-Overlay. Die Annotation wird
+                        # on demand gerendert (motion_snapshot-Endpoint mit
+                        # ?annotate=1), damit der Store saubere Originalbilder
+                        # behält (Versicherung/Polizei-Szenario). Vorher wurde
+                        # der Frame MIT rotem Rectangle gespeichert — die
+                        # Originaldaten waren damit verbrannt.
                         snapshot_name = (
                             f"{cam_id}_{time.strftime('%Y%m%d_%H%M%S')}_{int(now)}.jpg"
                         )
