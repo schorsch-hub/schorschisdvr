@@ -2542,6 +2542,11 @@ async function gridLoad() {
     tile.onclick = () => gridToggleTile(cam.id);
     el.appendChild(tile);
   }
+  // 21.12. (WebSocket-MJPEG): Nach dem Kachel-Neubau zeigen die alten
+  //   gridWs-Entries auf ENTFERNE Canvas — die neuen Canvas bekommen
+  //   keine Frames. Deshalb: alte WS-Verbindungen schließen, damit
+  //   gridRefresh() frisch auf die NEUEN Canvas startet.
+  gridWsStopAll();
   gridRefresh();
 }
 
