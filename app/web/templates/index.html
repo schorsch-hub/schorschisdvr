@@ -3041,14 +3041,13 @@ refresh = async function() {
   //   4 Langzeit-MJPEG-Streams + 5s-Polls (/api/cameras, /api/health)
   //   + gridSync-KI-Poll sprengen das — die letzten MJPEG-Verbindungen
   //   quemmen fest (img.src gesetzt, aber naturalWidth=0, Bild rendert
-  //   nicht). Fix: Wenn das Raster aktiv ist (MJPEG-Streams laufen),
-  //   gridLoad (Kachel-Neubau) NICHT jeden 5s-Tick — die Kacheln sind
-  //   schon da, gridRefresh würde nur die srcs neu setzen (verdrängt
-  //   Polls). gridLoad nur alle ~15s, damit die MJPEG-Verbindungen ihre
-  //   Slots behalten.
+  //   nicht). Fix: WebSocket-MJPEG-Streams (21.12.) umgehen das Limit —
+  //   WS zählen NICHT gegen die ~6 Connections. therefore darf gridLoad
+  //   wieder jeden 5s-Tick laufen (der Rebuild rebindet die WS-Verbindungen
+  //   via gridWsStopAll in gridLoad selbst).
   const rasterAktiv = Object.values(gridState.on || {}).some(Boolean);
   const jetzt = Date.now();
-  if (!rasterAktiv || jetzt - (window._lastGridLoad || 0) > 15000) {
+  if (!rasterAktiv || jetzt - (window._lastGridLoad || 0) > 5000) {
     window._lastGridLoad = jetzt;
     gridLoad();
   }
@@ -3118,9 +3117,12 @@ refresh();
 let _refreshTimer = null;
 function _scheduleRefresh() {
   if (_refreshTimer) clearInterval(_refreshTimer);
-  const rasterAktiv = Object.values(gridState.on || {}).some(Boolean);
-  const intervall = rasterAktiv ? 15000 : 5000;
-  _refreshTimer = setInterval(refresh, intervall);
+  // 21.12. (Mikes Wunsch): Polling wieder konstant auf 5s. Das adaptive
+  //   Drosseln (15s bei aktivem Raster) entfällt, weil die WebSocket-
+  //   MJPEG-Streams das ~6er-Verbindungslimit von HTTP/1.1 nicht mehr
+  //   betreffen — WS zählen NICHT gegen dieses Limit. Therefore kann
+  //   das Polling wieder im vollen 5s-Tempo laufen.
+  _refreshTimer = setInterval(refresh, 5000);
 }
 _scheduleRefresh();
 // Bei Toggle-Änderung (gridStartAll/gridStopAll/gridToggleTile) neu
