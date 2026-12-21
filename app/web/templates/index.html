@@ -2552,6 +2552,7 @@ async function gridToggleTile(camId) {
   } catch (e) { /* offline/Fehler — gridRefresh zieht den echten Stand nach */ }
   gridState.on[camId] = turnOn;
   gridRefresh();
+  if (typeof _scheduleRefresh === "function") _scheduleRefresh();  // Polling adaptiv
 }
 
 async function gridStartAll() {
@@ -2561,6 +2562,7 @@ async function gridStartAll() {
     await api("POST", `/api/cameras/${cam.id}/mjpeg/start`).catch(() => {});
   }
   gridRefresh();
+  if (typeof _scheduleRefresh === "function") _scheduleRefresh();  // 15s-Takt bei aktivem Raster
 }
 
 async function gridStopAll() {
@@ -2569,6 +2571,7 @@ async function gridStopAll() {
     await api("POST", `/api/cameras/${cam.id}/mjpeg/stop`).catch(() => {});
   }
   gridRefresh();
+  if (typeof _scheduleRefresh === "function") _scheduleRefresh();  // zurück auf 5s-Takt
 }
 
 function gridRefresh() {
@@ -2952,7 +2955,22 @@ refresh = async function() {
 const _refresh5 = refresh;
 refresh = async function() {
   await _refresh5();
-  gridLoad();
+  // 21.12. (Mikes Raster-Bug: nur 2 von 4 Streams): Chromium hat ein
+  //   Limit von ~6 gleichzeitigen Verbindungen pro Host (HTTP/1.1).
+  //   4 Langzeit-MJPEG-Streams + 5s-Polls (/api/cameras, /api/health)
+  //   + gridSync-KI-Poll sprengen das — die letzten MJPEG-Verbindungen
+  //   quemmen fest (img.src gesetzt, aber naturalWidth=0, Bild rendert
+  //   nicht). Fix: Wenn das Raster aktiv ist (MJPEG-Streams laufen),
+  //   gridLoad (Kachel-Neubau) NICHT jeden 5s-Tick — die Kacheln sind
+  //   schon da, gridRefresh würde nur die srcs neu setzen (verdrängt
+  //   Polls). gridLoad nur alle ~15s, damit die MJPEG-Verbindungen ihre
+  //   Slots behalten.
+  const rasterAktiv = Object.values(gridState.on || {}).some(Boolean);
+  const jetzt = Date.now();
+  if (!rasterAktiv || jetzt - (window._lastGridLoad || 0) > 15000) {
+    window._lastGridLoad = jetzt;
+    gridLoad();
+  }
   gridRefresh();
   if (state.selected && typeof zLoad === "function") {
     // Zonen-Liste nur bei explizitem Wechsel neu laden (Editor-State erhalten)
@@ -3008,7 +3026,30 @@ select = async function(camId) {
 };
 
 refresh();
-setInterval(refresh, 5000);
+// 21.12. (Mikes Raster-Bug: nur 2 von 4 Streams): Chromium deckt nur
+//   ~6 gleichzeitige HTTP/1.1-Verbindungen pro Host. 4 Langzeit-MJPEG-
+//   Streams + 5s-Polls (/api/cameras, /api/health) sprengen das → die
+//   letzten MJPEG-Verbindungen quemmen fest (img.src gesetzt, aber
+//   naturalWidth=0, Bild rendert nicht). Fix:自适应 polling — wenn das
+//   Raster aktiv ist (MJPEG-Streams laufen), Refresh von 5s auf 15s
+//   drosseln, damit die MJPEG-Streams ihre Connections behalten. Wenn
+//   kein Raster aktiv: volles 5s-Tempo (keine MJPEG-Verbrauch).
+let _refreshTimer = null;
+function _scheduleRefresh() {
+  if (_refreshTimer) clearInterval(_refreshTimer);
+  const rasterAktiv = Object.values(gridState.on || {}).some(Boolean);
+  const intervall = rasterAktiv ? 15000 : 5000;
+  _refreshTimer = setInterval(refresh, intervall);
+}
+_scheduleRefresh();
+// Bei Toggle-Änderung (gridStartAll/gridStopAll/gridToggleTile) neu
+//   planen — dafür hängen wir einen Hook an gridRefresh (wird nach
+//   jedem Toggle + Poll aufgerufen).
+const _origGridRefresh = gridRefresh;
+gridRefresh = function() {
+  _origGridRefresh();
+  _scheduleRefresh();   // Intervall an aktuellen Raster-State anpassen
+};
 
 // --- KI-Objekterkennung (YOLO11) — am Skriptende, damit select/api fertig sind
 const kiState = { timer: null, modelReady: false, lastCam: null, dirty: false };
