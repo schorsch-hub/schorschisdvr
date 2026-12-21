@@ -29,12 +29,33 @@ logger = logging.getLogger("camera")
 # lauffähig (Tests, Diagnose-Skripte). Die App setzt die Hooks nach
 # Instanziierung von CameraManager.
 def consumer_url(cam, background: bool = False) -> str:
-    return resolve_background_url(cam) if background \
+    """Consumer-URL für den MJPEG-Vorschau-/Raster-Stream.
+
+    21.12. (Mikes Bug: Raster spielt max. 2 Streams): Bisher ging der
+    MJPEG-Consumer IMMER direkt zur Kamera (rtsp_url_with_creds) — jeder
+    ffmpeg im Mehrkamera-Raster öffnete eine EIGENE Kamera-Session.
+    Bei Ein-Session-Kameras (.61, .252) und session-begrenzten anderen
+    brach ab der 2./3. Kachel der Stream weg. Neu: wie in app.py
+    consumer_url() erst die Proxy-URL (wenn proxy_enabled + Pfad
+    konfiguriert), sonst Direkt-Fallback. Lazy-Import von proxy.py
+    (Zirkularität: proxy.py zieht rtsp_url_with_creds aus rtsp.py).
+    """
+    fallback = resolve_background_url(cam) if background \
         else rtsp_url_with_creds(cam)
+    try:
+        from camera import proxy as _proxy
+        return _proxy.consumer_rtsp_url(cam, fallback)
+    except Exception:
+        return fallback
 
 
 def consumer_args(cam) -> list:
-    return rtsp_args(cam)
+    """Transport-Argumente passend zur Consumer-URL (siehe consumer_url)."""
+    try:
+        from camera import proxy as _proxy
+        return _proxy.consumer_rtsp_args(cam, rtsp_args(cam))
+    except Exception:
+        return rtsp_args(cam)
 
 
 # Proxy-Anbindung (Stufe 2): Lazy-Import, weil proxy.py seinerseits
