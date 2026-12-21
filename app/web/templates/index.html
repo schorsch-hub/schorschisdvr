@@ -2677,6 +2677,27 @@ function gridRefresh() {
     } else {
       gridWsStop(camId);
     }
+    // 21.12. (Mikes Punkt: States hängen fest): Der Kachel-Header
+    //   (State-Text + farbiger Dot) wurde nur beim rebuild in gridLoad
+    //   gesetzt — mit dem sig-basierten gridLoad (nur bei Listen-
+    //   änderung) hing er dann fest. Neu: Header pro Kachel live
+    //   nachziehen (State-Text + dot-Klasse), ohne rebuild — kein
+    //   Blinzeln, aber frische States.
+    const head = canvas.closest(".cam-tile")?.querySelector(".cam-tile-head");
+    if (head && cam) {
+      const stateStr = cam.state || "stopped";
+      const dot = head.querySelector(".dot");
+      if (dot && !dot.classList.contains(stateStr)) {
+        dot.className = "dot " + stateStr;
+      }
+      // Text-Node nach dem Dot aktualisieren (ohne das <strong> anzurühren)
+      const txt = head.lastChild;
+      if (txt && txt.nodeType === Node.TEXT_NODE && txt.nodeValue.trim() !== stateStr) {
+        txt.nodeValue = stateStr;
+      } else if (!txt) {
+        head.appendChild(document.createTextNode(stateStr));
+      }
+    }
   });
 }
 
