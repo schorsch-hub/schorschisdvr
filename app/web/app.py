@@ -19,7 +19,7 @@ from urllib.parse import quote
 
 import cv2
 import numpy as np
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import (
     HTMLResponse,
     JSONResponse,
@@ -830,8 +830,14 @@ async def add_camera(payload: dict):
     return {"ok": True, "id": cam_id}
 
 
-@app.delete("/api/cameras/{cam_id}")
-async def remove_camera(cam_id: str):
+async def _delete_camera_impl(cam_id: str) -> dict:
+    """Gemeinsame Lösch-Logik (Pfad- + Query-Fallback-Endpoint).
+
+    21.12.: Aus dem Pfad-Endpoint ausgelagert, damit der Query-Fallback
+    (DELETE /api/cameras?id=../evil) dieselbe Logik nutzen kann —
+    Sonder-IDs mit "/" (Alt-Bestand aus dem Security-Review) lassen
+    sich sonst nicht mehr entfernen.
+    """
     cam = manager.get_camera(cam_id)
     if not cam:
         raise HTTPException(404, "Kamera nicht gefunden")
@@ -849,6 +855,37 @@ async def remove_camera(cam_id: str):
     _imaging_controllers.pop(cam_id, None)
     save_config([camera_config(c) for c in manager.list_cameras()])
     return {"ok": True}
+
+
+@app.delete("/api/cameras/{cam_id}")
+async def remove_camera(cam_id: str):
+    # 21.12. (Bug-Fund nach Security-Fix): Alte Traversal-Kameras
+    # (z. B. "../evil" aus dem Security-Review-Test von 19.12.) sind
+    # über die URL NICHT mehr löschbar — der "/" im "/../" bricht das
+    # FastAPI-Routing (404). Da die cam_id-Validierung (add_camera)
+    # solche IDs neu ablehnt, können sie aber nicht mehr NEU angelegt
+    # werden; Alt-Bestand muss aber raus können. Deshalb: ein
+    # Query-Parameter-Fallback — DELETE /api/cameras?id=../evil
+    # (Query-Werte dürfen "/" enthalten, da nicht im Pfad-Routing).
+    if ".." in cam_id or "/" in cam_id or "\\" in cam_id:
+        raise HTTPException(
+            400, "Ungültige Kamera-id im Pfad — für Sonder-IDs "
+                 "DELETE /api/cameras?id=<id> verwenden")
+    return await _delete_camera_impl(cam_id)
+
+
+@app.delete("/api/cameras")
+async def remove_camera_by_query(id: Optional[str] = Query(
+        default=None, description="Kamera-id (auch mit '/' wie '../evil')")):
+    """Query-Fallback für Sonder-IDs (21.12.): DELETE /api/cameras?id=../evil
+
+    Query-Werte dürfen "/" enthalten (nicht im Pfad-Routing) — so lassen
+    sich Alt-Bestand-Kameras mit Traversal-IDs entfernen, die der
+    Pfad-Endpoint aus FastAPI-Routing-Gründen nicht matchen kann.
+    """
+    if not id:
+        raise HTTPException(400, "id-Query-Parameter fehlt")
+    return await _delete_camera_impl(id)
 
 
 @app.post("/api/cameras/{cam_id}/probe")
