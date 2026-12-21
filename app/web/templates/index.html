@@ -666,7 +666,7 @@ function openPanelModal(cls) {
     "tl-panel":      () => { if (typeof tlBuildLoad === "function") tlBuildLoad(); if (typeof wttlLoad === "function") wttlLoad(); },
     "timeline-panel":() => typeof tlLoad === "function" && tlLoad(),
     "zones-panel":   () => typeof zLoad === "function" && zLoad(),
-    "grid-panel":    () => typeof gridRefresh === "function" && gridRefresh(),
+    "grid-panel":    () => { if (typeof gridLoad === "function") gridLoad(); else if (typeof gridRefresh === "function") gridRefresh(); },
     "storage-panel": () => typeof stRefresh === "function" && stRefresh(),
     "log-panel":     () => typeof logLoad === "function" && logLoad(),
   };
@@ -3036,19 +3036,18 @@ refresh = async function() {
 const _refresh5 = refresh;
 refresh = async function() {
   await _refresh5();
-  // 21.12. (Mikes Raster-Bug: nur 2 von 4 Streams): Chromium hat ein
-  //   Limit von ~6 gleichzeitigen Verbindungen pro Host (HTTP/1.1).
-  //   4 Langzeit-MJPEG-Streams + 5s-Polls (/api/cameras, /api/health)
-  //   + gridSync-KI-Poll sprengen das — die letzten MJPEG-Verbindungen
-  //   quemmen fest (img.src gesetzt, aber naturalWidth=0, Bild rendert
-  //   nicht). Fix: WebSocket-MJPEG-Streams (21.12.) umgehen das Limit —
-  //   WS zählen NICHT gegen die ~6 Connections. therefore darf gridLoad
-  //   wieder jeden 5s-Tick laufen (der Rebuild rebindet die WS-Verbindungen
-  //   via gridWsStopAll in gridLoad selbst).
-  const rasterAktiv = Object.values(gridState.on || {}).some(Boolean);
-  const jetzt = Date.now();
-  if (!rasterAktiv || jetzt - (window._lastGridLoad || 0) > 5000) {
-    window._lastGridLoad = jetzt;
+  // 21.12. (Mikes „Blinzeln alle 5s weg“): Der 5s-Neubau von gridLoad()
+  //   (el.innerHTML="" → Kacheln neu → WS-Verbindungen neu → Canvas kurz
+  //   leer) war der Blinzel-Grund. Da WebSocket-MJPEG-Streams das ~6er-
+  //   Verbindungslimit von HTTP/1.1 NICHT mehr betreffen, muss gridLoad
+  //   NICHT mehr jeden Tick neu bauen. Neu: gridLoad nur noch, wenn sich
+  //   die Kamera-LISTE wirklich ändert (neue/offline Kameras im Raster).
+  //   Sonst nur gridRefresh (startet/stopt WS auf bestehende Kacheln).
+  const sig = (state.cameras || [])
+    .filter(c => c.reachable === true)
+    .map(c => c.id).sort().join(",");
+  if (sig !== window._lastGridSig) {
+    window._lastGridSig = sig;
     gridLoad();
   }
   gridRefresh();
