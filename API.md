@@ -1,7 +1,7 @@
 # SchorschisDVR — REST-API
 
-> **Version:** 0.1.0 · **Generiert:** 2026-12-12 20:28 UTC  
-> **Grundlage:** Live-OpenAPI-Schema von `http://127.0.0.1:8091/openapi.json` (80 Endpoints, automatisch von FastAPI).  
+> **Version:** 0.1.0 · **Generiert:** 2026-12-21 03:24 UTC  
+> **Grundlage:** Live-OpenAPI-Schema von `http://127.0.0.1:8091/openapi.json` (83 Endpoints, automatisch von FastAPI).  
 > **Neu generieren:** `python3 standalone/gen_api_docs.py --base-url http://127.0.0.1:8091 --out API.md` — die Doku driftet nie vom Code ab, weil sie aus dem Schema gebaut wird.
 
 **Base-URL:** `http://127.0.0.1:8091`  
@@ -107,6 +107,22 @@ List Cameras
 
 Add Camera
 
+### `DELETE /api/cameras`
+
+Query-Fallback für Sonder-IDs (21.12.): DELETE /api/cameras?id=../evil
+
+<details><summary>Details</summary>
+
+Query-Werte dürfen "/" enthalten (nicht im Pfad-Routing) — so lassen
+sich Alt-Bestand-Kameras mit Traversal-IDs entfernen, die der
+Pfad-Endpoint aus FastAPI-Routing-Gründen nicht matchen kann.
+
+</details>
+
+| Parameter | Ort | Typ | Pflicht | Beschreibung |
+|---|---|---|---|---|
+| `id` | query | `any` |  | Kamera-id (auch mit '/' wie '../evil') |
+
 ### `DELETE /api/cameras/{cam_id}`
 
 Remove Camera
@@ -206,12 +222,23 @@ freies Einschleusen beliebiger URLs.
 
 ### `GET /api/motion/events/snapshots/{image}`
 
-Motion Snapshot
+Motion-Snapshot ausliefern.
+
+<details><summary>Details</summary>
+
+21.12. (Frigate-Muster, Mikes GO): Standard ist der CLEAN Snapshot
+(unannotiert — der Store behält Originalbilder). Mit ?annotate=1 wird
+die BBox aus den Event-Metadaten on demand über das Bild gerendert
+(rotes Rectangle + Zeitstempel) — für die UI-Ansicht, ohne den Store
+zu verunreinigen.
+
+</details>
 
 | Parameter | Ort | Typ | Pflicht | Beschreibung |
 |---|---|---|---|---|
 | `image` | path | `string` | ✅ | – |
 | `cam_id` | query | `any` |  | – |
+| `annotate` | query | `boolean` |  | Default: `False` |
 
 ### `POST /api/cameras/{cam_id}/record/snapshot/start`
 
@@ -285,6 +312,33 @@ Mjpeg Stream
 |---|---|---|---|---|
 | `cam_id` | path | `string` | ✅ | – |
 
+### `WEBSOCKET /ws/mjpeg/{cam_id}`
+
+MJPEG-Stream über WebSocket (21.12., HTTP/2-Alternative fürs Mehrkamera-Raster).
+
+**Warum:** Chromium deckt nur ~6 gleichzeitige HTTP/1.1-Verbindungen pro
+Host ab. Mehrere Langzeit-MJPEG-Streams (Mehrkamera-Raster) sprengen das
+— die letzten MJPEG-Verbindungen quemmen fest. WebSockets zählen NICHT
+gegen dieses Limit, therefore skalieren sie auf beliebig viele Kacheln
+ohne TLS/HTTP/2-Overhead.
+
+**Protokoll:**
+1. Erster Frame: JSON-Header `{"type":"mjpeg-header","cam_id":...,"width":...}`
+2. Danach BINÄRE JPEG-Frames (ein Frame pro `send_bytes`)
+3. Bei Stream-Ende: WebSocket wird geschlossen (code 1000)
+
+**Analogie:** Gleiche Fan-out-Queue-Logik + Idle-/Stall-Guard wie der
+REST-Endpoint `/api/cameras/{cam_id}/mjpeg` — nur als WebSocket statt
+multipart/x-mixed-replace.
+
+**Hinweis:** WebSocket-Endpoints werden von FastAPI NICHT im OpenAPI-
+Schema gelistet (deshalb fehlt dieser Entry in der generierten Doku —
+er wurde manuell ergänzt).
+
+| Parameter | Ort | Typ | Pflicht | Beschreibung |
+|---|---|---|---|---|
+| `cam_id` | path | `string` | ✅ | – |
+
 ## Sonstiges
 
 ### `GET /api/cameras/{cam_id}/proxy/status`
@@ -321,6 +375,14 @@ Body: {"enabled": true|false}. false = Kamera läuft klassisch direkt
 (kein MediaMTX-Pfad); true = Pfad wird angelegt.
 
 </details>
+
+| Parameter | Ort | Typ | Pflicht | Beschreibung |
+|---|---|---|---|---|
+| `cam_id` | path | `string` | ✅ | – |
+
+### `POST /api/cameras/{cam_id}/weekly-timelapse`
+
+Wochen-Timelapse pro Kamera an/aus (persistiert).
 
 | Parameter | Ort | Typ | Pflicht | Beschreibung |
 |---|---|---|---|---|
@@ -444,6 +506,67 @@ Record Event File
 | `event_id` | path | `string` | ✅ | – |
 | `file` | path | `string` | ✅ | – |
 
+## Zeitraffer
+
+### `GET /api/cameras/{cam_id}/timelapse/weeks`
+
+Vorhandene Wochen-Clips (neueste zuerst) + ob der Scheduler an ist.
+
+| Parameter | Ort | Typ | Pflicht | Beschreibung |
+|---|---|---|---|---|
+| `cam_id` | path | `string` | ✅ | – |
+
+### `POST /api/cameras/{cam_id}/timelapse/weeks`
+
+Wochen-Clip bauen (default: vorherige Woche). Idempotent.
+
+| Parameter | Ort | Typ | Pflicht | Beschreibung |
+|---|---|---|---|---|
+| `cam_id` | path | `string` | ✅ | – |
+
+### `GET /api/cameras/{cam_id}/timelapse/weeks/{label}`
+
+Download eines Wochen-Clips (label = JJJJ-Www).
+
+| Parameter | Ort | Typ | Pflicht | Beschreibung |
+|---|---|---|---|---|
+| `cam_id` | path | `string` | ✅ | – |
+| `label` | path | `string` | ✅ | – |
+
+### `POST /api/cameras/{cam_id}/timelapse`
+
+Zeitraffer bauen (Hintergrund-Job). Body:
+
+<details><summary>Details</summary>
+
+{"source": "snapshots"|"buffer", "fps": 10, "limit": 300,
+ "day": "YYYY-MM-DD"}
+Antwort sofort, Fortschritt per GET /timelapse/status.
+
+</details>
+
+| Parameter | Ort | Typ | Pflicht | Beschreibung |
+|---|---|---|---|---|
+| `cam_id` | path | `string` | ✅ | – |
+
+### `GET /api/cameras/{cam_id}/timelapse/status`
+
+Timelapse Status
+
+| Parameter | Ort | Typ | Pflicht | Beschreibung |
+|---|---|---|---|---|
+| `cam_id` | path | `string` | ✅ | – |
+| `job_id` | query | `string` | ✅ | – |
+
+### `GET /api/cameras/{cam_id}/timelapse/download`
+
+Timelapse Download
+
+| Parameter | Ort | Typ | Pflicht | Beschreibung |
+|---|---|---|---|---|
+| `cam_id` | path | `string` | ✅ | – |
+| `job_id` | query | `string` | ✅ | – |
+
 ## Historie
 
 ### `GET /api/events/history`
@@ -455,6 +578,9 @@ Aggregierte Event-Historie: neueste zuerst, mit Bild/Clip-Pfaden.
 Filter: cam_id (optional), day = "YYYY-MM-DD" (optional, lokale Zeit),
 limit (max. 200). Quellen:
   1. recordings/motion/<cam>/<cam>_<Datum>_<Epoch>.jpg — Motion-Snapshots
+     (ohne Marker) bzw. ..._<Datum>_<HHMMSS>_snap_<Epoch>.jpg — Dauer-/Einmal-
+     Snapshots (16.12.: eigene Art „snapshot“ mit eigenem Badge, nicht
+     „motion“)
   2. recordings/events/<cam>/<event_id>/ — Alarm-Clips (reason aus
      meta.json; Vorschaubild wird aus event_full.mp4 erzeugt und
      gecacht: thumb.jpg neben dem Event)
@@ -498,42 +624,6 @@ Raw TS-Segment aus dem Rolling-Buffer (DVR-Modus-Quelle).
 |---|---|---|---|---|
 | `cam_id` | path | `string` | ✅ | – |
 | `segment` | path | `string` | ✅ | – |
-
-## Zeitraffer
-
-### `POST /api/cameras/{cam_id}/timelapse`
-
-Zeitraffer bauen (Hintergrund-Job). Body:
-
-<details><summary>Details</summary>
-
-{"source": "snapshots"|"buffer", "fps": 10, "limit": 300,
- "day": "YYYY-MM-DD"}
-Antwort sofort, Fortschritt per GET /timelapse/status.
-
-</details>
-
-| Parameter | Ort | Typ | Pflicht | Beschreibung |
-|---|---|---|---|---|
-| `cam_id` | path | `string` | ✅ | – |
-
-### `GET /api/cameras/{cam_id}/timelapse/status`
-
-Timelapse Status
-
-| Parameter | Ort | Typ | Pflicht | Beschreibung |
-|---|---|---|---|---|
-| `cam_id` | path | `string` | ✅ | – |
-| `job_id` | query | `string` | ✅ | – |
-
-### `GET /api/cameras/{cam_id}/timelapse/download`
-
-Timelapse Download
-
-| Parameter | Ort | Typ | Pflicht | Beschreibung |
-|---|---|---|---|---|
-| `cam_id` | path | `string` | ✅ | – |
-| `job_id` | query | `string` | ✅ | – |
 
 ## Zonen
 

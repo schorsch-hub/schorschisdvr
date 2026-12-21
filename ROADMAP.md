@@ -15,15 +15,29 @@
 | **Deployment** | Standalone-Container (Host-Netz), `install.sh`/`uninstall.sh`, Docker oder native + systemd; **Mount-Probe + `--data`** für VM-Fälle (16.12., `42dca59`) |
 | **Zwei Boxen** | Homelab + Garten-PC, beide per SSH-Deploy-Key aktuell zu halten |
 | **Streaming** | MJPEG (einzige Ansichts-Methode) über den **Zentral-Proxy** (MediaMTX) — eine RTSP-Session pro Kamera, alle Consumer lesen lokal |
+| **WebSocket-MJPEG** | **`/ws/mjpeg/<cam_id>` (21.12., `1fc076b`/`f3f6201`)** — MJPEG über WebSocket statt multipart. Umgeht das ~6er-Verbindungslimit von HTTP/1.1 in Chromium (WS zählen NICHT gegen dieses Limit) — therefore skaliert das Mehrkamera-Raster auf beliebig viele Kacheln ohne Quemen. Gleiche Fan-out-Queue + Idle-/Stall-Guard wie der REST-Endpoint. MJPEG-REST bleibt für Nicht-WS-Clients. |
 | **Quell-Adapter** | **go2rtc (19.12., `06d11ff`)** — schlafender Adapter für Camera-Protokolle außerhalb RTSP/SRT/ONVIF (WebRTC/WHEP, USB/V4L2, HTTP-JPEG, RTMP, Datei, private Protokolle). Ports 8556 (RTSP-Output) + 1984 (API, loopback). Liest Quellen aus `app/go2rtc.yml`. **Kein Ersatz für MediaMTX** — aktive Kameras brauchen ihn nicht. |
 | **Kameras** | 5 registriert; ONVIF-Discovery, Token-Refresh, Idle-Freigabe, Probe-Substream-Fallback |
 | **KI** | YOLO11n (onnxruntime, CPU), Live-Overlay + Alarm-Aufnahmen; Event-Liste mit **Auslöser-Filter** (14.12.); Modell wird beim Install eingerichtet |
 | **Aufnahme/Timeline** | Rolling + Event-Recording, Slot-Timeline mit Clip-Navigation, Zeitraffer-Export (liest Rolling-Segmente), **Dauer-Snapshot** (11.12.) + **Wochen-Timelapse** (17.12., `25bd4b0`): automatisch 1 kompakter Clip pro Woche aus den Standbildern |
 | **Ton** | Echtzeit-Audio per WebSocket (s16le 48 kHz); **über den Zentral-Proxy** bei G711-Quellen, direkt bei AAC (Track-Check + No-Data-Fallback, 16.12., `2eabbc7`) |
 | **Historie** | Aggregierte Chronik (Motion-Snapshots, 📸 **Snapshots mit eigenem Badge** 16.12. `9a40bfa`, Alarm-Clips, KI-Events) + Vorschaubilder + Jump-to-Event |
-| **UI** | **Badges pro Kamera** im Menü (🛡/📺/📡/⏺/🧠/📸), Panels als Modals, Versions-Badge mit Auto-Reload; **Mehrkamera-Raster**: Kachel-Klick = Stream an/aus, nur erreichbare Kameras (18.12., `3485976`) |
+| **UI** | **Badges pro Kamera** im Menü (🛡/📺/📡/⏺/🧠/📸), Panels als Modals, Versions-Badge mit Auto-Reload; **Mehrkamera-Raster**: Kachel-Klick = Stream an/aus, nur erreichbare Kameras (18.12., `3485976`); **WebSocket-Canvas-Rendering** (21.12., `1fc076b`), **sig-basiertes gridLoad** (kein Blinzeln, `bc64997`), **Live-State-Header** (hängen nicht fest, `a7471bb`) |
 | **Steuerung** | PTZ (inkl. GLY/NAV-Sonderfälle), ONVIF-Imaging, Audio-WebSocket |
 | **Public-Repo** | `schorsch-hub/schorschisdvr` — saubere Historie, keine echten Geräte-Daten |
+
+### ✅ Erledigt 21.12.: WebSocket-MJPEG + Raster-Härtung + Traversal-Cam-Fix
+
+Mikes GO + mehrere Bug-Fund-Runden am Mehrkamera-Raster:
+
+- **WebSocket-MJPEG** (`1fc076b`/`f3f6201`): `/ws/mjpeg/<cam_id>` — MJPEG über WebSocket statt multipart/x-mixed-replace. Umgeht das ~6er-Verbindungslimit von HTTP/1.1 in Chromium (WS zählen NICHT gegen dieses Limit). Kacheln rendern auf Canvas (gridWsStart/Stop), gridLoad rebindet WS bei rebuild. **Live-verifiziert:** alle 4 Kacheln 84-100% non-black.
+- **Raster-Bugs** (`7493389`/`4a3c9bd`/`d80c212`): MJPEG-Consumer über MediaMTX-Proxy (vorher: jeder ffmpeg an eigene Kamera-Session → max 2 gleichzeitig); Klick schaltete ALLE aus (weicher Guard statt strikt `running`); adaptive polling als Zwischenlösung.
+- **Polling wieder 5s** (`7abdaff`): WS-Streams machen das adaptive Drosseln überflüssig.
+- **Blinzeln weg** (`bc64997`): gridLoad nur bei Listen-Änderung (sig-basiert), nicht mehr jeden 5s-Tick.
+- **States hängen nicht fest** (`a7471bb`): gridRefresh zieht Header (State-Text + Dot) live nach.
+- **Traversal-Testcam-Fix** (`e71997b`): `../evil` aus config.json entfernt + Query-Fallback-Endpoint `DELETE /api/cameras?id=../evil` (Pfad-Endpoint kann Traversal-IDs nicht matchen).
+- **Clean-Snapshots + Sparmodus** (`ece3db7`): Frigate-Muster (clean Store + Annotation on demand) + Shinobi-Sparmodus-Preset (640px/8fps).
+- **VM-Install-Fixes** (`76ea04d`–`66c6206`): ensure_packages (ffmpeg/python3.X-venv selbst installieren), venv-Rest-Bereinigung, venv-verify/203-EXEC-Fix, ONVIF-Scan-Subnetze (eigene Interfaces + Kamera-Netze).
 
 ### ✅ Erledigt 19.12.: go2rtc-Quell-Adapter + Feature-Recherche (A0) — `06d11ff`
 

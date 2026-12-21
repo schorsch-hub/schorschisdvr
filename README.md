@@ -56,7 +56,9 @@ RTSP-Kamera ──→ MediaMTX-Pfad cam_<id>  (EINE Session pro Kamera)
                  │   (optional ffmpeg-Relay relay_cam_<id> für Quellen mit
                  │    SDP, das MediaMTX strikt ablehnt — z. B. Hikvision)
                  ├──→ ffmpeg → MJPEG (Live-Ansicht) ──→ Browser
-                 │
+                 │         └──→ WebSocket /ws/mjpeg/<id> ──→ Browser-Canvas
+                 │              (Raster: WS zählen NICHT gegen das ~6er-
+                 │               Verbindungslimit von HTTP/1.1)
                  │
                  ├──→ Motion-/YOLO-Analyse (OpenCV + onnxruntime)
                  │
@@ -73,7 +75,8 @@ WebRTC/USB/RTMP/JPEG-Quelle ──→ go2rtc-Adapter ──→ rtsp://…:8556/<
 - **KI:** YOLO-ONNX-Modell (COCO 80), CPU-optimiert (ONNX Runtime), Framerate-Limitierung per ffmpeg-`fps`-Filter
 - **Container:** `python:3.12-slim` + ffmpeg; Code im Image, **Daten als Bind-Mounts** (überleben Rebuilds/Recreates)
 - **go2rtc (seit 19.12.):** schlafender **Quell-Adapter** für Kamera-Protokolle, die der MediaMTX-Stack nicht kann (WebRTC/WHEP, USB/V4L2, HTTP-JPEG, RTMP, Datei, private Protokolle — Details `docs/kamera-protokolle-analyse.md`). Eigener Prozess im Container (Ports 8556 RTSP-Output, 1984 API loopback), liest Quellen aus `app/go2rtc.yml`, stellt sie als RTSP bereit. **Kein Ersatz für MediaMTX** — die 6 produktiven Kameras liefern alle RTSP/ONVIF.
-- **API:** 80 REST-Endpunkte — vollständig dokumentiert in [`API.md`](API.md) (aus dem OpenAPI-Schema generiert)
+- **WebSocket-MJPEG (seit 21.12.):** `/ws/mjpeg/<cam_id>` — MJPEG-Stream über WebSocket statt multipart/x-mixed-replace. Umgeht das ~6er-Verbindungslimit von HTTP/1.1 in Chromium (WS zählen NICHT gegen dieses Limit) — therefore skaliert das Mehrkamera-Raster auf beliebig viele Kacheln ohne Quemen. Gleiche Fan-out-Queue-Logik + Idle-/Stall-Guard wie der REST-Endpoint. Der MJPEG-REST-Endpoint bleibt für Nicht-WS-Clients + API-Kompatibilität.
+- **API:** 83 REST-Endpunkte + WebSocket-Endpoint — vollständig dokumentiert in [`API.md`](API.md) (aus dem OpenAPI-Schema generiert; WS-Endpoint manuell ergänzt, da FastAPI WS nicht im Schema listet)
 
 ## Installation
 

@@ -6,6 +6,30 @@
 
 ---
 
+## Version 1.2 (21.12.2026) — WebSocket-MJPEG + Raster-Härtung
+
+### Neu (`1fc076b`/`f3f6201`/`7abdaff`/`bc64997`/`a7471bb`/`e71997b`/`ece3db7`, deployed auf beiden Boxen)
+
+| Bereich | Was dazukam |
+|---|---|
+| **WebSocket-MJPEG** | **`/ws/mjpeg/<cam_id>`** — MJPEG-Stream über WebSocket statt multipart/x-mixed-replace. Umgeht das ~6er-Verbindungslimit von HTTP/1.1 in Chromium (WS zählen NICHT gegen dieses Limit) — therefore skaliert das Mehrkamera-Raster auf beliebig viele Kacheln ohne Quemen. Gleiche Fan-out-Queue-Logik + Idle-/Stall-Guard wie der REST-Endpoint. MJPEG-REST bleibt für Nicht-WS-Clients + API-Kompatibilität. |
+| **Raster-Frontend** | Kacheln rendern auf **Canvas** (statt `<img src=MJPEG>`); `gridWsStart`/`Stop`/`StopAll` verwalten WS-Verbindungen pro Kachel; JPEG-Frames via `createImageBitmap` + `drawImage`. `gridLoad` rebindet WS bei rebuild (`f3f6201`). |
+| **Raster-Bugs** | MJPEG-Consumer gehen jetzt über den **MediaMTX-Proxy** (vorher: jeder ffmpeg an eine eigene Kamera-Session → max 2 gleichzeitig, `7493389`). Klick auf Kachel schaltete ALLE aus → weicher Guard statt strikt `running` (`4a3c9bd`). Adaptive polling als Zwischenlösung (`d80c212`), dann wieder konstant 5s da WS das Limit umgeht (`7abdaff`). |
+| **Raster-Polish** | **Blinzeln weg**: `gridLoad` nur bei Listen-Änderung (sig-basiert über reachable-IDs), nicht mehr jeden 5s-Tick (`bc64997`). **States hängen nicht fest**: `gridRefresh` zieht Header (State-Text + Dot) live nach (`a7471bb`). |
+| **Traversal-Testcam** | `../evil` (Security-Review-Test-Kamera von 19.12.) aus config.json entfernt + **Query-Fallback-Endpoint** `DELETE /api/cameras?id=../evil` — der Pfad-Endpoint kann Traversal-IDs nicht matchen (`e71997b`). |
+| **Clean-Snapshots** | **Frigate-Muster**: Motion-Snapshots werden CLEAN gespeichert (kein BBox-Overlay im Store), Annotation on demand via `?annotate=1` (BBox + Zeitstempel aus Event-Metadaten). UI (Motion-Liste + Chronik) nutzt `annotate=1` (`ece3db7`). |
+| **Sparmodus** | **Shinobi-Idee**: `view_width`/`view_fps` pro Kamera existierten bereits — jetzt sichtbar als 🪶 Sparmodus-Button (640px/8fps) im Kamera-Dialog für schmale Leitungen (mobil/Garten-PC) (`ece3db7`). |
+| **VM-Install** | `ensure_packages` (ffmpeg + python3.X-venv selbst installieren), venv-Rest-Bereinigung, venv-verify/203-EXEC-Fix, ONVIF-Scan-Subnetze (eigene Interfaces + Kamera-Netze) (`76ea04d`–`66c6206`). |
+
+### Stolpersteine (für künftige Pflege)
+
+- **Chromium-Verbindungslimit**: HTTP/1.1 deckt nur ~6 gleichzeitige Verbindungen pro Host ab. Mehrere Langzeit-MJPEG-Streams + Polling sprengen das → die letzten MJPEG-Verbindungen quemmen fest (`img.src` gesetzt, aber `naturalWidth=0`). WebSocket-MJPEG umgeht das komplett.
+- **Canvas-Rebind bei DOM-Rebuild**: Nach `gridLoad`-Neubau (`el.innerHTML=""`) zeigten alte WS-Entries auf ENTFERNE Canvas — neue Canvas bekamen keine Frames. Fix: `gridLoad` ruft `gridWsStopAll()` nach rebuild.
+- **Sig-basiertes gridLoad**: Bei Dom-Rebuild nur bei Listen-Änderung neu bauen (sonst Blinzeln) — aber Header-States müssen dann live nachgezogen werden (`gridRefresh`).
+- **A0-MCP-Sync**: `agent-zero.send_message` ist synchron und wartet auf die komplette Antwort — ein MCP-Timeout heißt NICHT, dass der Task verloren ist.
+
+---
+
 ## Version 1.1 (19.12.2026) — go2rtc-Quell-Adapter
 
 ### Neu (`06d11ff`, deployed auf beiden Boxen)
