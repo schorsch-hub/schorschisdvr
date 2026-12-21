@@ -2572,13 +2572,25 @@ async function gridStopAll() {
 }
 
 function gridRefresh() {
-  // 18.12.: pro Kachel — Bild nur wenn (a) der lokale Stream-Toggle an
-  // ist UND (b) der MJPEG-Kanal der Kamera wirklich läuft. Headless-
-  // Schutz wie gehabt: kein img.src ohne laufenden Stream.
+  // 18.12.: pro Kachel — Bild nur wenn der Stream-Toggle an ist.
+  // 21.12. (Mikes Bug: Klick auf eine Kachel schaltete ALLE aus): Der
+  //   alte Check verlangte cam.state === "running" — aber nach einem
+  //   Toggle-Klick + 5s-Neubau von gridLoad() war cam.state oft grad
+  //   "connecting" (Kamera startet neu) oder der lokale gridState.on
+  //   war für die anderen Kacheln true, während cam.state kurz nicht
+  //   running war → das Bild verschwand für ALLE. Neu: Der lokale
+  //   Toggle-State (gridState.on) ist die primäre Wahrheit; cam.state
+  //   dient nur als weicher Guard ("stopped"/"error" = aus, sonst an).
+  //   So bleibt das Bild einer laufenden Kachel auch dann erhalten,
+  //   wenn der 5s-Poll die Kacheln gerade neu baut.
   document.querySelectorAll("#cam-grid img[data-cam]").forEach(img => {
     const camId = img.dataset.cam;
     const cam = (state.cameras || []).find(c => c.id === camId);
-    const on = gridState.on[camId] && cam && cam.state === "running";
+    const toggleOn = !!gridState.on[camId];
+    // Weicher Guard: nur "stopped"/"error" unterdrücken das Bild —
+    // "connecting"/"running"/null (noch nicht polling) lassen es zu.
+    const camBlockt = cam && (cam.state === "stopped" || cam.state === "error");
+    const on = toggleOn && !camBlockt;
     if (on && !img.src) {
       img.src = `/api/cameras/${camId}/mjpeg?t=${Date.now()}`;
     } else if (!on) {
