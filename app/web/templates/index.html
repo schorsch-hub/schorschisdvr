@@ -2533,9 +2533,10 @@ async function gridLoad() {
         <span class="dot ${cam.state}"></span>${cam.state}
       </div>
       <div class="cam-tile-stage">
-        <img data-cam="${cam.id}" alt="${escapeHtml(cam.name)}">
+        <canvas class="grid-stream" data-cam="${cam.id}"></canvas>
         <canvas class="grid-ki-canvas" data-cam="${cam.id}"></canvas>
       </div>`;
+    tile.dataset.cam = cam.id;
     // 18.12. (Mikes Auftrag): Klick = Stream dieser Kamera an/aus —
     // kein select()/Kamera-Dialog, kein Wechsel des Haupt-Viewers.
     tile.onclick = () => gridToggleTile(cam.id);
@@ -2545,6 +2546,75 @@ async function gridLoad() {
 }
 
 // Kachel-Klick: MJPEG-Kanal nur dieser Kamera an/aus.
+// WebSocket-MJPEG-Verbindungen pro Kachel (21.12., Mikes GO: HTTP/2-
+// Alternative). WebSockets zählen NICHT gegen das ~6er-Verbindungslimit
+// von HTTP/1.1 — therefore skalieren sie auf beliebig viele Kacheln.
+// Pro Kamera EINE WS-Verbindung; JPEG-Frames werden auf den Canvas
+// gezeichnet. Bei Stream-Ende (WS close) wird der Canvas geleert.
+const gridWs = {};   // camId → { ws, canvas, ctx, raf, lastFrameAt }
+
+function gridWsStop(camId) {
+  const e = gridWs[camId];
+  if (!e) return;
+  try { e.ws?.close(); } catch {}
+  if (e.raf) cancelAnimationFrame(e.raf);
+  if (e.ctx) e.ctx.clearRect(0, 0, e.canvas.width, e.canvas.height);
+  delete gridWs[camId];
+}
+
+function gridWsStopAll() {
+  for (const id of Object.keys(gridWs)) gridWsStop(id);
+}
+
+function gridWsStart(camId) {
+  if (gridWs[camId]) return;   // läuft schon
+  const tile = document.querySelector(`#cam-grid .cam-tile[data-cam="${camId}"]`);
+  const canvas = tile?.querySelector("canvas.grid-stream");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  const ws = new WebSocket(`${proto}//${location.host}/ws/mjpeg/${camId}`);
+  ws.binaryType = "blob";
+  const entry = { ws, canvas, ctx, raf: null, lastFrameAt: 0 };
+  gridWs[camId] = entry;
+
+  ws.onmessage = (ev) => {
+    if (typeof ev.data === "string") {
+      // JSON-Header (wie Audio-WS): {type:"mjpeg-header",...}
+      try {
+        const h = JSON.parse(ev.data);
+        if (h.type === "mjpeg-header" && h.width) {
+          canvas.width = h.width;
+          canvas.height = Math.round(h.width * 9 / 16);
+        }
+      } catch {}
+      return;
+    }
+    // Binär-Frame (JPEG) → auf Canvas zeichnen
+    const blob = ev.data;
+    const bmp = createImageBitmap(blob);
+    bmp.then((img) => {
+      if (!entry.canvas) return;   // zwischenzeitlich gestoppt
+      // Canvas-Größe an erstes Bild anpassen (falls Header keine hatte)
+      if (!entry.canvas.width || entry.canvas.width === 300) {
+        entry.canvas.width = img.width;
+        entry.canvas.height = img.height;
+      }
+      entry.ctx.drawImage(img, 0, 0, entry.canvas.width, entry.canvas.height);
+      entry.lastFrameAt = Date.now();
+      img.close?.();
+    }).catch(() => {});
+  };
+  ws.onclose = () => {
+    // Stream-Ende oder Fehler — Canvas leeren, State abmelden.
+    if (gridWs[camId] === entry) {
+      if (entry.ctx) entry.ctx.clearRect(0, 0, entry.canvas.width, entry.canvas.height);
+      delete gridWs[camId];
+    }
+  };
+  ws.onerror = () => { /* onclose räumt auf */ };
+}
+
 async function gridToggleTile(camId) {
   const turnOn = !gridState.on[camId];
   try {
@@ -2570,6 +2640,7 @@ async function gridStopAll() {
     gridState.on[cam.id] = false;
     await api("POST", `/api/cameras/${cam.id}/mjpeg/stop`).catch(() => {});
   }
+  gridWsStopAll();   // WS-Verbindungen schließen
   gridRefresh();
   if (typeof _scheduleRefresh === "function") _scheduleRefresh();  // zurück auf 5s-Takt
 }
@@ -2586,18 +2657,20 @@ function gridRefresh() {
   //   dient nur als weicher Guard ("stopped"/"error" = aus, sonst an).
   //   So bleibt das Bild einer laufenden Kachel auch dann erhalten,
   //   wenn der 5s-Poll die Kacheln gerade neu baut.
-  document.querySelectorAll("#cam-grid img[data-cam]").forEach(img => {
-    const camId = img.dataset.cam;
+  // 21.12. (WebSocket-MJPEG): Statt <img src=MJPEG> jetzt WS-Verbindung
+  //   pro Kachel (gridWsStart/Stop). WebSockets zählen NICHT gegen das
+  //   ~6er-Verbindungslimit von HTTP/1.1 — therefore skalieren sie auf
+  //   beliebig viele Kacheln ohne Quemen.
+  document.querySelectorAll("#cam-grid canvas.grid-stream[data-cam]").forEach(canvas => {
+    const camId = canvas.dataset.cam;
     const cam = (state.cameras || []).find(c => c.id === camId);
     const toggleOn = !!gridState.on[camId];
-    // Weicher Guard: nur "stopped"/"error" unterdrücken das Bild —
-    // "connecting"/"running"/null (noch nicht polling) lassen es zu.
     const camBlockt = cam && (cam.state === "stopped" || cam.state === "error");
     const on = toggleOn && !camBlockt;
-    if (on && !img.src) {
-      img.src = `/api/cameras/${camId}/mjpeg?t=${Date.now()}`;
-    } else if (!on) {
-      img.removeAttribute("src");
+    if (on) {
+      gridWsStart(camId);   // startet nur wenn noch keine WS läuft
+    } else {
+      gridWsStop(camId);
     }
   });
 }
@@ -2628,35 +2701,38 @@ async function gridSyncTick() {
   if (!tiles.length) return;
   let aktiv = 0, erkennt = 0;
   await Promise.all(Array.from(tiles).map(async (tile) => {
-    const img = tile.querySelector("img[data-cam]");
-    const canvas = tile.querySelector(".grid-ki-canvas");
-    const camId = img?.dataset.cam;
-    if (!img || !canvas || !camId) return;
+    // 21.12. (WebSocket-MJPEG): Kacheln nutzen jetzt <canvas class="grid-
+    // stream"> statt <img>. Der KI-Overlay-Canvas wird an dessen Größe
+    // angepasst (statt an img.naturalWidth).
+    const streamCanvas = tile.querySelector("canvas.grid-stream[data-cam]");
+    const kiCanvas = tile.querySelector(".grid-ki-canvas");
+    const camId = streamCanvas?.dataset.cam;
+    if (!streamCanvas || !kiCanvas || !camId) return;
     const cam = state.cameras.find(c => c.id === camId);
-    // Canvas an Bildgröße anpassen (Kachel-Layout variiert)
-    if (img.naturalWidth) {
-      canvas.width = img.naturalWidth;
-      canvas.height = img.naturalHeight;
-      canvas.style.width = img.clientWidth + "px";
-      canvas.style.height = img.clientHeight + "px";
-      canvas.style.left = img.offsetLeft + "px";
-      canvas.style.top = img.offsetTop + "px";
+    // KI-Canvas an Stream-Canvas-Größe anpassen
+    if (streamCanvas.width) {
+      kiCanvas.width = streamCanvas.width;
+      kiCanvas.height = streamCanvas.height;
+      kiCanvas.style.width = streamCanvas.clientWidth + "px";
+      kiCanvas.style.height = streamCanvas.clientHeight + "px";
+      kiCanvas.style.left = streamCanvas.offsetLeft + "px";
+      kiCanvas.style.top = streamCanvas.offsetTop + "px";
     }
     let data = null;
     try { data = await api("GET", `/api/cameras/${camId}/ki/last`); }
     catch { data = null; }
-    const ctx = canvas.getContext("2d");
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const ctx = kiCanvas.getContext("2d");
+    ctx.clearRect(0, 0, kiCanvas.width, kiCanvas.height);
     const objs = (data && data.objects) || [];
-    if (!objs.length || !img.naturalWidth) {
-      canvas.style.display = "none";
+    if (!objs.length || !streamCanvas.width) {
+      kiCanvas.style.display = "none";
       return;
     }
-    canvas.style.display = "block";
+    kiCanvas.style.display = "block";
     aktiv += 1;
     erkennt += objs.length;
-    const sx = canvas.width / (data.frame_w || canvas.width);
-    const sy = canvas.height / (data.frame_h || canvas.height);
+    const sx = kiCanvas.width / (data.frame_w || kiCanvas.width);
+    const sy = kiCanvas.height / (data.frame_h || kiCanvas.height);
     for (const obj of objs) {
       const x = obj.box[0] * sx, y = obj.box[1] * sy;
       const w = obj.box[2] * sx, h = obj.box[3] * sy;

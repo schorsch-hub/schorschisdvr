@@ -1441,6 +1441,90 @@ async def audio_stats(cam_id: str):
     return audio_mgr.stats(cam_id)
 
 
+@app.websocket("/ws/mjpeg/{cam_id}")
+async def mjpeg_websocket(websocket: WebSocket, cam_id: str):
+    """MJPEG-Stream über WebSocket (21.12., Mikes GO: HTTP/2-Alternative).
+
+    WARUM: Chromium deckt nur ~6 gleichzeitige HTTP/1.1-Verbindungen pro
+    Host. Mehrere Langzeit-MJPEG-Streams (Mehrkamera-Raster) + Polling
+    sprengen das — die letzten MJPEG-Verbindungen quemmen fest. WebSockets
+    zählen NICHT gegen dieses Limit, therefore skalieren sie auf beliebig
+    viele Kacheln ohne TLS/HTTP/2-Overhead.
+
+    Protokoll: Der erste Frame ist ein JSON-Header (wie beim Audio-WS):
+      {"type": "mjpeg-header", "cam_id": ..., "width": ..., "height": ...}
+    Danach BINÄRE JPEG-Frames (ein Frame pro send_bytes). Der Client
+    zeichnet sie auf einen Canvas. Bei Stream-Ende (None aus Queue) wird
+    der WS geschlossen (code 1000).
+
+    Analog zum bestehenden MJPEG-REST-Endpoint (/api/cameras/{id}/mjpeg),
+    aber als WebSocket — gleiche Fan-out-Queue-Logik (mjpeg_queue /
+    mjpeg_unqueue), gleicher Idle-/Stall-Guard (note_client_seen /
+    note_frame), gleicher client_connect/disconnect-Zyklus.
+    """
+    await websocket.accept()
+    cam = manager.get_camera(cam_id)
+    if not cam:
+        await websocket.close(code=4404, reason="Kamera nicht gefunden")
+        return
+
+    # Stream sicherstellen (wie der REST-Endpoint): starten, falls tot.
+    if not (cam.mjpeg_process and cam.mjpeg_process.returncode is None):
+        await _await_proxy_ready(manager.get_camera(cam_id))
+        started = await manager.start_mjpeg(cam_id)
+        if not started:
+            await websocket.close(code=4503,
+                                  reason=f"Stream fehlgeschlagen: {cam.error or cam.state.value}")
+            return
+
+    # Header mit Auflösung (wie Audio-WS-Format-Header).
+    await websocket.send_json({
+        "type": "mjpeg-header",
+        "cam_id": cam_id,
+        "width": cam.view_width or manager.max_width,
+        "height": None,   # wird vom Client aus dem ersten Frame bestimmt
+    })
+
+    manager.client_connect(cam_id)
+    q = manager.mjpeg_queue(cam_id)
+    warte_seit = time.time()
+    try:
+        while True:
+            try:
+                frame = await asyncio.wait_for(q.get(), timeout=1.0)
+            except asyncio.TimeoutError:
+                frame = "timeout"
+            if frame is None:
+                # Reader beendet (Prozess tot). Watchdog am Werk?
+                if not manager.mjpeg_wanted(cam_id):
+                    logger.info("MJPEG-WS %s: Stream beendet", cam_id)
+                    break
+                if time.time() - warte_seit > 30:
+                    logger.warning("MJPEG-WS %s: kein Stream seit 30s — "
+                                   "Verbindung geschlossen", cam_id)
+                    break
+                continue
+            if frame == "timeout":
+                # Idle-Timer frisch halten (Watchdog hält den Stream lebendig).
+                manager.note_client_seen(cam_id)
+                continue
+            warte_seit = time.time()
+            manager.note_frame(cam_id)
+            manager.note_client_seen(cam_id)
+            await websocket.send_bytes(frame)
+    except WebSocketDisconnect:
+        logger.info("MJPEG-WS-Client getrennt: %s", cam_id)
+    except Exception as exc:
+        logger.warning("MJPEG-WS-Fehler %s: %s", cam_id, exc)
+    finally:
+        manager.mjpeg_unqueue(cam_id, q)
+        manager.client_disconnect(cam_id)
+        try:
+            await websocket.close(code=1000)
+        except Exception:
+            pass
+
+
 # ------------------------------------------------------------------ Baustein 2
 # Bewegungserkennung
 # ------------------------------------------------------------------

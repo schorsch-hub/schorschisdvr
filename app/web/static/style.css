@@ -1135,6 +1135,17 @@ button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err)
   background: #05070a;
 }
 
+/* 21.12. (WebSocket-MJPEG): Kachel-Stream-Canvas — wie .cam-tile img,
+   aber für den WS-Video-Canvas. display:block + 16:9 + cover, damit
+   die Kachel-Layout identisch bleibt zum alten <img>. */
+.cam-tile canvas.grid-stream {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  display: block;
+  background: #05070a;
+}
+
 .grid-controls {
   display: flex;
   flex-wrap: wrap;
