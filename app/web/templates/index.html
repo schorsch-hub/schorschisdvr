@@ -8,33 +8,33 @@
 </head>
 <body>
 <header class="topbar">
-  <div class="brand">📹 SchorschisDVR <span class="version-badge" data-version="{{ version }}" title="Build-Datum der laufenden App · in Klammern die Version (Git-Commit)">{{ version_date }} ({{ version }})</span> <span class="badge">Streaming · Motion · Aufnahme · Timeline · Zonen · Speicher</span> <span class="developed-by" title="Entwickelt von Schorsch, dem KI-Assistenten von Mike">developed by <strong>Schorsch</strong> (KI-Assistent)</span></div>
-  <div class="health" id="health">verbinde…</div>
+  <div class="brand">📹 SchorschisDVR <span class="version-badge" data-version="{{ version }}" title="Build-Datum der laufenden App · in Klammern die Version (Git-Commit)">{{ version_date }} ({{ version }})</span> <span class="badge" data-i18n="app.tagline">Streaming · Motion · Aufnahme · Timeline · Zonen · Speicher</span> <span class="developed-by" title="Entwickelt von Schorsch, dem KI-Assistenten von Mike">developed by <strong>Schorsch</strong> (KI-Assistent)</span></div>
+  <div class="health" id="health" data-i18n="health.connecting">verbinde…</div>
 </header>
 
 <main class="layout">
   <section class="cameras">
-    <h2>Kameras</h2>
+    <h2 data-i18n="nav.cameras">Kameras</h2>
     <div id="camera-list" class="camera-list">Lade…</div>
 
     <!-- Kamera hinzufügen: direkt im Kamera-Menü (9.11.). Öffnet dasselbe
          Modal wie der Button in der Leiste — ein Ziel, zwei Wege. -->
-    <button id="btn-add-camera" class="btn-add-camera" type="button">➕ Kamera hinzufügen</button>
+    <button id="btn-add-camera" class="btn-add-camera" type="button" data-i18n="btn.addCamera">➕ Kamera hinzufügen</button>
   </section>
 
   <section class="viewer">
     <div class="viewer-header">
-      <h2 id="viewer-title">Live-View</h2>
+      <h2 id="viewer-title" data-i18n="nav.liveview">Live-View</h2>
       <span id="stream-state" class="badge muted" title="Zustand des Stream-Kanals">—</span>
       <div class="viewer-actions">
-        <button id="btn-probe" disabled>Probe</button>
-        <button id="btn-play" disabled>Play</button>
-        <button id="btn-stop" disabled>Stop</button>
+        <button id="btn-probe" disabled data-i18n="btn.probe">Probe</button>
+        <button id="btn-play" disabled data-i18n="btn.play">Play</button>
+        <button id="btn-stop" disabled data-i18n="btn.stop">Stop</button>
         <button id="btn-audio-on" disabled title="Echtzeit-Ton an/aus (WebSocket-Roh-PCM)">🔇</button>
         <input id="audio-vol" type="range" min="0" max="100" value="100" disabled title="Lautstärke (Echtzeit-Ton)" style="width:76px; align-self:center">
-        <button id="btn-motion" disabled>Motion</button>
-        <button id="btn-motion-stop" disabled class="muted-btn">Motion-Aus</button>
-        <button id="btn-delete" disabled class="danger">Löschen</button>
+        <button id="btn-motion" disabled data-i18n="btn.motion">Motion</button>
+        <button id="btn-motion-stop" disabled class="muted-btn" data-i18n="btn.motionStop">Motion-Aus</button>
+        <button id="btn-delete" disabled class="danger" data-i18n="btn.delete">Löschen</button>
       </div>
     </div>
     <!-- Audio-Waveform (26.11., Mikes Wunsch): Tonspur-Visualisierung
@@ -269,33 +269,33 @@
     <!-- 22.12. (Mikes GO): Server-Settings-Panel — Pfade (read-only,
          Env-driven), Modelle (YOLO), Sprache. Persistent in settings.json. -->
     <div class="settings-panel">
-      <h3>⚙️ Einstellungen</h3>
+      <h3>⚙️ <span data-i18n="panel.settings">Einstellungen</span></h3>
 
-      <h4>Sprache</h4>
+      <h4 data-i18n="settings.language">Sprache</h4>
       <div class="settings-row">
-        <label for="set-language">UI-Sprache</label>
+        <label for="set-language" data-i18n="settings.language">UI-Sprache</label>
         <select id="set-language">
           <option value="de">Deutsch</option>
           <option value="en">English</option>
         </select>
       </div>
-      <p class="muted small">Sprache für die Oberfläche. (Vollständige Übersetzung folgt — aktuell nur Vorbereitung.)</p>
+      <p class="muted small">Sprache für die Oberfläche. (Übersetzung in Arbeit — sichtbare Elemente sind bereits umgeschaltet.)</p>
 
-      <h4>KI-Modell</h4>
+      <h4 data-i18n="settings.model">KI-Modell</h4>
       <div class="settings-row">
-        <label for="set-model-path">Modell-Pfad (ONNX)</label>
+        <label for="set-model-path" data-i18n="settings.modelPath">Modell-Pfad (ONNX)</label>
         <input type="text" id="set-model-path" placeholder="models/yolo11n_opset21.onnx">
       </div>
       <div class="settings-row">
-        <label for="set-ki-input">Inferenz-Auflösung (px)</label>
+        <label for="set-ki-input" data-i18n="settings.inputSize">Inferenz-Auflösung (px)</label>
         <input type="number" id="set-ki-input" min="160" max="1280" step="32" value="640">
         <span id="set-model-status" class="muted small"></span>
       </div>
       <p class="muted small">Leer = Standard (<code>models/yolo11n_opset21.onnx</code>). Lower Auflösung = schneller, weniger genau.</p>
 
-      <h4>Server-Pfade <span class="muted small">(read-only)</span></h4>
+      <h4><span data-i18n="settings.serverPaths">Server-Pfade</span> <span class="muted small" data-i18n="settings.readonly">(read-only)</span></h4>
       <div id="set-paths" class="settings-paths">
-        <p class="muted small">Lade…</p>
+        <p class="muted small" data-i18n="common.loading">Lade…</p>
       </div>
       <p class="muted small">Diese Pfade sind per Umgebungsvariable gesetzt (Bind-Mounts überleben Container-Neustarts) und hier nicht änderbar.</p>
 
@@ -606,6 +606,147 @@
 </main>
 
 <script>
+// ============================================================================
+// i18n (22.12., Mikes GO: UI-Übersetzung de/en)
+// ============================================================================
+// Framework: data-i18n-Attribute auf Elementen + I18N-Objekt (de/en). 
+// applyLanguage() wandelt alle [data-i18n] + [data-i18n-title] + 
+// [data-i18n-placeholder] um. Sprache kommt aus settings.json (GET 
+// /api/settings → language), wird per <html lang> + persistiert.
+//
+// STRATEGIE: Nicht alle 188 Strings auf einmal (zu groß für einen Pass), 
+// sondern die SICHTBARSTEN zuerst (Header, Panel-Titel, Haupt-Buttons, 
+// Settings). Restliche Strings folgen in Iterationen — sie bleiben dann 
+// deutsch, bis sie mit data-i18n markiert sind. 
+const I18N = {
+  de: {
+    "app.tagline": "Streaming · Motion · Aufnahme · Timeline · Zonen · Speicher",
+    "nav.cameras": "Kameras",
+    "nav.liveview": "Live-View",
+    "btn.addCamera": "➕ Kamera hinzufügen",
+    "btn.probe": "Probe",
+    "btn.play": "Play",
+    "btn.stop": "Stop",
+    "btn.motion": "Motion",
+    "btn.motionStop": "Motion-Aus",
+    "btn.delete": "Löschen",
+    "panel.ptz": "PTZ",
+    "panel.imaging": "Bild",
+    "panel.ki": "KI",
+    "panel.motion": "Motion",
+    "panel.record": "Aufnahme",
+    "panel.timeline": "Timeline",
+    "panel.zones": "Zonen",
+    "panel.grid": "Raster",
+    "panel.storage": "Speicher",
+    "panel.log": "Log",
+    "panel.history": "Historie",
+    "panel.rules": "Regeln",
+    "panel.timelapse": "Zeitraffer",
+    "panel.settings": "Einstellungen",
+    "settings.language": "UI-Sprache",
+    "settings.model": "KI-Modell",
+    "settings.modelPath": "Modell-Pfad (ONNX)",
+    "settings.inputSize": "Inferenz-Auflösung (px)",
+    "settings.serverPaths": "Server-Pfade",
+    "settings.readonly": "(read-only)",
+    "settings.save": "Speichern",
+    "common.refresh": "Aktualisieren",
+    "common.apply": "Übernehmen",
+    "common.close": "Schließen",
+    "common.cancel": "Abbrechen",
+    "common.loading": "Lade…",
+    "common.none": "Keine",
+    "common.save": "Speichern",
+    "health.connecting": "verbinde…",
+    "noCameraSelected": "Keine Kamera ausgewählt",
+  },
+  en: {
+    "app.tagline": "Streaming · Motion · Recording · Timeline · Zones · Storage",
+    "nav.cameras": "Cameras",
+    "nav.liveview": "Live View",
+    "btn.addCamera": "➕ Add camera",
+    "btn.probe": "Probe",
+    "btn.play": "Play",
+    "btn.stop": "Stop",
+    "btn.motion": "Motion",
+    "btn.motionStop": "Motion off",
+    "btn.delete": "Delete",
+    "panel.ptz": "PTZ",
+    "panel.imaging": "Image",
+    "panel.ki": "AI",
+    "panel.motion": "Motion",
+    "panel.record": "Recording",
+    "panel.timeline": "Timeline",
+    "panel.zones": "Zones",
+    "panel.grid": "Grid",
+    "panel.storage": "Storage",
+    "panel.log": "Log",
+    "panel.history": "History",
+    "panel.rules": "Rules",
+    "panel.timelapse": "Timelapse",
+    "panel.settings": "Settings",
+    "settings.language": "UI language",
+    "settings.model": "AI model",
+    "settings.modelPath": "Model path (ONNX)",
+    "settings.inputSize": "Inference resolution (px)",
+    "settings.serverPaths": "Server paths",
+    "settings.readonly": "(read-only)",
+    "settings.save": "Save",
+    "common.refresh": "Refresh",
+    "common.apply": "Apply",
+    "common.close": "Close",
+    "common.cancel": "Cancel",
+    "common.loading": "Loading…",
+    "common.none": "None",
+    "common.save": "Save",
+    "health.connecting": "connecting…",
+    "noCameraSelected": "No camera selected",
+  },
+};
+
+let currentLang = "de";
+
+function applyLanguage() {
+  const dict = I18N[currentLang] || I18N.de;
+  document.documentElement.lang = currentLang;
+  document.querySelectorAll("[data-i18n]").forEach(el => {
+    const key = el.dataset.i18n;
+    if (dict[key] !== undefined) el.textContent = dict[key];
+  });
+  document.querySelectorAll("[data-i18n-title]").forEach(el => {
+    const key = el.dataset.i18nTitle;
+    if (dict[key] !== undefined) el.title = dict[key];
+  });
+  document.querySelectorAll("[data-i18n-placeholder]").forEach(el => {
+    const key = el.dataset.i18nPlaceholder;
+    if (dict[key] !== undefined) el.placeholder = dict[key];
+  });
+  // Panel-Buttons (aus MODAL_PANELS generiert) — Label je i18n-Key
+  // aktualisieren, falls der Key übersetzt ist.
+  if (typeof MODAL_PANELS !== "undefined") {
+    MODAL_PANELS.forEach(p => {
+      if (!p.i18n || dict[p.i18n] === undefined) return;
+      const btn = document.querySelector(`.panel-bar-btn[data-panel="${p.cls}"]`);
+      if (btn) {
+        const icon = btn.querySelector(".pb-icon");
+        btn.innerHTML = `<span class="pb-icon">${p.icon}</span>${dict[p.i18n]}`;
+      }
+    });
+  }
+}
+
+// Sprache aus settings.json laden + anwenden (beim Start).
+async function initLanguage() {
+  try {
+    const d = await api("GET", "/api/settings");
+    currentLang = (d.settings && d.settings.language) || "de";
+  } catch { currentLang = "de"; }
+  applyLanguage();
+  const sel = document.getElementById("set-language");
+  if (sel) sel.value = currentLang;
+}
+
 const state = { selected: null, cameras: [] };
 
 // Welcher Stream ist aktuell in der Live-View sichtbar?
@@ -659,20 +800,20 @@ setInterval(kiRefresh, 5000);
 // ESC oder Klick auf Backdrop/X schließt. Kein localStorage nötig —
 // Modal ist per Definition geschlossen bis der Nutzer es öffnet.
 const MODAL_PANELS = [
-  { cls: "ptz-panel",      label: "PTZ",        icon: "🎛️" },
-  { cls: "imaging-panel",  label: "Bild",       icon: "🌗" },
-  { cls: "ki-panel",       label: "KI",          icon: "🧠" },
-  { cls: "motion-panel",   label: "Motion",      icon: "🏃" },
-  { cls: "record-panel",   label: "Aufnahme",    icon: "🔴" },
-  { cls: "timeline-panel", label: "Timeline",    icon: "📅" },
-  { cls: "zones-panel",    label: "Zonen",       icon: "🗺️" },
-  { cls: "grid-panel",     label: "Raster",      icon: "🖼️" },
-  { cls: "storage-panel",  label: "Speicher",    icon: "💾" },
-  { cls: "log-panel",      label: "Log",         icon: "📜" },
-  { cls: "history-panel",   label: "Historie",     icon: "🕘" },
-  { cls: "rules-panel",    label: "Regeln",       icon: "🕐" },
-  { cls: "tl-panel",        label: "Zeitraffer",    icon: "⏱️" },
-  { cls: "settings-panel",  label: "Einstellungen", icon: "⚙️" },   // 22.12. (Mikes GO)
+  { cls: "ptz-panel",      label: "PTZ",        icon: "🎛️", i18n: "panel.ptz" },
+  { cls: "imaging-panel",  label: "Bild",       icon: "🌗", i18n: "panel.imaging" },
+  { cls: "ki-panel",       label: "KI",          icon: "🧠", i18n: "panel.ki" },
+  { cls: "motion-panel",   label: "Motion",      icon: "🏃", i18n: "panel.motion" },
+  { cls: "record-panel",   label: "Aufnahme",    icon: "🔴", i18n: "panel.record" },
+  { cls: "timeline-panel", label: "Timeline",    icon: "📅", i18n: "panel.timeline" },
+  { cls: "zones-panel",    label: "Zonen",       icon: "🗺️", i18n: "panel.zones" },
+  { cls: "grid-panel",     label: "Raster",      icon: "🖼️", i18n: "panel.grid" },
+  { cls: "storage-panel",  label: "Speicher",    icon: "💾", i18n: "panel.storage" },
+  { cls: "log-panel",      label: "Log",         icon: "📜", i18n: "panel.log" },
+  { cls: "history-panel",  label: "Historie",    icon: "🕘", i18n: "panel.history" },
+  { cls: "rules-panel",    label: "Regeln",      icon: "🕐", i18n: "panel.rules" },
+  { cls: "tl-panel",       label: "Zeitraffer",  icon: "⏱️", i18n: "panel.timelapse" },
+  { cls: "settings-panel", label: "Einstellungen", icon: "⚙️", i18n: "panel.settings" },   // 22.12. (Mikes GO)
 ];
 
 // Button-Leiste aufbauen
@@ -3176,17 +3317,28 @@ if ($("set-save")) {
   $("set-save").onclick = async () => {
     const st = $("set-status");
     try {
+      const newLang = $("set-language")?.value || "de";
       await api("POST", "/api/settings", {
-        language: $("set-language")?.value || "de",
+        language: newLang,
         model_path: $("set-model-path")?.value || "",
         ki_input_size: parseInt($("set-ki-input")?.value || "640", 10),
       });
+      if (newLang !== currentLang) { currentLang = newLang; applyLanguage(); }
       if (st) st.textContent = "Gespeichert ✓";
       setLoad();   // Modell-Status neu prüfen
     } catch (e) {
       if (st) st.textContent = "Fehler: " + e.message;
     }
   };
+
+  // 22.12. (i18n): Sprach-Dropdown SOFORT anwenden (live-Vorschau beim
+  // Wechsel, ohne auf Speichern zu warten). Persistiert über Speichern.
+  if ($("set-language")) {
+    $("set-language").onchange = (e) => {
+      currentLang = e.target.value === "en" ? "en" : "de";
+      applyLanguage();
+    };
+  }
 }
 
 // --- Backup & Restore (7.12.) -----------------------------------------
@@ -3335,6 +3487,8 @@ select = async function(camId) {
 };
 
 refresh();
+// 22.12. (i18n): Sprache aus settings.json laden + anwenden (beim Start).
+initLanguage();
 // 21.12. (Mikes Raster-Bug: nur 2 von 4 Streams): Chromium deckt nur
 //   ~6 gleichzeitige HTTP/1.1-Verbindungen pro Host. 4 Langzeit-MJPEG-
 //   Streams + 5s-Polls (/api/cameras, /api/health) sprengen das → die
