@@ -1,7 +1,7 @@
 # SchorschisDVR — REST-API
 
-> **Version:** 0.1.0 · **Generiert:** 2026-12-21 03:24 UTC  
-> **Grundlage:** Live-OpenAPI-Schema von `http://127.0.0.1:8091/openapi.json` (83 Endpoints, automatisch von FastAPI).  
+> **Version:** 0.1.0 · **Generiert:** 2026-12-22 02:47 UTC  
+> **Grundlage:** Live-OpenAPI-Schema von `http://127.0.0.1:8091/openapi.json` (84 Endpoints, automatisch von FastAPI).  
 > **Neu generieren:** `python3 standalone/gen_api_docs.py --base-url http://127.0.0.1:8091 --out API.md` — die Doku driftet nie vom Code ab, weil sie aus dem Schema gebaut wird.
 
 **Base-URL:** `http://127.0.0.1:8091`  
@@ -327,13 +327,10 @@ ohne TLS/HTTP/2-Overhead.
 2. Danach BINÄRE JPEG-Frames (ein Frame pro `send_bytes`)
 3. Bei Stream-Ende: WebSocket wird geschlossen (code 1000)
 
-**Analogie:** Gleiche Fan-out-Queue-Logik + Idle-/Stall-Guard wie der
-REST-Endpoint `/api/cameras/{cam_id}/mjpeg` — nur als WebSocket statt
-multipart/x-mixed-replace.
-
 **Hinweis:** WebSocket-Endpoints werden von FastAPI NICHT im OpenAPI-
 Schema gelistet (deshalb fehlt dieser Entry in der generierten Doku —
-er wurde manuell ergänzt).
+er wurde manuell ergänzt; bei jeder API.md-Regenerierung WIEDER
+hinzufügen).
 
 | Parameter | Ort | Typ | Pflicht | Beschreibung |
 |---|---|---|---|---|
@@ -605,6 +602,8 @@ Timeline
 |---|---|---|---|---|
 | `cam_id` | path | `string` | ✅ | – |
 | `refresh` | query | `boolean` |  | Default: `False` |
+| `day` | query | `any` |  | – |
+| `days` | query | `integer` |  | Default: `1` |
 
 ### `GET /api/cameras/{cam_id}/timeline/clips`
 
@@ -615,6 +614,29 @@ Timeline Clips
 | `cam_id` | path | `string` | ✅ | – |
 | `page` | query | `integer` |  | Default: `1` |
 | `per_page` | query | `integer` |  | Default: `20` |
+| `day` | query | `any` |  | – |
+| `days` | query | `integer` |  | Default: `1` |
+
+### `GET /api/cameras/{cam_id}/timeline/nav`
+
+Vorheriger/nächster Nicht-Leer-Slot (Sprung-Navigation).
+
+<details><summary>Details</summary>
+
+22.12. (Mikes Bug: 'Nav fehlgeschlagen'): Der Endpoint fehlte seit
+dem HLS/WebRTC-Cleanup (dfb7355, 12.12.) — tlGotoSlot rief ihn
+weiter auf → 404 → 'Nav fehlgeschlagen'. slot_nav() in timeline.py
+existierte bereits, nur der Endpoint wurde mit entfernt. Jetzt
+wiederhergestellt + day/days-Parameter (Mehrtages-Kontext).
+
+</details>
+
+| Parameter | Ort | Typ | Pflicht | Beschreibung |
+|---|---|---|---|---|
+| `cam_id` | path | `string` | ✅ | – |
+| `hour` | query | `integer` |  | Default: `0` |
+| `day` | query | `any` |  | – |
+| `days` | query | `integer` |  | Default: `1` |
 
 ### `GET /api/cameras/{cam_id}/buffer/{segment}`
 

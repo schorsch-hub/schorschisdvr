@@ -26,6 +26,31 @@
 | **Steuerung** | PTZ (inkl. GLY/NAV-Sonderfälle), ONVIF-Imaging, Audio-WebSocket |
 | **Public-Repo** | `schorsch-hub/schorschisdvr` — saubere Historie, keine echten Geräte-Daten |
 
+### ✅ Erledigt 22.12.: Timeline Mehrtages + Snapshots in der Speicherverwaltung + Bug-Fixes
+
+Mike-Session am 22.12. (6 Commits, alle deployed + verifiziert):
+
+- **Timeline Mehrtages-Ansicht** (`94b59b5`): Tabs Heute/Gestern/Woche
+  über dem Strip. Backend `build_timeline(day, days)` filtert nach
+  Tag(e); API `/timeline` + `/timeline/clips` mit day/days. Garten-PC:
+  Woche zeigt jetzt 58 Clips (vorher nur 1 — die 15.12.-Clips waren
+  unsichtbar gefiltert).
+- **Timeline-Bugs** (`e6dfd18`): nav-Endpoint fehlte seit dem
+  HLS/WebRTC-Cleanup (12.12.) → „Nav fehlgeschlagen"; Doppel-`id`
+  (Zwei `<video id="tl-video">`) → Clip-Klick traf das versteckte
+  Zeitraffer-Video, Player blieb leer. Beides gefixt.
+- **Storage-Policy-Feld-Overwrite** (`48d4711`): Policy-Felder wurden
+  im 5s-Poll überschrieben (Eingabe des Nutzers floh). Fix: Felder nur
+  setzen, wenn das Panel NICHT offen ist.
+- **Snapshots in der Speicherverwaltung** (`426747b`): Anzahl + Größe
+  werden jetzt angezeigt (vorher unsichtbar: Garten-PC 27752 Snapshots/
+  3.8 GB!); Aufräum-Button löscht sie mit.
+- **Snapshot-Alter-Limit** (`7cbb152`): `snapshot_max_age_days` in der
+  Policy (default 30) — Auto-Cleanup löscht Snapshots älter als X Tage.
+  Storage-Panel-Feld zum Einstellen (0 = nie).
+- **Timeline-Leer-Text** (`32034f2`): „Keine Aufnahmen gestern" statt
+  falschem „heute" (Text hängt am Tab-Range, nicht an days).
+
 ### ✅ Erledigt 21.12.: WebSocket-MJPEG + Raster-Härtung + Traversal-Cam-Fix
 
 Mikes GO + mehrere Bug-Fund-Runden am Mehrkamera-Raster:

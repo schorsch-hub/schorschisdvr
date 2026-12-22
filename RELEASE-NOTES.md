@@ -6,6 +6,32 @@
 
 ---
 
+## Version 1.3 (22.12.2026) — Timeline Mehrtages + Snapshots in der Speicherverwaltung
+
+### Neu (`94b59b5`/`e6dfd18`/`48d4711`/`426747b`/`7cbb152`/`32034f2`, deployed auf beiden Boxen)
+
+| Bereich | Was dazukam |
+|---|---|
+| **Timeline Mehrtages** | Tabs **Heute/Gestern/Woche** über dem Strip. Backend `build_timeline(day, days)` filtert nach Tag(e); API `/timeline` + `/timeline/clips` mit `day`/`days`. Vorher: nur heutige Clips sichtbar (Garten-PC: 1 Clip statt 58 in der Woche). |
+| **Timeline-Bugs** | nav-Endpoint `/timeline/nav` wiederhergestellt (fehlte seit dem HLS/WebRTC-Cleanup 12.12. → „Nav fehlgeschlagen"). Doppel-`id`-Bug behoben (Zwei `<video id="tl-video">` → Clip-Klick traf das versteckte Zeitraffer-Video; Timeline-Video jetzt `tl-clip-video`). |
+| **Storage-Policy-Fix** | Policy-Felder wurden im 5s-Poll überschrieben (Nutzer-Eingabe floh). Fix: Felder nur setzen, wenn das Speicher-Panel NICHT offen ist. |
+| **Snapshots sichtbar** | Speicherverwaltung zeigt jetzt **Anzahl + Größe** der Snapshots (Dauer + Motion). Vorher unsichtbar: Garten-PC 27752 Snapshots/3.8 GB seit Dec 6. Aufräum-Button löscht sie mit. |
+| **Snapshot-Alter-Limit** | `snapshot_max_age_days` in der Policy (default **30**) — Auto-Cleanup (5 min) löscht Snapshots älter als X Tage. Storage-Panel-Feld (0 = nie). |
+| **Timeline-Leer-Text** | „Keine Aufnahmen gestern" statt falschem „heute" — Text hängt am aktiven Tab-Range. |
+
+### Stolpersteine (für künftige Pflege)
+
+- **Doppel-`id` in HTML**: Zwei Panels mit `<video id="tl-video">` —
+  `$("tl-video")` griff immer das erste (versteckte). Beiähnlichen
+  Elemente in Panels eindeutige IDs vergeben.
+- **API.md-Regenerierung**: `gen_api_docs.py` überschreibt die manuell
+  ergänzte WS-Doku (`/ws/mjpeg`) — nach jeder Regenerierung WIEDER
+  einfügen (FastAPI listet WebSocket nicht im OpenAPI-Schema).
+- **5s-Poll vs. Formulare**: Alle Panel-Refreshes müssen prüfen, ob das
+  Panel offen ist, bevor sie Eingabefelder überschreiben.
+
+---
+
 ## Version 1.2 (21.12.2026) — WebSocket-MJPEG + Raster-Härtung
 
 ### Neu (`1fc076b`/`f3f6201`/`7abdaff`/`bc64997`/`a7471bb`/`e71997b`/`ece3db7`, deployed auf beiden Boxen)
