@@ -410,7 +410,14 @@
         <div class="tl-viewer-bar">
           <span id="tl-mode-label" class="muted small">Clip-Modus</span>
         </div>
-        <video id="tl-video" controls playsinline preload="metadata"></video>
+        <!-- 22.12. (Mikes Bug: Clip-Klick startet Player nicht): Zwei
+             <video id="tl-video"> (Zeitraffer-Panel + Timeline-Panel) war
+             ein Doppel-id — $("tl-video") griff das ERSTE (Zeitraffer,
+             versteckt), aber die Clip-Liste ist im Timeline-Panel. Der
+             Klick setzte src auf das falsche (versteckte) Video → der
+             sichtbare Player blieb leer. Fix: Timeline-Video bekommt eine
+             eigene ID (tl-clip-video), Clip-Play-Handler zielt darauf. -->
+        <video id="tl-clip-video" controls playsinline preload="metadata"></video>
       </div>
       <div id="tl-clips" class="tl-clips"></div>
       <div class="tl-pager">
@@ -2336,7 +2343,9 @@ async function tlLoadClips() {
         const url = ev.currentTarget.dataset.url;
         // Clip-Play bricht den DVR-Modus ab (sonst würde die VOD-Quelle
         // vom v.src getauscht, ohne dass Label/Button zurückgedreht werden).
-        const v = $("tl-video");
+        // 22.12.: tl-clip-video (eigene ID, NICHT tl-video — das greift
+        // das versteckte Zeitraffer-Video, Doppel-id-Bug).
+        const v = $("tl-clip-video");
         v.src = url;
         v.play().catch(() => {});
       };

@@ -2120,6 +2120,23 @@ async def timeline_clips(cam_id: str, page: int = 1, per_page: int = 20,
     return paginate(data, page=page, per_page=per_page)
 
 
+@app.get("/api/cameras/{cam_id}/timeline/nav")
+async def timeline_nav(cam_id: str, hour: int = 0,
+                        day: Optional[str] = None, days: int = 1):
+    """Vorheriger/nächster Nicht-Leer-Slot (Sprung-Navigation).
+
+    22.12. (Mikes Bug: 'Nav fehlgeschlagen'): Der Endpoint fehlte seit
+    dem HLS/WebRTC-Cleanup (dfb7355, 12.12.) — tlGotoSlot rief ihn
+    weiter auf → 404 → 'Nav fehlgeschlagen'. slot_nav() in timeline.py
+    existierte bereits, nur der Endpoint wurde mit entfernt. Jetzt
+    wiederhergestellt + day/days-Parameter (Mehrtages-Kontext).
+    """
+    if not manager.get_camera(cam_id):
+        raise HTTPException(404, "Kamera nicht gefunden")
+    data = await timeline_index.build_timeline(cam_id, day=day, days=days)
+    return slot_nav(data, hour)
+
+
 @app.get("/api/cameras/{cam_id}/buffer/{segment}")
 async def buffer_segment(cam_id: str, segment: str):
     """Raw TS-Segment aus dem Rolling-Buffer (DVR-Modus-Quelle)."""
