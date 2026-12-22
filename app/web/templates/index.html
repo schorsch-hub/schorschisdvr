@@ -2286,15 +2286,20 @@ if ($("wttl-refresh")) $("wttl-refresh").onclick = () => wttlLoad();
 
 // --- Baustein 4: Timeline-Wiedergabe ---------------------------------
 const tlState = { page: 1, perPage: 5, total: 0, pages: 0, timer: null,
-                   day: null, days: 1 };   // 22.12.: Mehrtages-Filter
+                   day: null, days: 1, range: "today" };   // 22.12.: Mehrtages-Filter + aktiver Tab-Range
 
 function tlRenderStrip(data) {
   const strip = $("tl-strip");
   if (!strip) return;
   const filled = data.slots.filter(s => s.count > 0);
   if (!filled.length) {
-    // 22.12.: Text je nach gewähltem Zeitraum (Heute/Gestern/Woche)
-    const label = tlState.days > 1 ? "im gewählten Zeitraum" : "heute";
+    // 22.12. (Mikes Bug: 'Gestern' sagte 'keine Aufnahme heute'): Text
+    //   hängt am aktiven Tab-Range (tlState.range), NICHT an days
+    //   (Gestern ist auch days=1, wie Heute — deshalb vorher falsches
+    //   'heute').
+    const label = tlState.range === "yesterday" ? "gestern"
+                : tlState.range === "week" ? "in der letzten Woche"
+                : "heute";
     strip.innerHTML = `<span class='muted'>Keine Aufnahmen ${label}.</span>`;
     return;
   }
@@ -2415,6 +2420,10 @@ function tlSetActiveDay(range) {
     tlState.day = _fmtDay(now);
     tlState.days = 7;
   }
+  // 22.12. (Mikes Bug: 'Gestern' sagte 'keine Aufnahme heute'): Den
+  //   aktiven Range merken — der Leer-Text hängt davon ab, NICHT nur an
+  //   days (Gestern ist auch days=1, wie Heute).
+  tlState.range = range;
   // Tab-UI aktualisieren
   document.querySelectorAll(".tl-day-tab").forEach(b => {
     b.classList.toggle("active", b.dataset.range === range);
