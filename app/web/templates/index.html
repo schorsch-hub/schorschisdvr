@@ -2940,13 +2940,23 @@ async function stRefresh() {
     ]);
     stState.policy = pol;
     const p = pol;
-    $("st-max-gb").value = p.max_total_gb;
-    $("st-max-age").value = p.max_age_days;
-    if ($("st-buffer-age")) $("st-buffer-age").value = p.buffer_max_age_days;
-    if ($("st-buffer-gb")) $("st-buffer-gb").value = p.buffer_max_gb ?? 2.0;
-    $("st-min-free").value = p.min_free_gb;
-    $("st-interval").value = p.check_interval_s;
-    $("st-enabled").checked = p.enabled;
+    // 22.12. (Mikes Bug: Policy-Buttons werden alle 5s auf alte Werte
+    //   zurückgesetzt): stRefresh läuft im 5s-Poll UND beim Panel-Öffnen.
+    //   Beim ÖFFNEN sollen die Felder die Server-Werte laden (ok), aber
+    //   IM POLL dürfen sie die Eingabe des Nutzers NICHT überschreiben.
+    //   Fix: Policy-Felder nur setzen, wenn das Speicher-Panel NICHT
+    //   offen ist (Klasse .open fehlt). Usage/Events ziehen immer nach
+    //   (die darf der Poll aktuell halten).
+    const panelOpen = document.querySelector(".storage-panel")?.classList.contains("open");
+    if (!panelOpen) {
+      $("st-max-gb").value = p.max_total_gb;
+      $("st-max-age").value = p.max_age_days;
+      if ($("st-buffer-age")) $("st-buffer-age").value = p.buffer_max_age_days;
+      if ($("st-buffer-gb")) $("st-buffer-gb").value = p.buffer_max_gb ?? 2.0;
+      $("st-min-free").value = p.min_free_gb;
+      $("st-interval").value = p.check_interval_s;
+      $("st-enabled").checked = p.enabled;
+    }
     stRenderUsage(usage);
     stRenderEvents(evs.events || []);
   } catch (e) {
