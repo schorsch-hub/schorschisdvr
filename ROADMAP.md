@@ -2379,7 +2379,6 @@ nicht *falsch* — sie wären nur *nicht mehr nötig*.
 eigenem Container `schorschisdvr` (Port 8091, Compose in `standalone/`).
 AgentZero-Updates/Recreates treffen die DVR **nicht** mehr.
 
-Ablauf + Verifikation: `standalone/CUTOVER-LOG.md` (durchgeführt 23.11. ~01:00–01:45).
 
 ### Was damit erledigt/entkoppelt ist
 - [x] Standalone-Image `schorschisdvr:local` (Dockerfile + Compose + prepare-data.sh)

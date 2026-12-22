@@ -259,7 +259,6 @@ RELEASE-NOTES.md # Versionsstände und Änderungen
 - [`API.md`](API.md) — vollständige REST-API (aus dem OpenAPI-Schema generiert)
 - [`ROADMAP.md`](ROADMAP.md) — Feature-Roadmap und Status
 - [`RELEASE-NOTES.md`](RELEASE-NOTES.md) — Versionen und Änderungen
-- [`standalone/CUTOVER.md`](standalone/CUTOVER.md) — Hintergrund zum eigenständigen Container
 
 ## Entwicklung
 

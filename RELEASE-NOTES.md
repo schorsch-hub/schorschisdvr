@@ -245,7 +245,6 @@ Health-Checks: `curl -s localhost:8091/api/health` (u. a. `…/api/ki/status`, `
 | `README.md` | Überblick, Quickstart, Konfiguration |
 | `API.md` | Vollständige REST-API (aus dem Schema generiert, aktuell 80 Endpunkte) |
 | `ROADMAP.md` | Feature-Roadmap und Status |
-| `standalone/CUTOVER.md` | Hintergrund zum eigenständigen Container |
 
 ---
 
