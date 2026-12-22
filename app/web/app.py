@@ -3083,6 +3083,101 @@ async def storage_events(limit: int = 50):
     return {"events": storage_mgr.list_events(limit=limit)}
 
 
+# ------------------------------------------------------------------ Settings
+# 22.12. (Mikes GO): Server-Settings-Panel — Pfade (read-only, da Env-driven),
+# Modelle (YOLO), Sprache. Persistent in settings.json (neben config.json,
+# überlebt Neustarts/Recreates — wie die restlichen Daten Bind-Mounts).
+
+SETTINGS_PATH = CONFIG_PATH.parent / "settings.json"
+
+DEFAULT_SETTINGS = {
+    "language": "de",          # UI-Sprache (de/en)
+    "model_path": "",          # leer = Default (models/yolo11n_opset21.onnx)
+    "ki_input_size": 640,      # YOLO-Inferenz-Auflösung
+}
+
+
+def _load_settings() -> dict:
+    """settings.json lesen (Defaults für fehlende Felder)."""
+    s = dict(DEFAULT_SETTINGS)
+    if SETTINGS_PATH.exists():
+        try:
+            data = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                s.update({k: v for k, v in data.items() if k in DEFAULT_SETTINGS})
+        except (OSError, ValueError) as exc:
+            logger.warning("settings.json unlesbar (%s) — Defaults", exc)
+    return s
+
+
+def _save_settings(s: dict) -> None:
+    """settings.json atomar schreiben (nur bekannte Keys)."""
+    SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp = SETTINGS_PATH.with_suffix(".tmp")
+    tmp.write_text(json.dumps(s, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(SETTINGS_PATH)
+
+
+@app.get("/api/settings")
+async def settings_get():
+    """Aktuelle Settings + Server-Kontext (Pfade read-only, Modell-Status).
+
+    Pfade sind Env-driven (CONFIG_PATH/RECORDINGS_DIR/CREDS_DIR/MODELS) —
+    im Container fest gemountet, hier nur ZUR ANZEIGE (nicht änderbar,
+    das wäre ein Bruch mit dem Bind-Mount-Design).Änderbar: Sprache +
+    Modell-Pfad + KI-Inferenz-Auflösung.
+    """
+    s = _load_settings()
+    # Modell-Status: existiert die Datei?
+    models_dir = BASE_DIR.parent / "models"
+    model_file = Path(s["model_path"]) if s.get("model_path") else \
+        models_dir / "yolo11n_opset21.onnx"
+    return {
+        "settings": s,
+        "server": {
+            "config_path": str(CONFIG_PATH),
+            "recordings_dir": str(RECORDINGS_DIR),
+            "creds_dir": str(CREDS_DIR),
+            "models_dir": str(models_dir),
+            "log_path": str(LOG_PATH),
+            "max_width": MAX_WIDTH,
+            "ki_cpu_budget": KI_CPU_BUDGET,
+            "ki_max_concurrent": KI_MAX_CONCURRENT,
+        },
+        "model": {
+            "path": str(model_file),
+            "exists": model_file.exists(),
+            "size_mb": round(model_file.stat().st_size / 1024 ** 2, 1)
+                       if model_file.exists() else None,
+        },
+    }
+
+
+@app.post("/api/settings")
+async def settings_set(payload: dict):
+    """Settings speichern (Sprache, Modell-Pfad, KI-Inferenz-Auflösung).
+
+    Pfade sind NICHT änderbar (Env-driven, Bind-Mount-Design) — werden
+    ignoriert. Gespeichert wird in settings.json (persistent).
+    """
+    s = _load_settings()
+    if "language" in payload:
+        lang = str(payload["language"]).lower()[:2]
+        if lang in ("de", "en"):
+            s["language"] = lang
+    if "model_path" in payload:
+        s["model_path"] = str(payload["model_path"]).strip()
+    if "ki_input_size" in payload:
+        try:
+            sz = int(payload["ki_input_size"])
+            if 160 <= sz <= 1280:
+                s["ki_input_size"] = sz
+        except (TypeError, ValueError):
+            pass
+    _save_settings(s)
+    return {"ok": True, "settings": s}
+
+
 @app.post("/api/storage/events/{cam_id}/{event_id}/lock")
 async def storage_event_lock(cam_id: str, event_id: str):
     ok = storage_mgr.lock_event(cam_id, event_id, lock=True)

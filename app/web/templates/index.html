@@ -266,6 +266,45 @@
       </div>
     </div>
 
+    <!-- 22.12. (Mikes GO): Server-Settings-Panel — Pfade (read-only,
+         Env-driven), Modelle (YOLO), Sprache. Persistent in settings.json. -->
+    <div class="settings-panel">
+      <h3>⚙️ Einstellungen</h3>
+
+      <h4>Sprache</h4>
+      <div class="settings-row">
+        <label for="set-language">UI-Sprache</label>
+        <select id="set-language">
+          <option value="de">Deutsch</option>
+          <option value="en">English</option>
+        </select>
+      </div>
+      <p class="muted small">Sprache für die Oberfläche. (Vollständige Übersetzung folgt — aktuell nur Vorbereitung.)</p>
+
+      <h4>KI-Modell</h4>
+      <div class="settings-row">
+        <label for="set-model-path">Modell-Pfad (ONNX)</label>
+        <input type="text" id="set-model-path" placeholder="models/yolo11n_opset21.onnx">
+      </div>
+      <div class="settings-row">
+        <label for="set-ki-input">Inferenz-Auflösung (px)</label>
+        <input type="number" id="set-ki-input" min="160" max="1280" step="32" value="640">
+        <span id="set-model-status" class="muted small"></span>
+      </div>
+      <p class="muted small">Leer = Standard (<code>models/yolo11n_opset21.onnx</code>). Lower Auflösung = schneller, weniger genau.</p>
+
+      <h4>Server-Pfade <span class="muted small">(read-only)</span></h4>
+      <div id="set-paths" class="settings-paths">
+        <p class="muted small">Lade…</p>
+      </div>
+      <p class="muted small">Diese Pfade sind per Umgebungsvariable gesetzt (Bind-Mounts überleben Container-Neustarts) und hier nicht änderbar.</p>
+
+      <div class="settings-controls">
+        <button id="set-save" type="button">Speichern</button>
+        <span id="set-status" class="muted small"></span>
+      </div>
+    </div>
+
     <div class="log-panel">
       <h3>App-Log <span id="log-size" class="badge muted">–</span></h3>
       <div class="log-controls">
@@ -633,6 +672,7 @@ const MODAL_PANELS = [
   { cls: "history-panel",   label: "Historie",     icon: "🕘" },
   { cls: "rules-panel",    label: "Regeln",       icon: "🕐" },
   { cls: "tl-panel",        label: "Zeitraffer",    icon: "⏱️" },
+  { cls: "settings-panel",  label: "Einstellungen", icon: "⚙️" },   // 22.12. (Mikes GO)
 ];
 
 // Button-Leiste aufbauen
@@ -697,6 +737,7 @@ function openPanelModal(cls) {
     "grid-panel":    () => { if (typeof gridLoad === "function") gridLoad(); else if (typeof gridRefresh === "function") gridRefresh(); },
     "storage-panel": () => typeof stRefresh === "function" && stRefresh(),
     "log-panel":     () => typeof logLoad === "function" && logLoad(),
+    "settings-panel": () => typeof setLoad === "function" && setLoad(),   // 22.12.
   };
   const fn = PANEL_REFRESH[cls];
   if (fn) { try { fn(); } catch (e) { /* Panel-Refresh optional */ } }
@@ -3087,6 +3128,66 @@ $("st-clean-now").onclick = async () => {
     stRefresh();
   } catch (err) { alert("Aufräumen fehlgeschlagen: " + err.message); }
 };
+
+// --- Server-Settings (22.12., Mikes GO) --------------------------------
+// Panel ⚙️: Pfade (read-only), Modelle (YOLO), Sprache. Persistent in
+// settings.json. Beim Panel-Öffnen wird geladen (PANEL_REFRESH), Speichern
+// per Button.
+
+async function setLoad() {
+  try {
+    const d = await api("GET", "/api/settings");
+    const s = d.settings || {};
+    if ($("set-language")) $("set-language").value = s.language || "de";
+    if ($("set-model-path")) $("set-model-path").value = s.model_path || "";
+    if ($("set-ki-input")) $("set-ki-input").value = s.ki_input_size || 640;
+    // Modell-Status
+    const m = d.model || {};
+    const ms = $("set-model-status");
+    if (ms) {
+      ms.textContent = m.exists
+        ? `✓ bereit (${m.size_mb} MB)`
+        : "⚠ Datei nicht gefunden";
+      ms.className = "muted small" + (m.exists ? "" : " error");
+    }
+    // Server-Pfade (read-only)
+    const pv = $("set-paths");
+    if (pv && d.server) {
+      const srv = d.server;
+      const rows = [
+        ["Config", srv.config_path],
+        ["Recordings", srv.recordings_dir],
+        ["Credentials", srv.creds_dir],
+        ["Modelle", srv.models_dir],
+        ["Log", srv.log_path],
+        ["KI-CPU-Budget", String(srv.ki_cpu_budget)],
+        ["Stream-Maxbreite", srv.max_width + " px"],
+      ];
+      pv.innerHTML = rows.map(([k, v]) =>
+        `<div class="settings-path-row"><span class="muted small">${escapeHtml(k)}</span><code>${escapeHtml(String(v))}</code></div>`
+      ).join("");
+    }
+  } catch (e) {
+    if ($("set-status")) $("set-status").textContent = "Fehler: " + e.message;
+  }
+}
+
+if ($("set-save")) {
+  $("set-save").onclick = async () => {
+    const st = $("set-status");
+    try {
+      await api("POST", "/api/settings", {
+        language: $("set-language")?.value || "de",
+        model_path: $("set-model-path")?.value || "",
+        ki_input_size: parseInt($("set-ki-input")?.value || "640", 10),
+      });
+      if (st) st.textContent = "Gespeichert ✓";
+      setLoad();   // Modell-Status neu prüfen
+    } catch (e) {
+      if (st) st.textContent = "Fehler: " + e.message;
+    }
+  };
+}
 
 // --- Backup & Restore (7.12.) -----------------------------------------
 // Export: GET-Endpoint liefert Datei (Content-Disposition attachment) —
