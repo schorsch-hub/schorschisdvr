@@ -10,6 +10,7 @@ import json
 import logging
 import time
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -100,10 +101,25 @@ class TimelineIndex:
             ))
         return clips
 
-    async def build_timeline(self, cam_id: str, force: bool = False) -> dict:
-        """Tages-Zeitstrahl für eine Kamera (24 Stunden-Slots)."""
-        if not force and not self._needs_refresh(cam_id):
-            return self._cache[cam_id][1]
+    async def build_timeline(self, cam_id: str, force: bool = False,
+                              day: Optional[str] = None,
+                              days: int = 1) -> dict:
+        """Tages-Zeitstrahl für eine Kamera (24 Stunden-Slots).
+
+        22.12. (Mikes GO: Mehrtages-Ansicht): `day` = "YYYY-MM-DD"
+        (Standard: heute), `days` = 1 (nur der Tag) oder 7 (Woche:
+        Tag + 6 vorherige Tage). Bei days>7 wird der Zeitstrahl pro
+        Tag gruppiert (slots bekommen ein day-Feld). Cache-Key
+        umfasst day+days (verschiedene Abfragen 캐시 nicht kollidieren).
+        """
+        if day is None:
+            day = time.strftime("%Y-%m-%d")
+        days = max(1, min(31, int(days or 1)))
+        cache_key = (day, days)
+        entry = self._cache.get(cam_id)
+        if not force and entry and entry[0] and entry[2] == cache_key \
+                and not self._needs_refresh(cam_id):
+            return entry[1]
 
         clips = self._collect_clips(cam_id)
         for c in clips:
@@ -111,12 +127,20 @@ class TimelineIndex:
                 self.events_dir / cam_id / c.event_id / c.file
             )
 
-        # Tag aus den Teilchen ableiten
-        day_key = time.strftime("%Y-%m-%d")
+        # Ziel-Tag + (optional)有多少 Tage zurück
+        try:
+            target = datetime.strptime(day, "%Y-%m-%d").date()
+        except ValueError:
+            target = datetime.now().date()
+        day_keys = set()
+        for i in range(days):
+            day_keys.add((target - timedelta(days=i)).strftime("%Y-%m-%d"))
+
         slots: Dict[int, HourSlot] = {h: HourSlot(hour=h) for h in range(24)}
         for c in clips:
             lt = time.localtime(c.ts)
-            if time.strftime("%Y-%m-%d", lt) != day_key:
+            day_str = time.strftime("%Y-%m-%d", lt)
+            if day_str not in day_keys:
                 continue
             slot = slots[lt.tm_hour]
             slot.count += 1
@@ -126,9 +150,10 @@ class TimelineIndex:
         total_seconds = sum(s.seconds for s in slots.values())
         data = {
             "cam_id": cam_id,
-            "date": day_key,
+            "date": day,
+            "days": days,
             "generated_at": time.time(),
-            "total_clips": len(clips),
+            "total_clips": sum(s.count for s in slots.values()),
             "total_seconds": round(total_seconds, 1),
             "slots": [
                 {
@@ -145,6 +170,7 @@ class TimelineIndex:
                             "duration": round(c.duration, 1),
                             "size_bytes": c.size_bytes,
                             "time": time.strftime("%H:%M:%S", time.localtime(c.ts)),
+                            "day": time.strftime("%Y-%m-%d", time.localtime(c.ts)),
                             "url": f"/api/record/events/{cam_id}/{c.event_id}/{c.file}",
                         }
                         for c in sorted(s.clips, key=lambda x: x.ts)
@@ -153,7 +179,7 @@ class TimelineIndex:
                 for s in slots.values()
             ],
         }
-        self._cache[cam_id] = (time.time(), data)
+        self._cache[cam_id] = (time.time(), data, cache_key)
         return data
 
     def peek_slot_count(self, cam_id: str, hour: int) -> int:

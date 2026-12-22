@@ -906,6 +906,30 @@ button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err)
   letter-spacing: 0.05em;
 }
 
+/* 22.12. (Mikes GO: Mehrtages-Ansicht): Tabs Heute/Gestern/Woche über
+   dem Timeline-Strip. active = akzentuiert. */
+.tl-day-tabs {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.tl-day-tab {
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  color: var(--fg);
+  border-radius: 6px;
+  padding: 4px 12px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.tl-day-tab:hover { border-color: var(--accent); }
+.tl-day-tab.active {
+  background: var(--accent);
+  color: #04222b;
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
 .tl-strip {
   display: flex;
   align-items: flex-end;

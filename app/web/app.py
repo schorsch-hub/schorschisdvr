@@ -2101,19 +2101,22 @@ _onvif_cache: dict = {}
 
 
 @app.get("/api/cameras/{cam_id}/timeline")
-async def timeline(cam_id: str, refresh: bool = False):
+async def timeline(cam_id: str, refresh: bool = False,
+                    day: Optional[str] = None, days: int = 1):
     if not manager.get_camera(cam_id):
         raise HTTPException(404, "Kamera nicht gefunden")
-    return await timeline_index.build_timeline(cam_id, force=refresh)
+    return await timeline_index.build_timeline(cam_id, force=refresh,
+                                                day=day, days=days)
 
 
 @app.get("/api/cameras/{cam_id}/timeline/clips")
-async def timeline_clips(cam_id: str, page: int = 1, per_page: int = 20):
+async def timeline_clips(cam_id: str, page: int = 1, per_page: int = 20,
+                          day: Optional[str] = None, days: int = 1):
     if not manager.get_camera(cam_id):
         raise HTTPException(404, "Kamera nicht gefunden")
     if page < 1 or per_page < 1:
         raise HTTPException(400, "page und per_page müssen >= 1 sein")
-    data = await timeline_index.build_timeline(cam_id)
+    data = await timeline_index.build_timeline(cam_id, day=day, days=days)
     return paginate(data, page=page, per_page=per_page)
 
 

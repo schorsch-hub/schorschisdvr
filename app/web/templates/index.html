@@ -392,6 +392,14 @@
 
     <div class="timeline-panel">
       <h3>Timeline <span id="tl-total" class="badge">–</span></h3>
+      <!-- 22.12. (Mikes GO: Mehrtages-Ansicht): Tabs Heute/Gestern/Woche.
+           setActiveDay() lädt die Timeline für den gewählten Zeitraum
+           (day=YYYY-MM-DD, days=1/7) — Backend filtert nach Tag(e). -->
+      <div class="tl-day-tabs" id="tl-day-tabs">
+        <button type="button" class="tl-day-tab active" data-range="today">Heute</button>
+        <button type="button" class="tl-day-tab" data-range="yesterday">Gestern</button>
+        <button type="button" class="tl-day-tab" data-range="week">Woche</button>
+      </div>
       <div id="tl-strip" class="tl-strip">Lade…</div>
       <div class="tl-actions">
         <button id="tl-prev" disabled>« Früher</button>
@@ -2257,13 +2265,19 @@ function wttlPlay(c) {
 if ($("wttl-refresh")) $("wttl-refresh").onclick = () => wttlLoad();
 
 // --- Baustein 4: Timeline-Wiedergabe ---------------------------------
-const tlState = { page: 1, perPage: 5, total: 0, pages: 0, timer: null };
+const tlState = { page: 1, perPage: 5, total: 0, pages: 0, timer: null,
+                   day: null, days: 1 };   // 22.12.: Mehrtages-Filter
 
 function tlRenderStrip(data) {
   const strip = $("tl-strip");
   if (!strip) return;
   const filled = data.slots.filter(s => s.count > 0);
-  if (!filled.length) { strip.innerHTML = "<span class='muted'>Keine Aufnahmen heute.</span>"; return; }
+  if (!filled.length) {
+    // 22.12.: Text je nach gewähltem Zeitraum (Heute/Gestern/Woche)
+    const label = tlState.days > 1 ? "im gewählten Zeitraum" : "heute";
+    strip.innerHTML = `<span class='muted'>Keine Aufnahmen ${label}.</span>`;
+    return;
+  }
   strip.innerHTML = "";
   for (const s of filled) {
     const bar = document.createElement("button");
@@ -2280,7 +2294,13 @@ function tlRenderStrip(data) {
 async function tlLoad(refresh) {
   if (!state.selected) return;
   try {
-    const data = await api("GET", `/api/cameras/${state.selected}/timeline${refresh ? "?refresh=true" : ""}`);
+    // 22.12. (Mikes GO: Mehrtages-Ansicht): day/days aus tlState
+    //   (Heute/Gestern/Woche) an hängen — Backend filtert nach Tag(e).
+    const qs = new URLSearchParams();
+    if (refresh) qs.set("refresh", "true");
+    if (tlState.day) qs.set("day", tlState.day);
+    if (tlState.days > 1) qs.set("days", String(tlState.days));
+    const data = await api("GET", `/api/cameras/${state.selected}/timeline?${qs.toString()}`);
     $("tl-total").textContent = `${data.total_clips} Clips · ${Math.round(data.total_seconds)}s`;
     tlRenderStrip(data);
     tlState.page = 1;
@@ -2293,8 +2313,11 @@ async function tlLoad(refresh) {
 async function tlLoadClips() {
   if (!state.selected) return;
   try {
+    const qs = new URLSearchParams({page: String(tlState.page), per_page: String(tlState.perPage)});
+    if (tlState.day) qs.set("day", tlState.day);
+    if (tlState.days > 1) qs.set("days", String(tlState.days));
     const data = await api("GET",
-      `/api/cameras/${state.selected}/timeline/clips?page=${tlState.page}&per_page=${tlState.perPage}`);
+      `/api/cameras/${state.selected}/timeline/clips?${qs.toString()}`);
     tlState.total = data.total;
     tlState.pages = data.pages;
     $("tl-page-pos").textContent = `Seite ${data.page} / ${data.pages || 1}`;
@@ -2347,6 +2370,38 @@ $("tl-next").onclick = async () => {
 };
 $("tl-page-prev").onclick = () => { if (tlState.page > 1) { tlState.page--; tlLoadClips(); } };
 $("tl-page-next").onclick = () => { tlState.page++; tlLoadClips(); };
+
+// 22.12. (Mikes GO: Mehrtages-Ansicht): Tabs Heute/Gestern/Woche.
+//   setActiveDay(range) setzt tlState.day/days + lädt die Timeline neu.
+//   day = "YYYY-MM-DD" (Zielpunkt), days = 1 (nur der Tag) oder 7
+//   (Woche: Tag + 6 vorherige Tage). Backend filtert nach Tag(e).
+function _fmtDay(d) {
+  return d.toISOString().slice(0, 10);   // YYYY-MM-DD (UTC — reicht für
+                                          // Tagesfilter, wir wollen kein
+                                          // TZ-Gezeiger hier)
+}
+function tlSetActiveDay(range) {
+  const now = new Date();
+  if (range === "today") {
+    tlState.day = _fmtDay(now);
+    tlState.days = 1;
+  } else if (range === "yesterday") {
+    const y = new Date(now.getTime() - 24 * 3600 * 1000);
+    tlState.day = _fmtDay(y);
+    tlState.days = 1;
+  } else {   // week
+    tlState.day = _fmtDay(now);
+    tlState.days = 7;
+  }
+  // Tab-UI aktualisieren
+  document.querySelectorAll(".tl-day-tab").forEach(b => {
+    b.classList.toggle("active", b.dataset.range === range);
+  });
+  tlLoad(true);   // refresh=true: Tag kann wechseln, Cache neu aufbauen
+}
+document.querySelectorAll(".tl-day-tab").forEach(b => {
+  b.onclick = () => tlSetActiveDay(b.dataset.range);
+});
 
 // --- Baustein 5a: Zonen-Editor -----------------------------------------
 const zState = { zones: [], draft: null, bg: null };
