@@ -59,7 +59,7 @@
     <!-- Kamera hinzufügen: als Modal wie die anderen Panels (9.11.).
          Das Formular stand vorher direkt in der Kamera-Spalte. -->
     <div class="add-panel">
-      <h3>Kamera hinzufügen</h3>
+      <h3 data-i18n="panel.addCamera">Kamera hinzufügen</h3>
 
       <!-- Auto-Discovery (9.11.): ONVIF-Scan + Ergebnisliste + Übernehmen.
            Reihenfolge: Discovery → Ergebnisliste mit echtem ffprobe-Check
@@ -87,7 +87,7 @@
              + PTZ benutzt. Optional — leer = wie bisher. -->
         <input id="new-user" placeholder="User (optional, wird gespeichert)" autocomplete="off">
         <input id="new-pass" type="password" placeholder="Passwort (optional, wird gespeichert)" autocomplete="new-password">
-        <button type="submit">Hinzufügen</button>
+        <button type="submit" data-i18n="btn.add">Hinzufügen</button>
       </form>
       <p class="muted small">Die ID ist der Kurzname in URL und API (z. B. <code>flur</code>). Die RTSP-URL wird beim ersten Start per ffprobe geprüft.</p>
     </div>
@@ -103,14 +103,14 @@
       <h4>Videostream</h4>
       <div class="camdlg-streams">
         <select id="camdlg-stream-select"></select>
-        <button id="camdlg-stream-apply" type="button" disabled>Übernehmen</button>
+        <button id="camdlg-stream-apply" type="button" disabled data-i18n="btn.apply">Übernehmen</button>
       </div>
       <p id="camdlg-stream-status" class="muted small">Suche startet…</p>
       <h4>Live-View</h4>
       <div class="camdlg-streams">
         <select id="camdlg-view-width" title="Auflösung des Live-View (MJPEG). Kleiner = weniger CPU und Bandbreite."></select>
         <input id="camdlg-view-fps" type="number" min="1" max="60" step="1" placeholder="fps (leer = voll)" style="width:110px" title="Frames pro Sekunde im Live-View. Leer = volle Quell-Framerate.">
-        <button id="camdlg-view-apply" type="button">Übernehmen</button>
+        <button id="camdlg-view-apply" type="button" data-i18n="btn.apply">Übernehmen</button>
         <!-- 21.12. (Shinobi-Idee, Mikes GO): Sparmodus = Schnell-Preset
              640px/8fps für schwache Verbindungen (z. B. mobiler Garten-PC).
              Setzt nur die Felder — Speichern wie üblich über Übernehmen. -->
@@ -122,7 +122,7 @@
         <label class="muted small" title="Kamera-Stream über den lokalen MediaMTX holen und von dort an KI/Live/Aufnahme verteilen — nur eine Kamera-Session">
           <input id="camdlg-proxy-enabled" type="checkbox"> über MediaMTX (Zentral-Proxy)
         </label>
-        <button id="camdlg-proxy-apply" type="button">Übernehmen</button>
+        <button id="camdlg-proxy-apply" type="button" data-i18n="btn.apply">Übernehmen</button>
       </div>
       <p id="camdlg-proxy-status" class="muted small">Eine Kamera-Session für alle Verbraucher. Aus = Direktverbindung je Verbraucher.</p>
     </div>
@@ -183,7 +183,7 @@
       <h3>🕘 Historie <span id="hist-count" class="badge">–</span></h3>
       <div class="hist-controls">
         <select id="hist-day" title="Tag (leer = alle Tage)"></select>
-        <button id="hist-refresh" type="button">Aktualisieren</button>
+        <button id="hist-refresh" type="button" data-i18n="btn.refresh">Aktualisieren</button>
         <span class="muted small" id="hist-scope"></span>
       </div>
       <div id="hist-list" class="hist-list">
@@ -202,7 +202,7 @@
       <div id="rules-list" class="rules-list"><p class="muted">Keine Regeln.</p></div>
       <div class="rules-controls">
         <button id="rules-add" type="button">+ Neue Regel</button>
-        <button id="rules-refresh" type="button">Aktualisieren</button>
+        <button id="rules-refresh" type="button" data-i18n="btn.refresh">Aktualisieren</button>
         <span id="rules-status" class="muted small"></span>
       </div>
       <!-- Regel-Editor (einmalig, füllt sich bei "+ Neue Regel"/Klick) -->
@@ -222,8 +222,8 @@
           <div class="rules-days" id="rule-days"></div>
         </div>
         <div class="rules-actions">
-          <button id="rule-save" type="button">Speichern</button>
-          <button id="rule-cancel" type="button" class="muted-btn">Abbrechen</button>
+          <button id="rule-save" type="button" data-i18n="btn.save">Speichern</button>
+          <button id="rule-cancel" type="button" class="muted-btn" data-i18n="btn.cancel">Abbrechen</button>
           <span id="rule-error" class="error small"></span>
         </div>
       </div>
@@ -232,7 +232,7 @@
     <!-- Zeitraffer/Export (19.11.): Video aus Motion-Snapshots (Zeitraffer)
          oder einem Alarm-Event (Export) bauen — Hintergrund-Job + Download. -->
     <div class="tl-panel">
-      <h3>⏱️ Zeitraffer / Export</h3>
+      <h3>⏱️ <span data-i18n="panel.timelapseExport">Zeitraffer / Export</span></h3>
       <div class="tl-controls">
         <label>Quelle
           <select id="tl-source">
@@ -300,13 +300,13 @@
       <p class="muted small">Diese Pfade sind per Umgebungsvariable gesetzt (Bind-Mounts überleben Container-Neustarts) und hier nicht änderbar.</p>
 
       <div class="settings-controls">
-        <button id="set-save" type="button">Speichern</button>
+        <button id="set-save" type="button" data-i18n="btn.save">Speichern</button>
         <span id="set-status" class="muted small"></span>
       </div>
     </div>
 
     <div class="log-panel">
-      <h3>App-Log <span id="log-size" class="badge muted">–</span></h3>
+      <h3><span data-i18n="panel.appLog">App-Log</span> <span id="log-size" class="badge muted">–</span></h3>
       <div class="log-controls">
         <label>Zeilen
           <select id="log-lines">
@@ -335,14 +335,14 @@
             <option value="30">30 s</option>
           </select>
         </label>
-        <button id="log-refresh">Aktualisieren</button>
+        <button id="log-refresh" data-i18n="btn.refresh">Aktualisieren</button>
       </div>
       <pre id="log-output" class="log-output">Lade…</pre>
       <p class="muted small">Zeigt die letzten Zeilen von <code>/tmp/schorschisdvr-app.log</code> im Container. Auto-Aktualisierung ein-/ausschaltbar, Intervall wählbar — Einstellung bleibt gespeichert (solange das Panel offen ist).</p>
     </div>
 
     <div class="ptz-panel">
-      <h3>PTZ-Steuerung <span id="ptz-state" class="badge">prüfe…</span></h3>
+      <h3><span data-i18n="panel.ptzControl">PTZ-Steuerung</span> <span id="ptz-state" class="badge">prüfe…</span></h3>
       <div class="ptz-controls">
         <div class="ptz-pad">
           <button class="ptz-dir up"    data-pan="0"   data-tilt="1">▲</button>
@@ -374,7 +374,7 @@
     <!-- Bildparameter (27.11., A0-Mehrwert): ONVIF-Imaging — die Kamera
          rendert die Werte direkt (keine Client-Post-Processing). -->
     <div class="imaging-panel">
-      <h3>Bildparameter <span id="img-state" class="badge">inaktiv</span></h3>
+      <h3><span data-i18n="panel.imageParams">Bildparameter</span> <span id="img-state" class="badge">inaktiv</span></h3>
       <div id="img-sliders">
         <p class="muted small">ONVIF-Imaging wird von dieser Kamera nicht unterstützt —
           die Regler bleiben ausgegraut (nur Kameras mit Imaging-Service,
@@ -389,7 +389,7 @@
     </div>
 
     <div class="motion-panel">
-      <h3>Bewegungserkennung <span id="motion-state" class="badge">inaktiv</span></h3>
+      <h3><span data-i18n="panel.motionDetect">Bewegungserkennung</span> <span id="motion-state" class="badge">inaktiv</span></h3>
       <div class="motion-controls">
         <label>Empfindlichkeit <input type="range" id="m-sens" min="1" max="100" value="50"><span id="m-sens-v">50</span></label>
         <label>Min. Fläche <input type="number" id="m-area" value="500" min="50" step="50"></label>
@@ -401,7 +401,7 @@
     </div>
 
     <div class="record-panel">
-      <h3>Aufnahmen <span id="rec-state" class="badge">inaktiv</span></h3>
+      <h3><span data-i18n="panel.recordings">Aufnahmen</span> <span id="rec-state" class="badge">inaktiv</span></h3>
       <div class="record-controls">
         <button id="btn-record" disabled>Aufnahme starten</button>
         <button id="btn-record-stop" disabled>Aufnahme stoppen</button>
@@ -467,7 +467,7 @@
     </div>
 
     <div class="zones-panel">
-      <h3>Zonen-Editor <span id="zones-count" class="badge">0</span></h3>
+      <h3><span data-i18n="panel.zoneEditor">Zonen-Editor</span> <span id="zones-count" class="badge">0</span></h3>
       <div class="zones-canvas-wrap">
         <canvas id="zones-canvas" width="640" height="360"></canvas>
       </div>
@@ -481,7 +481,7 @@
     </div>
 
     <div class="grid-panel">
-      <h3>Mehrkamera-Raster</h3>
+      <h3 data-i18n="panel.multiGrid">Mehrkamera-Raster</h3>
       <div class="muted small" id="grid-hidden-hint"></div>
       <div id="cam-grid" class="cam-grid">
         <p class="muted">Keine Kameras.</p>
@@ -500,7 +500,7 @@
     </div>
 
     <div class="storage-panel">
-      <h3>Speicherverwaltung <span id="storage-badge" class="badge">–</span></h3>
+      <h3><span data-i18n="panel.storageMgmt">Speicherverwaltung</span> <span id="storage-badge" class="badge">–</span></h3>
 
       <div class="storage-usage">
         <div class="usage-item">
@@ -660,6 +660,27 @@ const I18N = {
     "common.save": "Speichern",
     "health.connecting": "verbinde…",
     "noCameraSelected": "Keine Kamera ausgewählt",
+    // 2. Welle: Panel-Hauptüberschriften + häufige Buttons
+    "panel.addCamera": "Kamera hinzufügen",
+    "panel.kiDetect": "KI-Objekterkennung",
+    "panel.history": "Historie",
+    "panel.rules": "Kontext-Regeln",
+    "panel.timelapseExport": "Zeitraffer / Export",
+    "panel.appLog": "App-Log",
+    "panel.ptzControl": "PTZ-Steuerung",
+    "panel.imageParams": "Bildparameter",
+    "panel.motionDetect": "Bewegungserkennung",
+    "panel.recordings": "Aufnahmen",
+    "panel.timeline": "Timeline",
+    "panel.zoneEditor": "Zonen-Editor",
+    "panel.multiGrid": "Mehrkamera-Raster",
+    "panel.storageMgmt": "Speicherverwaltung",
+    "panel.backupRestore": "Backup & Restore",
+    "btn.apply": "Übernehmen",
+    "btn.refresh": "Aktualisieren",
+    "btn.save": "Speichern",
+    "btn.cancel": "Abbrechen",
+    "btn.add": "Hinzufügen",
   },
   en: {
     "app.tagline": "Streaming · Motion · Recording · Timeline · Zones · Storage",
@@ -702,6 +723,27 @@ const I18N = {
     "common.save": "Save",
     "health.connecting": "connecting…",
     "noCameraSelected": "No camera selected",
+    // 2. Welle: Panel-Hauptüberschriften + häufige Buttons
+    "panel.addCamera": "Add camera",
+    "panel.kiDetect": "AI object detection",
+    "panel.history": "History",
+    "panel.rules": "Context rules",
+    "panel.timelapseExport": "Timelapse / Export",
+    "panel.appLog": "App log",
+    "panel.ptzControl": "PTZ control",
+    "panel.imageParams": "Image parameters",
+    "panel.motionDetect": "Motion detection",
+    "panel.recordings": "Recordings",
+    "panel.timeline": "Timeline",
+    "panel.zoneEditor": "Zone editor",
+    "panel.multiGrid": "Multi-camera grid",
+    "panel.storageMgmt": "Storage management",
+    "panel.backupRestore": "Backup & restore",
+    "btn.apply": "Apply",
+    "btn.refresh": "Refresh",
+    "btn.save": "Save",
+    "btn.cancel": "Cancel",
+    "btn.add": "Add",
   },
 };
 
@@ -1836,7 +1878,7 @@ function discRender(devs) {
       <div class="disc-actions">
         <button type="button" class="disc-check">RTSP prüfen</button>
         <button type="button" class="disc-cred" title="Zugangsdaten für diese Kamera ansehen/ändern">🔑</button>
-        <button type="button" class="disc-adopt">Übernehmen</button>
+        <button type="button" class="disc-adopt" data-i18n="btn.apply">Übernehmen</button>
       </div>`;
     // --- RTSP prüfen: erst ONVIF-URL, sonst Pfad suchen (9.11.) ---
     // .61-Lektion bleibt: nur was ffprobe bestätigt, gilt als gefunden —
@@ -1871,7 +1913,7 @@ function discRender(devs) {
           <button type="button" class="cred-pw-eye" title="Passwort anzeigen/verbergen" aria-label="Passwort anzeigen">👁</button>
         </span>
         <button type="button" class="cred-ok">Prüfen</button>
-        <button type="button" class="cred-cancel muted">Abbrechen</button>`;
+        <button type="button" class="cred-cancel muted" data-i18n="btn.cancel">Abbrechen</button>`;
       const uIn = box.querySelector(".cred-u");
       const pIn = box.querySelector(".cred-p");
       // 👁 Klartext-Toggle im RTSP-Prüf-Dialog (5.12., Mikes Wunsch):
@@ -3386,7 +3428,7 @@ if (_importFile) _importFile.onchange = async () => {
     <span>Export: <b>${(pkg.exported_at || "").replace("T", " ").slice(0, 16)}</b></span>
     ${scrubWarn}
     <br><button id="cfg-import-go">✅ Restore durchführen (App-Neustart!)</button>
-    <button id="cfg-import-abort" class="muted">Abbrechen</button>`;
+    <button id="cfg-import-abort" class="muted" data-i18n="btn.cancel">Abbrechen</button>`;
   $("cfg-import-abort").onclick = () => { _importPreview.innerHTML = ""; _importFile.value = ""; };
   $("cfg-import-go").onclick = async () => {
     if (!confirm("Restore durchführen?\n\nDie aktuelle Konfiguration wird automatisch gesichert (config-backups/),\ndann ersetzt und die APP WIRD NEU GESTARTET. Alle Streams fallen kurz weg.")) return;
