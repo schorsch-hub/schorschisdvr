@@ -1386,7 +1386,8 @@ button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err)
 .history-panel,
 .tl-panel,
 .rules-panel,
-.imaging-panel {
+.imaging-panel,
+.settings-panel {
   display: none;
 }
 
@@ -1832,6 +1833,28 @@ button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err)
 .wd-badge.proxy-badge.idle { color: var(--warn); opacity: .6; }
 
 /* 22.12. (Mikes GO): Server-Settings-Panel ⚙️ */
+.settings-panel {
+  margin-top: 0;
+  border-top: none;
+  padding-top: 0;
+}
+
+.settings-panel h3 {
+  font-size: 13px;
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.settings-panel h4 {
+  font-size: 12px;
+  margin: 14px 0 8px;
+  color: var(--muted);
+  font-weight: 600;
+}
+
 .settings-row {
   display: flex;
   align-items: center;
