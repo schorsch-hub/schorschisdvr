@@ -29,6 +29,10 @@ DEFAULT_POLICY = {
                               # raus, sobald überschritten (0 = aus, nur Alter).
     "min_free_gb": 5.0,       # Notlauf: nie unter X GB freien Speicher kommen
     "check_interval_s": 300,  # Auto-Check alle 5 Min
+    # 22.12. (Mikes GO): Snapshots (motion/<cam>/*.jpg — Dauer-Snapshot +
+    # Motion) altern ebenfalls. Ohne dieses Limit wuchs motion/ endlos
+    # (Garten-PC: 27752 Snapshots / 3.8 GB seit Dec 6). 0 = nie löschen.
+    "snapshot_max_age_days": 30,
 }
 
 # Pro Kamera: so viele JÜNGSTE Buffer-Segments bleiben IMMER stehen, auch
@@ -59,6 +63,7 @@ class StoragePolicy:
     buffer_max_gb: float = 2.0
     min_free_gb: float = 5.0
     check_interval_s: int = 300
+    snapshot_max_age_days: int = 30   # 22.12. (Mikes GO): Snapshots altern
 
     @classmethod
     def from_dict(cls, d: dict) -> "StoragePolicy":
@@ -70,6 +75,7 @@ class StoragePolicy:
             buffer_max_gb=float(d.get("buffer_max_gb", 2.0)),
             min_free_gb=float(d.get("min_free_gb", 5.0)),
             check_interval_s=int(d.get("check_interval_s", 300)),
+            snapshot_max_age_days=int(d.get("snapshot_max_age_days", 30)),
         )
 
 
@@ -294,6 +300,32 @@ class StorageManager:
                     continue
         return doomed
 
+    def _snapshot_would_clean(self, now: float) -> list:
+        """Snapshots (motion/<cam>/*.jpg), die wegen Alters gelöscht werden
+        (22.12., Mikes GO: snapshot_max_age_days, default 30). 0 = kein
+        Limit. Snapshots haben kein Lock-Konzept (beliebig regenerierbar —
+        der Dauer-Snapshot schreibt alle 15 s neue). Analog zu
+        _buffer_would_clean, aber über motion/ statt buffer/."""
+        if self.policy.snapshot_max_age_days <= 0:
+            return []
+        motion_dir = self.root / "motion"
+        if not motion_dir.is_dir():
+            return []
+        cutoff = now - self.policy.snapshot_max_age_days * 86400
+        doomed = []
+        for cam_dir in motion_dir.iterdir():
+            if not cam_dir.is_dir():
+                continue
+            for f in cam_dir.iterdir():
+                if not f.is_file() or not f.name.lower().endswith((".jpg", ".jpeg")):
+                    continue
+                try:
+                    if f.stat().st_mtime < cutoff:
+                        doomed.append(f)
+                except OSError:
+                    continue
+        return doomed
+
     def _buffer_ring_doomed(self) -> list:
         """Ring-Buffer-Trim (8.12., Mikes Auftrag): buffer/ ist ein
         RING mit einer GLOBALEN Größen-Grenze (buffer_max_gb, alle
@@ -405,6 +437,24 @@ class StorageManager:
             else:
                 buf_removed += 1
 
+        # 22.12. (Mikes GO): Snapshots (motion/<cam>/*.jpg) altern nach
+        # snapshot_max_age_days (default 30). Ohne dieses Limit wuchs
+        # motion/ endlos (Garten-PC: 27752 Snapshots / 3.8 GB). Läuft
+        # NACH dem Buffer-Sweep, unabhängig von Events/Buffer.
+        snap_removed = 0
+        snap_doomed = self._snapshot_would_clean(now)
+        for f in snap_doomed:
+            try:
+                freed += f.stat().st_size
+            except OSError:
+                pass
+            try:
+                f.unlink()
+            except OSError:
+                pass
+            else:
+                snap_removed += 1
+
         # min_free_gb: Notlauf-Reserve — wenn wenig Speicher, mehr löschen
         after = self._event_stats()
         current_free = shutil.disk_usage(self.root).free
@@ -426,6 +476,7 @@ class StorageManager:
             "reason": reason,
             "removed": removed,
             "buffer_removed": buf_removed,
+            "snapshots_removed": snap_removed,
             "emergency_removed": emergency,
             "freed_bytes": freed,
             "freed_gb": round(freed / 1024 ** 3, 3),
@@ -434,9 +485,9 @@ class StorageManager:
             "bytes_before": before_bytes,
         }
         self.last_cleanup = report
-        logger.info("Cleanup (%s): %d Events + %d Buffer-Segments gelöscht, %.2f GB frei",
+        logger.info("Cleanup (%s): %d Events + %d Buffer-Segments + %d Snapshots gelöscht, %.2f GB frei",
                     reason, report["removed"], report["buffer_removed"],
-                    report["freed_gb"])
+                    snap_removed, report["freed_gb"])
         return report
 
     def purge(self, reason: str = "manual-purge") -> dict:

@@ -511,6 +511,12 @@
         <label>Buffer-Alter (Tage, 0 = nie)
           <input type="number" id="st-buffer-age" min="0" max="3650" value="7">
         </label>
+        <!-- 22.12. (Mikes GO): Snapshot-Alter-Limit (default 30 Tage).
+             Snapshots (Dauer + Motion) altern sonst nie → motion/ wächst
+             endlos (Garten-PC: 27752 Snapshots / 3.8 GB). 0 = nie löschen. -->
+        <label title="Snapshots (Dauer-Snapshot + Motion) älter als X Tage löschen. Ohne Limit wächst motion/ endlos. 0 = nie." >Snapshot-Alter (Tage, 0 = nie)
+          <input type="number" id="st-snap-age" min="0" max="3650" value="30">
+        </label>
         <label title="Ring-Buffer: globale Obergrenze für den Rolling-Buffer (alle Kameras). Älteste Segments raus, sobald überschritten. Die letzten Segments pro Kamera bleiben geschützt (aktiver Schreiber + Pre-Buffer). 0 = aus." >Buffer-Größe (GB, 0 = aus)
           <input type="number" id="st-buffer-gb" min="0" step="0.1" value="2.0">
         </label>
@@ -3030,6 +3036,8 @@ async function stRefresh() {
       $("st-max-age").value = p.max_age_days;
       if ($("st-buffer-age")) $("st-buffer-age").value = p.buffer_max_age_days;
       if ($("st-buffer-gb")) $("st-buffer-gb").value = p.buffer_max_gb ?? 2.0;
+      // 22.12. (Mikes GO): Snapshot-Alter-Limit laden.
+      if ($("st-snap-age")) $("st-snap-age").value = p.snapshot_max_age_days ?? 30;
       $("st-min-free").value = p.min_free_gb;
       $("st-interval").value = p.check_interval_s;
       $("st-enabled").checked = p.enabled;
@@ -3053,6 +3061,8 @@ $("st-save").onclick = async () => {
       buffer_max_gb: parseFloat($("st-buffer-gb") ? $("st-buffer-gb").value : "2"),
       min_free_gb: parseFloat($("st-min-free").value),
       check_interval_s: parseInt($("st-interval").value, 10),
+      // 22.12. (Mikes GO): Snapshot-Alter-Limit mit speichern.
+      snapshot_max_age_days: parseInt($("st-snap-age") ? $("st-snap-age").value : "30", 10),
     });
     stRefresh();
   } catch (err) { alert("Speichern fehlgeschlagen: " + err.message); }

@@ -3028,6 +3028,9 @@ async def storage_policy_set(payload: dict):
             min_free_gb=float(payload.get("min_free_gb", storage_mgr.policy.min_free_gb)),
             check_interval_s=int(payload.get("check_interval_s",
                                              storage_mgr.policy.check_interval_s)),
+            # 22.12. (Mikes GO): Snapshot-Alter-Limit (default 30).
+            snapshot_max_age_days=int(payload.get("snapshot_max_age_days",
+                                                  storage_mgr.policy.snapshot_max_age_days)),
         )
     except (TypeError, ValueError) as exc:
         raise HTTPException(400, f"Ungültige Werte: {exc}")
@@ -3043,6 +3046,8 @@ async def storage_policy_set(payload: dict):
         raise HTTPException(400, "min_free_gb muss 0–10000 sein")
     if pol.check_interval_s < 30 or pol.check_interval_s > 86400:
         raise HTTPException(400, "check_interval_s muss 30–86400 sein")
+    if pol.snapshot_max_age_days < 0 or pol.snapshot_max_age_days > 3650:
+        raise HTTPException(400, "snapshot_max_age_days muss 0–3650 sein (0 = kein Limit)")
     storage_mgr.save_policy(pol)
     return {"ok": True, "policy": asdict(storage_mgr.policy)}
 
