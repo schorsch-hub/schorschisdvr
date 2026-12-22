@@ -2064,6 +2064,14 @@ async def record_events_all(limit: int = 30):
 
 @app.get("/api/record/events/{cam_id}/{event_id}/{file}")
 async def record_event_file(cam_id: str, event_id: str, file: str):
+    # 22.12. (Code-Review): cam_id wird nur über Path(x).name für event_id/
+    # file gesäubert — cam_id selbst landet ungeprüft in
+    # events_dir / cam_id / ... . Ein fremdes cam_id ("../../etc") würde
+    # nach außerhalb des Data-Roots zeigen. Konsistent zu allen anderen
+    # Endpunkten: erst prüfen, dass die Kamera existiert (get_camera),
+    # dann den Pfad bauen.
+    if not manager.get_camera(cam_id):
+        raise HTTPException(404, "Kamera nicht gefunden")
     safe_event = Path(event_id).name
     safe_file = Path(file).name
     path = recorder.events_dir / cam_id / safe_event / safe_file
@@ -2788,7 +2796,11 @@ async def onvif_scan(payload: Optional[dict] = None):
         # Subnetz und der Scan lief ins Leere. Jetzt: Interface-Subnetze
         # zuerst (das echte LAN der Box), dann Kamera-Subnetze (falls die
         # Kameras in einem anderen Netz hängen). Ergebnis wird gemergt.
-        subnets = _scan_subnets()
+        # 22.12. (Code-Review): _scan_subnets ruft subprocess auf
+        # (hostname -I / ip addr, je 5s Timeout) — synchron im Event-Loop
+        # würde das jeden parallelen Request bis zu 10s blockieren.
+        # to_thread schiebt es in den Thread-Pool (wie _alarm_thumb).
+        subnets = await asyncio.to_thread(_scan_subnets)
         if not subnets:
             raise HTTPException(
                 400, "subnet fehlt (auch nicht aus Interfaces/Kamera-Config"
