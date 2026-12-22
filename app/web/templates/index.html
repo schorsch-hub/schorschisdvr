@@ -65,31 +65,31 @@
            Reihenfolge: Discovery → Ergebnisliste mit echtem ffprobe-Check
            je Eintrag → Übernehmen. Manuelles Feld bleibt als Alternative. -->
       <div class="disc-controls">
-        <button id="disc-scan" type="button">🔍 Kameras suchen</button>
-        <input id="disc-subnet" placeholder="Subnetz (leer = aus Config)" size="18" title="z. B. 10.0.0.0/24 — leer = aus den Kameras ableiten">
+        <button id="disc-scan" type="button" data-i18n="add.scan">🔍 Kameras suchen</button>
+        <input id="disc-subnet" data-i18n-placeholder="add.subnet" data-i18n-title="add.subnetTitle" placeholder="Subnetz (leer = aus Config)" size="18" title="z. B. 10.0.0.0/24 — leer = aus den Kameras ableiten">
         <!-- RTSP/ONVIF-Port (26.11., Mikes Um Bau): statt der alten
              Port-Liste (die suchte) jetzt ZWEI ZIEL-Ports. Leer = Default
              (RTSP 554, ONVIF 8899). Die Kameras mit Exoten-Ports (Tapo
              2020) brauchen das ONVIF-Feld. -->
-        <input id="disc-rtsp-port" placeholder="RTSP-Port (554)" size="10" inputmode="numeric" title="RTSP-Port der Kameras. Leer = 554.">
-        <input id="disc-onvif-port" placeholder="ONVIF-Port (8899)" size="10" inputmode="numeric" title="ONVIF-Port der Kameras. Leer = 8899. Die Tapo z. B. nutzt 2020.">
-        <span id="disc-status" class="muted small">Läuft bei Klick…</span>
+        <input id="disc-rtsp-port" data-i18n-placeholder="add.rtspPort" data-i18n-title="add.rtspPortTitle" placeholder="RTSP-Port (554)" size="10" inputmode="numeric" title="RTSP-Port der Kameras. Leer = 554.">
+        <input id="disc-onvif-port" data-i18n-placeholder="add.onvifPort" data-i18n-title="add.onvifPortTitle" placeholder="ONVIF-Port (8899)" size="10" inputmode="numeric" title="ONVIF-Port der Kameras. Leer = 8899. Die Tapo z. B. nutzt 2020.">
+        <span id="disc-status" class="muted small" data-i18n="add.running">Läuft bei Klick…</span>
       </div>
-      <div id="disc-list" class="disc-list"><p class="muted small">Noch nicht gesucht.</p></div>
+      <div id="disc-list" class="disc-list"><p class="muted small" data-i18n="add.notScanned">Noch nicht gesucht.</p></div>
 
-      <h4>oder manuell</h4>
+      <h4 data-i18n="add.orManual">oder manuell</h4>
       <form id="add-form" class="add-form">
-        <input id="new-id" placeholder="ID (z.B. flur)" required>
-        <input id="new-name" placeholder="Anzeigename (optional)">
-        <input id="new-url" placeholder="rtsp://user:pass@ip:554/stream" required>
+        <input id="new-id" data-i18n-placeholder="add.idPlaceholder" placeholder="ID (z.B. flur)" required>
+        <input id="new-name" data-i18n-placeholder="add.namePlaceholder" placeholder="Anzeigename (optional)">
+        <input id="new-url" data-i18n-placeholder="add.urlPlaceholder" placeholder="rtsp://user:pass@ip:554/stream" required>
         <!-- Pro-Kamera-Credentials (16.11.): werden in creds/<id>.env
              gespeichert (Bind-Mount, recreate-sicher) und für Token-Refresh
              + PTZ benutzt. Optional — leer = wie bisher. -->
-        <input id="new-user" placeholder="User (optional, wird gespeichert)" autocomplete="off">
-        <input id="new-pass" type="password" placeholder="Passwort (optional, wird gespeichert)" autocomplete="new-password">
+        <input id="new-user" data-i18n-placeholder="add.userPlaceholder" placeholder="User (optional, wird gespeichert)" autocomplete="off">
+        <input id="new-pass" type="password" data-i18n-placeholder="add.passPlaceholder" placeholder="Passwort (optional, wird gespeichert)" autocomplete="new-password">
         <button type="submit" data-i18n="btn.add">Hinzufügen</button>
       </form>
-      <p class="muted small">Die ID ist der Kurzname in URL und API (z. B. <code>flur</code>). Die RTSP-URL wird beim ersten Start per ffprobe geprüft.</p>
+      <p class="muted small"><span data-i18n="add.idHint">Die ID ist der Kurzname in URL und API (z. B.</span> <code>flur</code><span data-i18n="add.idHintRest">). Die RTSP-URL wird beim ersten Start per ffprobe geprüft.</span></p>
     </div>
 
     <!-- Kamera-Dialog (15.11., v2): Klick auf Kamera im Menü. Gleicher
@@ -97,30 +97,30 @@
     <div class="cam-panel">
       <h3>📷 <span id="camdlg-name">—</span> <span id="camdlg-state" class="badge">—</span></h3>
       <div class="camdlg-power">
-        <button id="camdlg-power-btn" type="button">⏻ Einschalten</button>
-        <span class="muted small">„Aus“ stoppt alle Kanäle dieser Kamera und bleibt über Neustarts erhalten.</span>
+        <button id="camdlg-power-btn" type="button" data-i18n="cam.power">⏻ Einschalten</button>
+        <span class="muted small" data-i18n="cam.powerHint">„Aus“ stoppt alle Kanäle dieser Kamera und bleibt über Neustarts erhalten.</span>
       </div>
-      <h4>Videostream</h4>
+      <h4 data-i18n="cam.videoStream">Videostream</h4>
       <div class="camdlg-streams">
         <select id="camdlg-stream-select"></select>
         <button id="camdlg-stream-apply" type="button" disabled data-i18n="btn.apply">Übernehmen</button>
       </div>
-      <p id="camdlg-stream-status" class="muted small">Suche startet…</p>
-      <h4>Live-View</h4>
+      <p id="camdlg-stream-status" class="muted small" data-i18n="common.searching">Suche startet…</p>
+      <h4 data-i18n="cam.liveView">Live-View</h4>
       <div class="camdlg-streams">
-        <select id="camdlg-view-width" title="Auflösung des Live-View (MJPEG). Kleiner = weniger CPU und Bandbreite."></select>
-        <input id="camdlg-view-fps" type="number" min="1" max="60" step="1" placeholder="fps (leer = voll)" style="width:110px" title="Frames pro Sekunde im Live-View. Leer = volle Quell-Framerate.">
+        <select id="camdlg-view-width" data-i18n-title="cam.viewWidthTitle" title="Auflösung des Live-View (MJPEG). Kleiner = weniger CPU und Bandbreite."></select>
+        <input id="camdlg-view-fps" type="number" min="1" max="60" step="1" data-i18n-placeholder="cam.viewFps" data-i18n-title="cam.viewFpsTitle" placeholder="fps (leer = voll)" style="width:110px" title="Frames pro Sekunde im Live-View. Leer = volle Quell-Framerate.">
         <button id="camdlg-view-apply" type="button" data-i18n="btn.apply">Übernehmen</button>
         <!-- 21.12. (Shinobi-Idee, Mikes GO): Sparmodus = Schnell-Preset
              640px/8fps für schwache Verbindungen (z. B. mobiler Garten-PC).
              Setzt nur die Felder — Speichern wie üblich über Übernehmen. -->
-        <button id="camdlg-view-spar" type="button" title="Sparmodus: 640px / 8 fps — für schmale Verbindungen (mobil). Speichern nicht vergessen!">🪶 Sparmodus</button>
+        <button id="camdlg-view-spar" type="button" data-i18n="cam.spar" data-i18n-title="cam.sparTitle" title="Sparmodus: 640px / 8 fps — für schmale Verbindungen (mobil). Speichern nicht vergessen!">🪶 Sparmodus</button>
       </div>
       <p id="camdlg-view-status" class="muted small">Auflösung/FPS des View-Kanals. Greift beim nächsten Start (laufender Stream startet neu). 🪶 Sparmodus = 640px/8fps für schmale Leitungen.</p>
-      <h4>Zentral-Proxy</h4>
+      <h4 data-i18n="cam.proxy">Zentral-Proxy</h4>
       <div class="camdlg-streams">
-        <label class="muted small" title="Kamera-Stream über den lokalen MediaMTX holen und von dort an KI/Live/Aufnahme verteilen — nur eine Kamera-Session">
-          <input id="camdlg-proxy-enabled" type="checkbox"> über MediaMTX (Zentral-Proxy)
+        <label class="muted small" data-i18n-title="cam.proxyEnableTitle" title="Kamera-Stream über den lokalen MediaMTX holen und von dort an KI/Live/Aufnahme verteilen — nur eine Kamera-Session">
+          <input id="camdlg-proxy-enabled" type="checkbox"> <span data-i18n="cam.proxyEnable">über MediaMTX (Zentral-Proxy)</span>
         </label>
         <button id="camdlg-proxy-apply" type="button" data-i18n="btn.apply">Übernehmen</button>
       </div>
@@ -130,43 +130,43 @@
     <div class="ki-panel">
       <h3>KI-Objekterkennung <span id="ki-state" class="badge">inaktiv</span> <span id="ki-model-state" class="badge ok">bereit</span> <span id="ki-capacity" class="badge muted" title="Parallele KI-Instanzen">–</span></h3>
       <div class="ki-controls ki-params">
-        <label>Confidence (%) <input type="number" id="ki-conf" value="0.4" min="0.05" max="0.95" step="0.05"></label>
-        <label>Cooldown (sec) <input type="number" id="ki-cool" value="5" min="1" step="1"></label>
+        <label><span data-i18n="ki.confidence">Confidence (%)</span> <input type="number" id="ki-conf" value="0.4" min="0.05" max="0.95" step="0.05"></label>
+        <label><span data-i18n="ki.cooldown">Cooldown (sec)</span> <input type="number" id="ki-cool" value="5" min="1" step="1"></label>
         <!-- KI-FPS (16.11., Dauerbetrieb): Ziel-Framerate der Detektion.
              Der ffmpeg fps-Filter reduziert Dekodierung+Inferenzrate VOR
              der Pipe — der CPU-Hebel für Dauerbetrieb. Leer = altes
              Verhalten (jeder 5. Frame bei voller Quell-Framerate). -->
-        <label title="Wie viele Frames pro Sekunde die KI analysiert. 2 reicht für Personen-/Objekterkennung im Dauerbetrieb; leer = voll (hungrig!)">
-          KI-FPS <input type="number" id="ki-fps" value="2" min="0.1" max="30" step="0.5" placeholder="voll">
+        <label data-i18n-title="ki.fpsTitle" title="Wie viele Frames pro Sekunde die KI analysiert. 2 reicht für Personen-/Objekterkennung im Dauerbetrieb; leer = voll (hungrig!)">
+          <span data-i18n="ki.fps">KI-FPS</span> <input type="number" id="ki-fps" value="2" min="0.1" max="30" step="0.5" placeholder="voll">
         </label>
       </div>
       <div class="ki-controls">
-        <button id="ki-start">KI starten</button>
-        <button id="ki-stop" disabled class="muted-btn">KI stoppen</button>
+        <button id="ki-start" data-i18n="ki.start">KI starten</button>
+        <button id="ki-stop" disabled class="muted-btn" data-i18n="ki.stop">KI stoppen</button>
         <!-- 6.12. (Mikes Auftrag): Einstellungen PRO KAMERA speichern —
              gilt sofort im laufenden Detektor UND überlebt den Neustart.
              Vorher lebten die Werte nur bis zum nächsten Reload. -->
-        <button id="ki-save" class="muted-btn" title="Einstellungen für diese Kamera speichern (gilt sofort und überlebt den Neustart)">Einstellungen speichern</button>
+        <button id="ki-save" class="muted-btn" data-i18n="ki.save" data-i18n-title="ki.saveTitle" title="Einstellungen für diese Kamera speichern (gilt sofort und überlebt den Neustart)">Einstellungen speichern</button>
         <span id="ki-save-state" class="muted small"></span>
         <span id="ki-inference" class="muted small"></span>
       </div>
       <div class="ki-controls">
         <label class="ki-alarm-label">
-          <input type="checkbox" id="ki-auto-record"> Alarm-Aufnahme bei Erkennung
+          <input type="checkbox" id="ki-auto-record"> <span data-i18n="ki.autoRecord">Alarm-Aufnahme bei Erkennung</span>
         </label>
-        <label class="ki-alarm-label" title="Wie lange nach der Erkennung noch weitergefilmt wird (Post-Buffer). Standard 10 s.">
-          Aufnahmelänge <input type="number" id="ki-post-buffer" value="10" min="1" max="120" step="1"> s
+        <label class="ki-alarm-label" data-i18n-title="ki.postBufferTitle" title="Wie lange nach der Erkennung noch weitergefilmt wird (Post-Buffer). Standard 10 s.">
+          <span data-i18n="ki.postBuffer">Aufnahmelänge</span> <input type="number" id="ki-post-buffer" value="10" min="1" max="120" step="1"> <span data-i18n="ki.postBufferUnit">s</span>
         </label>
         <label class="ki-alarm-label">
-          Auslöser <select id="ki-trigger-select" title="Klasse hinzufügen"></select>
+          <span data-i18n="ki.trigger">Auslöser</span> <select id="ki-trigger-select" title="Klasse hinzufügen"></select>
         </label>
         <span id="ki-trigger-chips" class="ki-trigger-chips"></span>
         <!-- Hält die gewählten Klassen als Kommaliste. Start/Refresh lesen
              es unverändert — nur die EINGABE ist jetzt Dropdown + Chips. -->
         <input type="hidden" id="ki-trigger-classes">
       </div>
-      <p class="muted small">Erkennt <strong>80 COCO-Klassen</strong> (Person, Auto, Hund …) — Boxen werden live über das Kamerabild gezeichnet.</p>
-      <h4>Events <span id="ki-event-count" class="muted small"></span></h4>
+      <p class="muted small"><span data-i18n="ki.detects">Erkennt</span> <strong data-i18n="ki.coco">80 COCO-Klassen</strong> <span data-i18n="ki.cocoRest">(Person, Auto, Hund …) — Boxen werden live über das Kamerabild gezeichnet.</span></p>
+      <h4><span data-i18n="ki.events">Events</span> <span id="ki-event-count" class="muted small"></span></h4>
       <div id="ki-events" class="ki-events">
         <p class="muted">Lade…</p>
       </div>
@@ -197,28 +197,28 @@
          Filter, Unterdrücken und Label. -->
     <div class="rules-panel">
       <h3>🕐 Kontext-Regeln <span id="rules-count" class="badge">0</span></h3>
-      <p class="muted small">Alarmierung tageszeitabhängig steuern: z. B. „Nachtmodus: +Empfindlichkeit, Label Nacht" oder „Nachbar mäht um 18:00: Motion unterdrücken". Sensitivitäts-Boost wirkt live auf die Bewegungserkennung; Filter/Unterdrücken greifen vor dem Alarm-Trigger.</p>
+      <p class="muted small" data-i18n="rules.desc">Alarmierung tageszeitabhängig steuern: z. B. „Nachtmodus: +Empfindlichkeit, Label Nacht“ oder „Nachbar mäht um 18:00: Motion unterdrücken“. Sensitivitäts-Boost wirkt live auf die Bewegungserkennung; Filter/Unterdrücken greifen vor dem Alarm-Trigger.</p>
       <div id="rules-preview" class="rules-preview"></div>
-      <div id="rules-list" class="rules-list"><p class="muted">Keine Regeln.</p></div>
+      <div id="rules-list" class="rules-list"><p class="muted" data-i18n="rules.noRules">Keine Regeln.</p></div>
       <div class="rules-controls">
-        <button id="rules-add" type="button">+ Neue Regel</button>
+        <button id="rules-add" type="button" data-i18n="rules.add">+ Neue Regel</button>
         <button id="rules-refresh" type="button" data-i18n="btn.refresh">Aktualisieren</button>
         <span id="rules-status" class="muted small"></span>
       </div>
       <!-- Regel-Editor (einmalig, füllt sich bei "+ Neue Regel"/Klick) -->
       <div id="rules-editor" class="rules-editor" style="display:none">
-        <h4>Regel bearbeiten</h4>
+        <h4 data-i18n="rules.edit">Regel bearbeiten</h4>
         <div class="rules-form">
-          <label>Name <input id="rule-name" placeholder="z. B. Nachtmodus"></label>
-          <label>Kamera
+          <label><span data-i18n="rules.name">Name</span> <input id="rule-name" data-i18n-placeholder="rules.namePlaceholder" placeholder="z. B. Nachtmodus"></label>
+          <label><span data-i18n="rules.camera">Kamera</span>
             <select id="rule-cam"></select>
           </label>
-          <label>Von (HH:MM) <input id="rule-start" placeholder="22:00"></label>
-          <label>Bis (HH:MM) <input id="rule-end" placeholder="06:00"></label>
-          <label>Sensitivität ± <input id="rule-boost" type="number" min="-100" max="100" value="0" title="Empfindlichkeits-Boost im Fenster (-100…+100)"></label>
-          <label>KI-Klasse (nur) <select id="rule-class"><option value="">— keine (alle) —</option></select></label>
-          <label>Label <input id="rule-label" placeholder="z. B. Nacht (optional)"></label>
-          <label class="rules-check"><input id="rule-suppress" type="checkbox"> Alarme im Fenster <strong>unterdrücken</strong></label>
+          <label><span data-i18n="rules.from">Von (HH:MM)</span> <input id="rule-start" placeholder="22:00"></label>
+          <label><span data-i18n="rules.to">Bis (HH:MM)</span> <input id="rule-end" placeholder="06:00"></label>
+          <label><span data-i18n="rules.sensitivity">Sensitivität ±</span> <input id="rule-boost" type="number" min="-100" max="100" value="0" data-i18n-title="rules.sensitivityTitle" title="Empfindlichkeits-Boost im Fenster (-100…+100)"></label>
+          <label><span data-i18n="rules.kiClass">KI-Klasse (nur)</span> <select id="rule-class"><option value="" data-i18n="common.noSelection">— keine (alle) —</option></select></label>
+          <label><span data-i18n="rules.label">Label</span> <input id="rule-label" data-i18n-placeholder="rules.labelPlaceholder" placeholder="z. B. Nacht (optional)"></label>
+          <label class="rules-check"><input id="rule-suppress" type="checkbox"> <span data-i18n="rules.suppress">Alarme im Fenster</span> <strong data-i18n="rules.suppressStrong">unterdrücken</strong></label>
           <div class="rules-days" id="rule-days"></div>
         </div>
         <div class="rules-actions">
@@ -234,21 +234,21 @@
     <div class="tl-panel">
       <h3>⏱️ <span data-i18n="panel.timelapseExport">Zeitraffer / Export</span></h3>
       <div class="tl-controls">
-        <label>Quelle
+        <label><span data-i18n="tl.source">Quelle</span>
           <select id="tl-source">
-            <option value="hls">Alarm-Event (Export)</option>
-            <option value="snapshots">Snapshots (Zeitraffer)</option>
+            <option value="hls" data-i18n="tl.sourceEvent">Alarm-Event (Export)</option>
+            <option value="snapshots" data-i18n="tl.sourceSnaps">Snapshots (Zeitraffer)</option>
           </select>
         </label>
-        <label id="tl-event-label">Event
-          <select id="tl-event"><option value="">— lädt —</option></select>
+        <label id="tl-event-label"><span data-i18n="tl.event">Event</span>
+          <select id="tl-event"><option value="" data-i18n="tl.loading">— lädt —</option></select>
         </label>
-        <label id="tl-fps-label" style="display:none">Zeitraffer-FPS
+        <label id="tl-fps-label" style="display:none"><span data-i18n="tl.fps">Zeitraffer-FPS</span>
           <input id="tl-fps" type="number" value="10" min="1" max="60" step="1" style="width:64px">
         </label>
-        <button id="tl-build" type="button">Video bauen</button>
+        <button id="tl-build" type="button" data-i18n="tl.build">Video bauen</button>
       </div>
-      <p id="tl-status" class="muted small">Wählt einen Alarm-Event oder baut aus Snapshots ein Zeitraffer-Video.</p>
+      <p id="tl-status" class="muted small" data-i18n="tl.status">Wählt einen Alarm-Event oder baut aus Snapshots ein Zeitraffer-Video.</p>
       <div id="tl-result" class="tl-result" style="display:none">
         <video id="tl-video" controls style="width:100%; max-height:40vh; background:#000"></video>
         <a id="tl-download" download>⏬ MP4 herunterladen</a>
@@ -258,7 +258,7 @@
            Preview + Download. -->
       <div style="margin-top:10px; padding-top:8px; border-top:1px solid var(--border)">
         <div style="display:flex; align-items:center; gap:8px">
-          <strong style="font-size:13px">🎞 Wochen-Timelapse (automatisch)</strong>
+          <strong style="font-size:13px" data-i18n="tl.weeklyTitle">🎞 Wochen-Timelapse (automatisch)</strong>
           <span class="muted small" id="wttl-meta"></span>
           <button id="wttl-refresh" type="button" style="margin-left:auto">↻</button>
         </div>
@@ -308,25 +308,25 @@
     <div class="log-panel">
       <h3><span data-i18n="panel.appLog">App-Log</span> <span id="log-size" class="badge muted">–</span></h3>
       <div class="log-controls">
-        <label>Zeilen
+        <label><span data-i18n="log.lines">Zeilen</span>
           <select id="log-lines">
             <option value="100">100</option>
             <option value="300" selected>300</option>
             <option value="1000">1000</option>
           </select>
         </label>
-        <label>Level
+        <label><span data-i18n="log.level">Level</span>
           <select id="log-level">
-            <option value="" selected>alle</option>
+            <option value="" selected data-i18n="log.all">alle</option>
             <option value="INFO">INFO</option>
             <option value="WARNING">WARNING</option>
             <option value="ERROR">ERROR</option>
           </select>
         </label>
         <label class="checkbox">
-          <input type="checkbox" id="log-auto" checked> Auto
+          <input type="checkbox" id="log-auto" checked> <span data-i18n="log.auto">Auto</span>
         </label>
-        <label>alle
+        <label><span data-i18n="log.every">alle</span>
           <select id="log-interval">
             <option value="1">1 s</option>
             <option value="2">2 s</option>
@@ -338,7 +338,7 @@
         <button id="log-refresh" data-i18n="btn.refresh">Aktualisieren</button>
       </div>
       <pre id="log-output" class="log-output">Lade…</pre>
-      <p class="muted small">Zeigt die letzten Zeilen von <code>/tmp/schorschisdvr-app.log</code> im Container. Auto-Aktualisierung ein-/ausschaltbar, Intervall wählbar — Einstellung bleibt gespeichert (solange das Panel offen ist).</p>
+      <p class="muted small"><span data-i18n="log.desc">Zeigt die letzten Zeilen von</span> <code>/tmp/schorschisdvr-app.log</code> <span data-i18n="log.descRest">im Container. Auto-Aktualisierung ein-/ausschaltbar, Intervall wählbar — Einstellung bleibt gespeichert (solange das Panel offen ist).</span></p>
     </div>
 
     <div class="ptz-panel">
@@ -354,20 +354,20 @@
         <div class="ptz-actions">
           <button id="ptz-zoom-in">Zoom +</button>
           <button id="ptz-zoom-out">Zoom −</button>
-          <label>Geschwindigkeit
+          <label><span data-i18n="ptz.speed">Geschwindigkeit</span>
             <input type="range" id="ptz-speed" min="0.1" max="1" step="0.1" value="0.6">
             <span id="ptz-speed-v">60%</span>
           </label>
         </div>
       </div>
-      <p class="muted small">Taste halten = Bewegung · loslassen = Stop. PTZ via ONVIF.</p>
-      <h4>Presets <span id="ptz-preset-count" class="muted small"></span></h4>
+      <p class="muted small" data-i18n="ptz.holdHint">Taste halten = Bewegung · loslassen = Stop. PTZ via ONVIF.</p>
+      <h4><span data-i18n="ptz.presets">Presets</span> <span id="ptz-preset-count" class="muted small"></span></h4>
       <div id="ptz-presets" class="ptz-presets">
         <p class="muted">Lade…</p>
       </div>
       <div class="ptz-save-preset">
-        <input id="ptz-preset-name" placeholder="Preset-Name (z. B. Flur)">
-        <button id="ptz-preset-save">Position speichern</button>
+        <input id="ptz-preset-name" data-i18n-placeholder="ptz.presetName" placeholder="Preset-Name (z. B. Flur)">
+        <button id="ptz-preset-save" data-i18n="ptz.savePosition">Position speichern</button>
       </div>
     </div>
 
@@ -376,56 +376,52 @@
     <div class="imaging-panel">
       <h3><span data-i18n="panel.imageParams">Bildparameter</span> <span id="img-state" class="badge">inaktiv</span></h3>
       <div id="img-sliders">
-        <p class="muted small">ONVIF-Imaging wird von dieser Kamera nicht unterstützt —
-          die Regler bleiben ausgegraut (nur Kameras mit Imaging-Service,
-          z. B. Tapo C500).</p>
+        <p class="muted small" data-i18n="img.unsupported">ONVIF-Imaging wird von dieser Kamera nicht unterstützt — die Regler bleiben ausgegraut (nur Kameras mit Imaging-Service, z. B. Tapo C500).</p>
       </div>
-      <p class="muted small">Werte gehen direkt an die Kamera (ONVIF SetImagingSettings) —
-        wirken auf ALLE Streams (Live, Aufnahme, KI). Zurücksetzen stellt die Kamera-
-       Standardwerte wieder her.</p>
+      <p class="muted small" data-i18n="img.desc">Werte gehen direkt an die Kamera (ONVIF SetImagingSettings) — wirken auf ALLE Streams (Live, Aufnahme, KI). Zurücksetzen stellt die Kamera-Standardwerte wieder her.</p>
       <div class="img-actions">
-        <button id="img-reset" disabled>Zurücksetzen</button>
+        <button id="img-reset" disabled data-i18n="img.reset">Zurücksetzen</button>
       </div>
     </div>
 
     <div class="motion-panel">
       <h3><span data-i18n="panel.motionDetect">Bewegungserkennung</span> <span id="motion-state" class="badge">inaktiv</span></h3>
       <div class="motion-controls">
-        <label>Empfindlichkeit <input type="range" id="m-sens" min="1" max="100" value="50"><span id="m-sens-v">50</span></label>
-        <label>Min. Fläche <input type="number" id="m-area" value="500" min="50" step="50"></label>
-        <label>Cooldown <input type="number" id="m-cool" value="2" min="0.5" step="0.5"> s</label>
+        <label><span data-i18n="motion.sensitivity">Empfindlichkeit</span> <input type="range" id="m-sens" min="1" max="100" value="50"><span id="m-sens-v">50</span></label>
+        <label><span data-i18n="motion.minArea">Min. Fläche</span> <input type="number" id="m-area" value="500" min="50" step="50"></label>
+        <label><span data-i18n="motion.cooldown">Cooldown</span> <input type="number" id="m-cool" value="2" min="0.5" step="0.5"> s</label>
       </div>
       <div id="motion-events" class="motion-events">
-        <p class="muted">Noch keine Events.</p>
+        <p class="muted" data-i18n="common.noEvents">Noch keine Events.</p>
       </div>
     </div>
 
     <div class="record-panel">
       <h3><span data-i18n="panel.recordings">Aufnahmen</span> <span id="rec-state" class="badge">inaktiv</span></h3>
       <div class="record-controls">
-        <button id="btn-record" disabled>Aufnahme starten</button>
-        <button id="btn-record-stop" disabled>Aufnahme stoppen</button>
-        <span class="muted small">Pre-Buffer: 12 Segmente · Post: 10 s</span>
+        <button id="btn-record" disabled data-i18n="rec.start">Aufnahme starten</button>
+        <button id="btn-record-stop" disabled data-i18n="rec.stop">Aufnahme stoppen</button>
+        <span class="muted small" data-i18n="rec.prebuffer">Pre-Buffer: 12 Segmente · Post: 10 s</span>
       </div>
       <div class="record-controls">
-        <label title="Alle N Sekunden ein Standbild — unabhängig von Motion und Alarm. Füttert den Zeitraffer-Export (Quelle „Snapshots“). 0/leer = aus.">Dauer-Snapshot
+        <label data-i18n-title="rec.snapIntervalTitle" title="Alle N Sekunden ein Standbild — unabhängig von Motion und Alarm. Füttert den Zeitraffer-Export (Quelle „Snapshots“). 0/leer = aus."><span data-i18n="rec.snapInterval">Dauer-Snapshot</span>
           <input type="number" id="snap-interval" min="2" max="3600" step="1" placeholder="aus" style="width:4.5em">
         </label>
         <span class="muted small">s</span>
-        <button id="btn-snap-now" disabled title="Einmal-Standbild sofort (unabhängig von Motion)">📸 Jetzt</button>
-        <button id="btn-snap-start" disabled>Dauer-Snapshot an</button>
-        <button id="btn-snap-stop" disabled>Dauer-Snapshot aus</button>
+        <button id="btn-snap-now" disabled data-i18n="rec.snapNow" data-i18n-title="rec.snapNowTitle" title="Einmal-Standbild sofort (unabhängig von Motion)">📸 Jetzt</button>
+        <button id="btn-snap-start" disabled data-i18n="rec.snapOn">Dauer-Snapshot an</button>
+        <button id="btn-snap-stop" disabled data-i18n="rec.snapOff">Dauer-Snapshot aus</button>
         <span id="snap-status" class="muted small"></span>
       </div>
       <div class="record-controls" style="margin-top:6px">
-        <label class="muted small" title="1× pro Woche automatisch ein Timelapse-Video aus den Dauer-Snapshot-Standbildern bauen (Mo 00:00 → So 24:00, die abgeschlossene Woche). Nur diese Kamera.">🎞 Wochen-Timelapse automatisch
+        <label class="muted small" data-i18n-title="rec.weeklyTitle" title="1× pro Woche automatisch ein Timelapse-Video aus den Dauer-Snapshot-Standbildern bauen (Mo 00:00 → So 24:00, die abgeschlossene Woche). Nur diese Kamera."><span data-i18n="rec.weekly">🎞 Wochen-Timelapse automatisch</span>
           <input type="checkbox" id="snap-weekly" style="vertical-align:middle">
         </label>
         <span id="snap-weekly-status" class="muted small"></span>
-        <button id="btn-snap-weekly-build" disabled title="Vorherige Woche jetzt bauen (auch ohne Aktivschalter)">▶ letzte Woche bauen</button>
+        <button id="btn-snap-weekly-build" disabled data-i18n="rec.weeklyBuild" data-i18n-title="rec.weeklyBuildTitle" title="Vorherige Woche jetzt bauen (auch ohne Aktivschalter)">▶ letzte Woche bauen</button>
       </div>
       <div id="record-events" class="record-events">
-        <p class="muted">Keine Aufnahmen.</p>
+        <p class="muted" data-i18n="rec.noRecordings">Keine Aufnahmen.</p>
       </div>
     </div>
 
@@ -435,19 +431,19 @@
            setActiveDay() lädt die Timeline für den gewählten Zeitraum
            (day=YYYY-MM-DD, days=1/7) — Backend filtert nach Tag(e). -->
       <div class="tl-day-tabs" id="tl-day-tabs">
-        <button type="button" class="tl-day-tab active" data-range="today">Heute</button>
-        <button type="button" class="tl-day-tab" data-range="yesterday">Gestern</button>
-        <button type="button" class="tl-day-tab" data-range="week">Woche</button>
+        <button type="button" class="tl-day-tab active" data-range="today" data-i18n="tl.today">Heute</button>
+        <button type="button" class="tl-day-tab" data-range="yesterday" data-i18n="tl.yesterday">Gestern</button>
+        <button type="button" class="tl-day-tab" data-range="week" data-i18n="tl.week">Woche</button>
       </div>
       <div id="tl-strip" class="tl-strip">Lade…</div>
       <div class="tl-actions">
-        <button id="tl-prev" disabled>« Früher</button>
+        <button id="tl-prev" disabled data-i18n="tl.earlier">« Früher</button>
         <span id="tl-pos" class="muted small">–</span>
-        <button id="tl-next" disabled>Später »</button>
+        <button id="tl-next" disabled data-i18n="tl.later">Später »</button>
       </div>
       <div class="tl-viewer">
         <div class="tl-viewer-bar">
-          <span id="tl-mode-label" class="muted small">Clip-Modus</span>
+          <span id="tl-mode-label" class="muted small" data-i18n="tl.clipMode">Clip-Modus</span>
         </div>
         <!-- 22.12. (Mikes Bug: Clip-Klick startet Player nicht): Zwei
              <video id="tl-video"> (Zeitraffer-Panel + Timeline-Panel) war
@@ -460,9 +456,9 @@
       </div>
       <div id="tl-clips" class="tl-clips"></div>
       <div class="tl-pager">
-        <button id="tl-page-prev" disabled>← Zurück</button>
+        <button id="tl-page-prev" disabled data-i18n="tl.pageBack">← Zurück</button>
         <span id="tl-page-pos" class="muted small">Seite 1</span>
-        <button id="tl-page-next">Weiter →</button>
+        <button id="tl-page-next" data-i18n="tl.pageNext">Weiter →</button>
       </div>
     </div>
 
@@ -472,10 +468,10 @@
         <canvas id="zones-canvas" width="640" height="360"></canvas>
       </div>
       <div class="zones-toolbar">
-        <button id="zones-new">+ Neue Zone</button>
-        <button id="zones-close" disabled>Polygon schließen</button>
-        <button id="zones-clear" class="muted-btn">Alle löschen</button>
-        <span class="muted small">Klick = Punkt · Doppelklick = Zone fertig</span>
+        <button id="zones-new" data-i18n="zones.new">+ Neue Zone</button>
+        <button id="zones-close" disabled data-i18n="zones.close">Polygon schließen</button>
+        <button id="zones-clear" class="muted-btn" data-i18n="zones.clearAll">Alle löschen</button>
+        <span class="muted small" data-i18n="zones.hint">Klick = Punkt · Doppelklick = Zone fertig</span>
       </div>
       <div id="zones-list" class="zones-list"></div>
     </div>
@@ -487,13 +483,13 @@
         <p class="muted">Keine Kameras.</p>
       </div>
       <div class="grid-controls">
-        <button id="grid-start-all">Alle Streams starten</button>
-        <button id="grid-stop-all">Alle stoppen</button>
-        <span class="muted small">Klick auf eine Kachel: Stream an/aus</span>
+        <button id="grid-start-all" data-i18n="grid.startAll">Alle Streams starten</button>
+        <button id="grid-stop-all" data-i18n="grid.stopAll">Alle stoppen</button>
+        <span class="muted small" data-i18n="grid.hint">Klick auf eine Kachel: Stream an/aus</span>
         <!-- Grid-Sync (20.11.): KI-Overlays in ALLEN Kacheln gleichzeitig —
              gemeinsamer 1s-Poll über /ki/last je Kamera. -->
-        <label class="grid-sync-label" title="KI-Bounding-Boxen in allen Kacheln anzeigen (1s-Poll)">
-          <input type="checkbox" id="grid-sync-ki"> KI-Sync
+        <label class="grid-sync-label" data-i18n-title="grid.kiSyncTitle" title="KI-Bounding-Boxen in allen Kacheln anzeigen (1s-Poll)">
+          <input type="checkbox" id="grid-sync-ki"> <span data-i18n="grid.kiSync">KI-Sync</span>
         </label>
         <span id="grid-sync-state" class="muted small"></span>
       </div>
@@ -504,34 +500,34 @@
 
       <div class="storage-usage">
         <div class="usage-item">
-          <span class="muted small">Aufnahmen</span>
+          <span class="muted small" data-i18n="st.recordings">Aufnahmen</span>
           <strong id="st-events">–</strong>
         </div>
         <div class="usage-item">
-          <span class="muted small">Belegt</span>
+          <span class="muted small" data-i18n="st.used">Belegt</span>
           <strong id="st-used">–</strong>
         </div>
         <div class="usage-item">
-          <span class="muted small">Buffer (Rolling)</span>
+          <span class="muted small" data-i18n="st.buffer">Buffer (Rolling)</span>
           <strong id="st-buffer">–</strong>
         </div>
         <!-- 22.12. (Mikes Wunsch): Snapshots mitzählen (Anzahl + Größe).
              Live-Snapshots (Dauer alle 15 s + Motion) können schnell
              tausende werden — die sollten sichtbar sein. -->
-        <div class="usage-item" title="Anzahl + Größe der Snapshots (Dauer-Snapshot + Motion). Beim Aufräumen werden sie mit gelöscht.">
-          <span class="muted small">Snapshots</span>
+        <div class="usage-item" data-i18n-title="st.snapshotsTitle" title="Anzahl + Größe der Snapshots (Dauer-Snapshot + Motion). Beim Aufräumen werden sie mit gelöscht.">
+          <span class="muted small" data-i18n="st.snapshots">Snapshots</span>
           <strong id="st-snaps">–</strong>
         </div>
         <div class="usage-item">
-          <span class="muted small">Limit</span>
+          <span class="muted small" data-i18n="st.limit">Limit</span>
           <strong id="st-limit">–</strong>
         </div>
         <div class="usage-item">
-          <span class="muted small">Frei (Platte)</span>
+          <span class="muted small" data-i18n="st.free">Frei (Platte)</span>
           <strong id="st-free">–</strong>
         </div>
         <div class="usage-item">
-          <span class="muted small">Geschützt</span>
+          <span class="muted small" data-i18n="st.locked">Geschützt</span>
           <strong id="st-locked">–</strong>
         </div>
       </div>
@@ -541,58 +537,53 @@
       </div>
 
       <div class="storage-form">
-        <label>Max. Speicher (GB)
+        <label><span data-i18n="st.maxGb">Max. Speicher (GB)</span>
           <input type="number" id="st-max-gb" min="0.1" step="0.1" value="2.0">
         </label>
-        <label>Max. Alter (Tage, 0 = nie)
+        <label><span data-i18n="st.maxAge">Max. Alter (Tage, 0 = nie)</span>
           <input type="number" id="st-max-age" min="0" max="3650" value="7">
         </label>
-        <label>Buffer-Alter (Tage, 0 = nie)
+        <label><span data-i18n="st.bufferAge">Buffer-Alter (Tage, 0 = nie)</span>
           <input type="number" id="st-buffer-age" min="0" max="3650" value="7">
         </label>
         <!-- 22.12. (Mikes GO): Snapshot-Alter-Limit (default 30 Tage).
              Snapshots (Dauer + Motion) altern sonst nie → motion/ wächst
              endlos (Garten-PC: 27752 Snapshots / 3.8 GB). 0 = nie löschen. -->
-        <label title="Snapshots (Dauer-Snapshot + Motion) älter als X Tage löschen. Ohne Limit wächst motion/ endlos. 0 = nie." >Snapshot-Alter (Tage, 0 = nie)
+        <label data-i18n-title="st.snapAgeTitle" title="Snapshots (Dauer-Snapshot + Motion) älter als X Tage löschen. Ohne Limit wächst motion/ endlos. 0 = nie." ><span data-i18n="st.snapAge">Snapshot-Alter (Tage, 0 = nie)</span>
           <input type="number" id="st-snap-age" min="0" max="3650" value="30">
         </label>
-        <label title="Ring-Buffer: globale Obergrenze für den Rolling-Buffer (alle Kameras). Älteste Segments raus, sobald überschritten. Die letzten Segments pro Kamera bleiben geschützt (aktiver Schreiber + Pre-Buffer). 0 = aus." >Buffer-Größe (GB, 0 = aus)
+        <label data-i18n-title="st.bufferGbTitle" title="Ring-Buffer: globale Obergrenze für den Rolling-Buffer (alle Kameras). Älteste Segments raus, sobald überschritten. Die letzten Segments pro Kamera bleiben geschützt (aktiver Schreiber + Pre-Buffer). 0 = aus." ><span data-i18n="st.bufferGb">Buffer-Größe (GB, 0 = aus)</span>
           <input type="number" id="st-buffer-gb" min="0" step="0.1" value="2.0">
         </label>
-        <label>Reserve frei (GB)
+        <label><span data-i18n="st.reserveFree">Reserve frei (GB)</span>
           <input type="number" id="st-min-free" min="0" step="0.5" value="5">
         </label>
-        <label>Prüfung alle (s)
+        <label><span data-i18n="st.checkEvery">Prüfung alle (s)</span>
           <input type="number" id="st-interval" min="30" max="86400" step="30" value="300">
         </label>
         <label class="checkbox">
-          <input type="checkbox" id="st-enabled" checked> Auto-Cleanup aktiv
+          <input type="checkbox" id="st-enabled" checked> <span data-i18n="st.autoCleanup">Auto-Cleanup aktiv</span>
         </label>
       </div>
 
       <div class="storage-actions">
-        <button id="st-save">Policy speichern</button>
-        <button id="st-clean-now">Jetzt aufräumen</button>
-        <span class="muted small">Geschützte Events (🔒) bleiben immer erhalten</span>
+        <button id="st-save" data-i18n="st.savePolicy">Policy speichern</button>
+        <button id="st-clean-now" data-i18n="st.cleanNow">Jetzt aufräumen</button>
+        <span class="muted small" data-i18n="st.lockedHint">Geschützte Events (🔒) bleiben immer erhalten</span>
       </div>
 
-      <h4>Aufnahmen <span id="st-event-count" class="muted small"></span></h4>
+      <h4><span data-i18n="st.recordings">Aufnahmen</span> <span id="st-event-count" class="muted small"></span></h4>
       <div id="st-events-list" class="storage-events">
         <p class="muted">Lade…</p>
       </div>
 
-      <h3>Backup &amp; Restore <span class="badge muted">Config-Export</span></h3>
-      <p class="muted small">
-        Exportiert ALLES, was eine Box wiederaufsetzt: Kamera-Liste (inkl.
-        KI-Einstellungen pro Kamera), Credential-Dateien, Speicher-Policy,
-        MediaMTX-Config. Restore setzt die Import-Konfiguration ein und
-        startet die App neu.
-      </p>
+      <h3><span data-i18n="panel.backupRestore">Backup &amp; Restore</span> <span class="badge muted">Config-Export</span></h3>
+      <p class="muted small" data-i18n="cfg.desc">Exportiert ALLES, was eine Box wiederaufsetzt: Kamera-Liste (inkl. KI-Einstellungen pro Kamera), Credential-Dateien, Speicher-Policy, MediaMTX-Config. Restore setzt die Import-Konfiguration ein und startet die App neu.</p>
       <div class="storage-actions">
-        <button id="cfg-export">⬇ Export (Backup) laden</button>
-        <button id="cfg-export-scrub" title="Ohne Passwörter/Token — zum Weitergeben, z. B. an Schorsch fürs Debuggen">⬇ Export redigiert (ohne Secrets)</button>
+        <button id="cfg-export" data-i18n="cfg.export">⬇ Export (Backup) laden</button>
+        <button id="cfg-export-scrub" data-i18n="cfg.exportScrub" data-i18n-title="cfg.exportScrubTitle" title="Ohne Passwörter/Token — zum Weitergeben, z. B. an Schorsch fürs Debuggen">⬇ Export redigiert (ohne Secrets)</button>
         <label class="muted small" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
-          ⬆ Restore… <input type="file" id="cfg-import-file" accept="application/json,.json" style="display:none">
+          <span data-i18n="cfg.restore">⬆ Restore…</span> <input type="file" id="cfg-import-file" accept="application/json,.json" style="display:none">
         </label>
       </div>
       <div id="cfg-import-preview" class="storage-actions" style="display:none"></div>
@@ -681,6 +672,173 @@ const I18N = {
     "btn.save": "Speichern",
     "btn.cancel": "Abbrechen",
     "btn.add": "Hinzufügen",
+    // 3. Welle: Panel-Inhalte (Labels, Buttons, statische Texte)
+    "ki.confidence": "Confidence (%)",
+    "ki.cooldown": "Cooldown (s)",
+    "ki.fps": "KI-FPS",
+    "ki.fpsTitle": "Wie viele Frames pro Sekunde die KI analysiert. 2 reicht für Personen-/Objekterkennung im Dauerbetrieb; leer = voll (hungrig!)",
+    "ki.start": "KI starten",
+    "ki.stop": "KI stoppen",
+    "ki.save": "Einstellungen speichern",
+    "ki.saveTitle": "Einstellungen für diese Kamera speichern (gilt sofort und überlebt den Neustart)",
+    "ki.autoRecord": "Alarm-Aufnahme bei Erkennung",
+    "ki.postBuffer": "Aufnahmelänge",
+    "ki.postBufferUnit": "s",
+    "ki.postBufferTitle": "Wie lange nach der Erkennung noch weitergefilmt wird (Post-Buffer). Standard 10 s.",
+    "ki.trigger": "Auslöser",
+    "ki.events": "Events",
+    "ki.detects": "Erkennt",
+    "ki.coco": "80 COCO-Klassen",
+    "ki.cocoRest": "(Person, Auto, Hund …) — Boxen werden live über das Kamerabild gezeichnet.",
+    "log.lines": "Zeilen",
+    "log.level": "Level",
+    "log.all": "alle",
+    "log.auto": "Auto",
+    "log.every": "alle",
+    "log.desc": "Zeigt die letzten Zeilen von",
+    "log.descRest": "im Container. Auto-Aktualisierung ein-/ausschaltbar, Intervall wählbar — Einstellung bleibt gespeichert (solange das Panel offen ist).",
+    "ptz.speed": "Geschwindigkeit",
+    "ptz.holdHint": "Taste halten = Bewegung · loslassen = Stop. PTZ via ONVIF.",
+    "ptz.presets": "Presets",
+    "ptz.presetName": "Preset-Name (z. B. Flur)",
+    "ptz.savePosition": "Position speichern",
+    "img.unsupported": "ONVIF-Imaging wird von dieser Kamera nicht unterstützt — die Regler bleiben ausgegraut (nur Kameras mit Imaging-Service, z. B. Tapo C500).",
+    "img.desc": "Werte gehen direkt an die Kamera (ONVIF SetImagingSettings) — wirken auf ALLE Streams (Live, Aufnahme, KI). Zurücksetzen stellt die Kamera-Standardwerte wieder her.",
+    "img.reset": "Zurücksetzen",
+    "motion.sensitivity": "Empfindlichkeit",
+    "motion.minArea": "Min. Fläche",
+    "motion.cooldown": "Cooldown",
+    "motion.noEvents": "Noch keine Events.",
+    "rec.start": "Aufnahme starten",
+    "rec.stop": "Aufnahme stoppen",
+    "rec.prebuffer": "Pre-Buffer: 12 Segmente · Post: 10 s",
+    "rec.snapInterval": "Dauer-Snapshot",
+    "rec.snapIntervalTitle": "Alle N Sekunden ein Standbild — unabhängig von Motion und Alarm. Füttert den Zeitraffer-Export (Quelle „Snapshots“). 0/leer = aus.",
+    "rec.snapNow": "📸 Jetzt",
+    "rec.snapNowTitle": "Einmal-Standbild sofort (unabhängig von Motion)",
+    "rec.snapOn": "Dauer-Snapshot an",
+    "rec.snapOff": "Dauer-Snapshot aus",
+    "rec.weekly": "🎞 Wochen-Timelapse automatisch",
+    "rec.weeklyTitle": "1× pro Woche automatisch ein Timelapse-Video aus den Dauer-Snapshot-Standbildern bauen (Mo 00:00 → So 24:00, die abgeschlossene Woche). Nur diese Kamera.",
+    "rec.weeklyBuild": "▶ letzte Woche bauen",
+    "rec.weeklyBuildTitle": "Vorherige Woche jetzt bauen (auch ohne Aktivschalter)",
+    "rec.noRecordings": "Keine Aufnahmen.",
+    "tl.today": "Heute",
+    "tl.yesterday": "Gestern",
+    "tl.week": "Woche",
+    "tl.earlier": "« Früher",
+    "tl.later": "Später »",
+    "tl.clipMode": "Clip-Modus",
+    "tl.pageBack": "← Zurück",
+    "tl.pageNext": "Weiter →",
+    "tl.page": "Seite",
+    "tl.source": "Quelle",
+    "tl.sourceEvent": "Alarm-Event (Export)",
+    "tl.sourceSnaps": "Snapshots (Zeitraffer)",
+    "tl.event": "Event",
+    "tl.fps": "Zeitraffer-FPS",
+    "tl.build": "Video bauen",
+    "tl.status": "Wählt einen Alarm-Event oder baut aus Snapshots ein Zeitraffer-Video.",
+    "tl.loading": "— lädt —",
+    "tl.weeklyTitle": "🎞 Wochen-Timelapse (automatisch)",
+    "zones.new": "+ Neue Zone",
+    "zones.close": "Polygon schließen",
+    "zones.clearAll": "Alle löschen",
+    "zones.hint": "Klick = Punkt · Doppelklick = Zone fertig",
+    "zones.noZones": "Keine Zonen – Bewegung wird im ganzen Bild erkannt.",
+    "grid.startAll": "Alle Streams starten",
+    "grid.stopAll": "Alle stoppen",
+    "grid.hint": "Klick auf eine Kachel: Stream an/aus",
+    "grid.kiSync": "KI-Sync",
+    "grid.kiSyncTitle": "KI-Bounding-Boxen in allen Kacheln anzeigen (1s-Poll)",
+    "st.recordings": "Aufnahmen",
+    "st.used": "Belegt",
+    "st.buffer": "Buffer (Rolling)",
+    "st.snapshots": "Snapshots",
+    "st.snapshotsTitle": "Anzahl + Größe der Snapshots (Dauer-Snapshot + Motion). Beim Aufräumen werden sie mit gelöscht.",
+    "st.limit": "Limit",
+    "st.free": "Frei (Platte)",
+    "st.locked": "Geschützt",
+    "st.maxGb": "Max. Speicher (GB)",
+    "st.maxAge": "Max. Alter (Tage, 0 = nie)",
+    "st.bufferAge": "Buffer-Alter (Tage, 0 = nie)",
+    "st.snapAge": "Snapshot-Alter (Tage, 0 = nie)",
+    "st.snapAgeTitle": "Snapshots (Dauer-Snapshot + Motion) älter als X Tage löschen. Ohne Limit wächst motion/ endlos. 0 = nie.",
+    "st.bufferGb": "Buffer-Größe (GB, 0 = aus)",
+    "st.bufferGbTitle": "Ring-Buffer: globale Obergrenze für den Rolling-Buffer (alle Kameras). Älteste Segments raus, sobald überschritten. Die letzten Segments pro Kamera bleiben geschützt (aktiver Schreiber + Pre-Buffer). 0 = aus.",
+    "st.reserveFree": "Reserve frei (GB)",
+    "st.checkEvery": "Prüfung alle (s)",
+    "st.autoCleanup": "Auto-Cleanup aktiv",
+    "st.savePolicy": "Policy speichern",
+    "st.cleanNow": "Jetzt aufräumen",
+    "st.lockedHint": "Geschützte Events (🔒) bleiben immer erhalten",
+    "cfg.export": "⬇ Export (Backup) laden",
+    "cfg.exportScrub": "⬇ Export redigiert (ohne Secrets)",
+    "cfg.exportScrubTitle": "Ohne Passwörter/Token — zum Weitergeben, z. B. an Schorsch fürs Debuggen",
+    "cfg.restore": "⬆ Restore…",
+    "cfg.desc": "Exportiert ALLES, was eine Box wiederaufsetzt: Kamera-Liste (inkl. KI-Einstellungen pro Kamera), Credential-Dateien, Speicher-Policy, MediaMTX-Config. Restore setzt die Import-Konfiguration ein und startet die App neu.",
+    "cfg.descRest": "Vor jedem Restore wird die aktuelle config.json automatisch nach",
+    "cfg.descRest2": "gesichert. Ein redigierter Export kann NICHT zurückgespielt werden (die App lehnt ihn ab).",
+    "add.scan": "🔍 Kameras suchen",
+    "add.subnet": "Subnetz (leer = aus Config)",
+    "add.subnetTitle": "z. B. 10.0.0.0/24 — leer = aus den Kameras ableiten",
+    "add.rtspPort": "RTSP-Port (554)",
+    "add.rtspPortTitle": "RTSP-Port der Kameras. Leer = 554.",
+    "add.onvifPort": "ONVIF-Port (8899)",
+    "add.onvifPortTitle": "ONVIF-Port der Kameras. Leer = 8899. Die Tapo z. B. nutzt 2020.",
+    "add.notScanned": "Noch nicht gesucht.",
+    "add.running": "Läuft bei Klick…",
+    "add.orManual": "oder manuell",
+    "add.idPlaceholder": "ID (z.B. flur)",
+    "add.namePlaceholder": "Anzeigename (optional)",
+    "add.urlPlaceholder": "rtsp://user:pass@ip:554/stream",
+    "add.userPlaceholder": "User (optional, wird gespeichert)",
+    "add.passPlaceholder": "Passwort (optional, wird gespeichert)",
+    "add.idHint": "Die ID ist der Kurzname in URL und API (z. B.",
+    "add.idHintRest": "). Die RTSP-URL wird beim ersten Start per ffprobe geprüft.",
+    "cam.power": "⏻ Einschalten",
+    "cam.powerHint": "„Aus“ stoppt alle Kanäle dieser Kamera und bleibt über Neustarts erhalten.",
+    "cam.videoStream": "Videostream",
+    "cam.liveView": "Live-View",
+    "cam.viewFps": "fps (leer = voll)",
+    "cam.viewFpsTitle": "Frames pro Sekunde im Live-View. Leer = volle Quell-Framerate.",
+    "cam.spar": "🪶 Sparmodus",
+    "cam.sparTitle": "Sparmodus: 640px / 8 fps — für schmale Verbindungen (mobil). Speichern nicht vergessen!",
+    "cam.viewWidthTitle": "Auflösung des Live-View (MJPEG). Kleiner = weniger CPU und Bandbreite.",
+    "cam.proxy": "Zentral-Proxy",
+    "cam.proxyEnable": "über MediaMTX (Zentral-Proxy)",
+    "cam.proxyEnableTitle": "Kamera-Stream über den lokalen MediaMTX holen und von dort an KI/Live/Aufnahme verteilen — nur eine Kamera-Session",
+    "rules.add": "+ Neue Regel",
+    "rules.desc": "Alarmierung tageszeitabhängig steuern: z. B. „Nachtmodus: +Empfindlichkeit, Label Nacht“ oder „Nachbar mäht um 18:00: Motion unterdrücken“. Sensitivitäts-Boost wirkt live auf die Bewegungserkennung; Filter/Unterdrücken greifen vor dem Alarm-Trigger.",
+    "rules.edit": "Regel bearbeiten",
+    "rules.name": "Name",
+    "rules.namePlaceholder": "z. B. Nachtmodus",
+    "rules.camera": "Kamera",
+    "rules.from": "Von (HH:MM)",
+    "rules.to": "Bis (HH:MM)",
+    "rules.sensitivity": "Sensitivität ±",
+    "rules.sensitivityTitle": "Empfindlichkeits-Boost im Fenster (-100…+100)",
+    "rules.kiClass": "KI-Klasse (nur)",
+    "rules.label": "Label",
+    "rules.labelPlaceholder": "z. B. Nacht (optional)",
+    "rules.suppress": "Alarme im Fenster",
+    "rules.suppressStrong": "unterdrücken",
+    "rules.noRules": "Keine Regeln.",
+    "common.noCameras": "Keine Kameras.",
+    "common.noSelection": "— keine (alle) —",
+    "common.noCamOpt": "— keine Kamera —",
+    "common.noEventsOpt": "— keine Events —",
+    "common.noEvents": "Noch keine Events.",
+    "common.noPresets": "Keine Presets gespeichert.",
+    "common.noCamerasConfigured": "Noch keine Kameras konfiguriert.",
+    "common.noReachable": "Keine erreichbaren Kameras (alle offline).",
+    "common.noRecordingsExist": "Keine Aufnahmen vorhanden.",
+    "common.noCameraSelected": "Keine Kamera ausgewählt.",
+    "common.streamStopped": "Stream gestoppt",
+    "common.selectCamera": "Kamera wählen…",
+    "common.searching": "Suche startet…",
+    "common.noStreamsFound": "noch keine Streams gefunden — „🔍 Suchen“ nutzen",
+    "wttl.none": "Noch keine Wochen-Clips. Dauer-Snapshot + Wochen-Timelapse anmachen (Aufnahme-Menü) oder „letzte Woche bauen“.",
   },
   en: {
     "app.tagline": "Streaming · Motion · Recording · Timeline · Zones · Storage",
@@ -744,6 +902,173 @@ const I18N = {
     "btn.save": "Save",
     "btn.cancel": "Cancel",
     "btn.add": "Add",
+    // 3. Welle: Panel-Inhalte (Labels, Buttons, statische Texte)
+    "ki.confidence": "Confidence (%)",
+    "ki.cooldown": "Cooldown (s)",
+    "ki.fps": "AI FPS",
+    "ki.fpsTitle": "How many frames per second the AI analyzes. 2 is enough for person/object detection in continuous mode; empty = full (hungry!)",
+    "ki.start": "Start AI",
+    "ki.stop": "Stop AI",
+    "ki.save": "Save settings",
+    "ki.saveTitle": "Save settings for this camera (applies immediately and survives restart)",
+    "ki.autoRecord": "Alarm recording on detection",
+    "ki.postBuffer": "Recording length",
+    "ki.postBufferUnit": "s",
+    "ki.postBufferTitle": "How long recording continues after detection (post-buffer). Default 10 s.",
+    "ki.trigger": "Trigger",
+    "ki.events": "Events",
+    "ki.detects": "Detects",
+    "ki.coco": "80 COCO classes",
+    "ki.cocoRest": "(person, car, dog …) — boxes drawn live over the camera image.",
+    "log.lines": "Lines",
+    "log.level": "Level",
+    "log.all": "all",
+    "log.auto": "Auto",
+    "log.every": "every",
+    "log.desc": "Shows the last lines of",
+    "log.descRest": "in the container. Auto-refresh on/off, interval selectable — setting stays saved (while the panel is open).",
+    "ptz.speed": "Speed",
+    "ptz.holdHint": "Hold button = movement · release = stop. PTZ via ONVIF.",
+    "ptz.presets": "Presets",
+    "ptz.presetName": "Preset name (e.g. hallway)",
+    "ptz.savePosition": "Save position",
+    "img.unsupported": "ONVIF imaging is not supported by this camera — sliders stay grayed out (only cameras with imaging service, e.g. Tapo C500).",
+    "img.desc": "Values go directly to the camera (ONVIF SetImagingSettings) — affect ALL streams (live, recording, AI). Reset restores camera defaults.",
+    "img.reset": "Reset",
+    "motion.sensitivity": "Sensitivity",
+    "motion.minArea": "Min. area",
+    "motion.cooldown": "Cooldown",
+    "motion.noEvents": "No events yet.",
+    "rec.start": "Start recording",
+    "rec.stop": "Stop recording",
+    "rec.prebuffer": "Pre-buffer: 12 segments · Post: 10 s",
+    "rec.snapInterval": "Snapshot interval",
+    "rec.snapIntervalTitle": "One still image every N seconds — independent of motion and alarm. Feeds the timelapse export (source \u201cSnapshots\u201d). 0/empty = off.",
+    "rec.snapNow": "📸 Now",
+    "rec.snapNowTitle": "Single still image immediately (independent of motion)",
+    "rec.snapOn": "Snapshot interval on",
+    "rec.snapOff": "Snapshot interval off",
+    "rec.weekly": "🎞 Weekly timelapse (auto)",
+    "rec.weeklyTitle": "Automatically build a timelapse video from snapshot stills once per week (Mon 00:00 → Sun 24:00, the completed week). This camera only.",
+    "rec.weeklyBuild": "▶ build last week",
+    "rec.weeklyBuildTitle": "Build previous week now (even without the toggle)",
+    "rec.noRecordings": "No recordings.",
+    "tl.today": "Today",
+    "tl.yesterday": "Yesterday",
+    "tl.week": "Week",
+    "tl.earlier": "« Earlier",
+    "tl.later": "Later »",
+    "tl.clipMode": "Clip mode",
+    "tl.pageBack": "← Back",
+    "tl.pageNext": "Next →",
+    "tl.page": "Page",
+    "tl.source": "Source",
+    "tl.sourceEvent": "Alarm event (export)",
+    "tl.sourceSnaps": "Snapshots (timelapse)",
+    "tl.event": "Event",
+    "tl.fps": "Timelapse FPS",
+    "tl.build": "Build video",
+    "tl.status": "Selects an alarm event or builds a timelapse video from snapshots.",
+    "tl.loading": "— loading —",
+    "tl.weeklyTitle": "🎞 Weekly timelapse (automatic)",
+    "zones.new": "+ New zone",
+    "zones.close": "Close polygon",
+    "zones.clearAll": "Delete all",
+    "zones.hint": "Click = point · double-click = finish zone",
+    "zones.noZones": "No zones – motion is detected in the whole image.",
+    "grid.startAll": "Start all streams",
+    "grid.stopAll": "Stop all",
+    "grid.hint": "Click a tile: stream on/off",
+    "grid.kiSync": "AI sync",
+    "grid.kiSyncTitle": "Show AI bounding boxes in all tiles (1s poll)",
+    "st.recordings": "Recordings",
+    "st.used": "Used",
+    "st.buffer": "Buffer (rolling)",
+    "st.snapshots": "Snapshots",
+    "st.snapshotsTitle": "Count + size of snapshots (interval + motion). Deleted together when cleaning up.",
+    "st.limit": "Limit",
+    "st.free": "Free (disk)",
+    "st.locked": "Protected",
+    "st.maxGb": "Max. storage (GB)",
+    "st.maxAge": "Max. age (days, 0 = never)",
+    "st.bufferAge": "Buffer age (days, 0 = never)",
+    "st.snapAge": "Snapshot age (days, 0 = never)",
+    "st.snapAgeTitle": "Delete snapshots (interval + motion) older than X days. Without a limit motion/ grows forever. 0 = never.",
+    "st.bufferGb": "Buffer size (GB, 0 = off)",
+    "st.bufferGbTitle": "Ring buffer: global cap for the rolling buffer (all cameras). Oldest segments dropped once exceeded. The last segments per camera stay protected (active writer + pre-buffer). 0 = off.",
+    "st.reserveFree": "Reserve free (GB)",
+    "st.checkEvery": "Check every (s)",
+    "st.autoCleanup": "Auto-cleanup active",
+    "st.savePolicy": "Save policy",
+    "st.cleanNow": "Clean up now",
+    "st.lockedHint": "Protected events (🔒) are always kept",
+    "cfg.export": "⬇ Load export (backup)",
+    "cfg.exportScrub": "⬇ Scrubbed export (no secrets)",
+    "cfg.exportScrubTitle": "Without passwords/tokens — for sharing, e.g. with Schorsch for debugging",
+    "cfg.restore": "⬆ Restore…",
+    "cfg.desc": "Exports EVERYTHING needed to rebuild a box: camera list (incl. per-camera AI settings), credential files, storage policy, MediaMTX config. Restore applies the imported configuration and restarts the app.",
+    "cfg.descRest": "Before every restore, the current config.json is automatically backed up to",
+    "cfg.descRest2": ". A scrubbed export CANNOT be played back (the app rejects it).",
+    "add.scan": "🔍 Search cameras",
+    "add.subnet": "Subnet (empty = from config)",
+    "add.subnetTitle": "e.g. 10.0.0.0/24 — empty = derive from cameras",
+    "add.rtspPort": "RTSP port (554)",
+    "add.rtspPortTitle": "RTSP port of the cameras. Empty = 554.",
+    "add.onvifPort": "ONVIF port (8899)",
+    "add.onvifPortTitle": "ONVIF port of the cameras. Empty = 8899. Tapo e.g. uses 2020.",
+    "add.notScanned": "Not searched yet.",
+    "add.running": "Runs on click…",
+    "add.orManual": "or manual",
+    "add.idPlaceholder": "ID (e.g. flur)",
+    "add.namePlaceholder": "Display name (optional)",
+    "add.urlPlaceholder": "rtsp://user:pass@ip:554/stream",
+    "add.userPlaceholder": "User (optional, will be saved)",
+    "add.passPlaceholder": "Password (optional, will be saved)",
+    "add.idHint": "The ID is the short name in URL and API (e.g.",
+    "add.idHintRest": "). The RTSP URL is checked with ffprobe on first start.",
+    "cam.power": "⏻ Power on",
+    "cam.powerHint": "\u201cOff\u201d stops all channels of this camera and persists across restarts.",
+    "cam.videoStream": "Video stream",
+    "cam.liveView": "Live view",
+    "cam.viewFps": "fps (empty = full)",
+    "cam.viewFpsTitle": "Frames per second in live view. Empty = full source framerate.",
+    "cam.spar": "🪶 Eco mode",
+    "cam.sparTitle": "Eco mode: 640px / 8 fps — for weak connections (mobile). Don't forget to save!",
+    "cam.viewWidthTitle": "Live view resolution (MJPEG). Smaller = less CPU and bandwidth.",
+    "cam.proxy": "Central proxy",
+    "cam.proxyEnable": "via MediaMTX (central proxy)",
+    "cam.proxyEnableTitle": "Fetch camera stream via local MediaMTX and distribute it to AI/live/recording — only one camera session",
+    "rules.add": "+ New rule",
+    "rules.desc": "Control alarming by time of day: e.g. \u201cNight mode: +sensitivity, label Night\u201d or \u201cNeighbor mows at 18:00: suppress motion\u201d. Sensitivity boost affects motion detection live; filter/suppress kick in before the alarm trigger.",
+    "rules.edit": "Edit rule",
+    "rules.name": "Name",
+    "rules.namePlaceholder": "e.g. Night mode",
+    "rules.camera": "Camera",
+    "rules.from": "From (HH:MM)",
+    "rules.to": "To (HH:MM)",
+    "rules.sensitivity": "Sensitivity ±",
+    "rules.sensitivityTitle": "Sensitivity boost in the window (-100…+100)",
+    "rules.kiClass": "AI class (only)",
+    "rules.label": "Label",
+    "rules.labelPlaceholder": "e.g. Night (optional)",
+    "rules.suppress": "Alarms in window",
+    "rules.suppressStrong": "suppress",
+    "rules.noRules": "No rules.",
+    "common.noCameras": "No cameras.",
+    "common.noSelection": "— none (all) —",
+    "common.noCamOpt": "— no camera —",
+    "common.noEventsOpt": "— no events —",
+    "common.noEvents": "No events yet.",
+    "common.noPresets": "No presets saved.",
+    "common.noCamerasConfigured": "No cameras configured yet.",
+    "common.noReachable": "No reachable cameras (all offline).",
+    "common.noRecordingsExist": "No recordings available.",
+    "common.noCameraSelected": "No camera selected.",
+    "common.streamStopped": "Stream stopped",
+    "common.selectCamera": "Select camera…",
+    "common.searching": "Search starting…",
+    "common.noStreamsFound": "no streams found yet — use \u201c🔍 Search\u201d",
+    "wttl.none": "No weekly clips yet. Turn on snapshot interval + weekly timelapse (Recording menu) or \u201cbuild last week\u201d.",
   },
 };
 
@@ -776,6 +1101,16 @@ function applyLanguage() {
       }
     });
   }
+}
+
+// 3. Welle: Übersetzungs-Helper für DYNAMISCHE JS-Texte (Statuszeilen,
+// Leer-Zustände, Fehlermeldungen). Fällt auf Deutsch zurück, wenn der
+// Key in der aktuellen Sprache fehlt.
+function t(key, fallback) {
+  const dict = I18N[currentLang] || I18N.de;
+  if (dict[key] !== undefined) return dict[key];
+  if (I18N.de[key] !== undefined) return I18N.de[key];
+  return fallback !== undefined ? fallback : key;
 }
 
 // Sprache aus settings.json laden + anwenden (beim Start).
@@ -987,7 +1322,7 @@ async function camDialogStreams() {
   if (!streams.length) {
     const o = document.createElement("option");
     o.value = "";
-    o.textContent = "noch keine Streams gefunden — „🔍 Suchen“ nutzen";
+    o.textContent = t("common.noStreamsFound");
     sel.appendChild(o);
     $("camdlg-stream-apply").disabled = true;
     return;
@@ -1293,7 +1628,7 @@ function camBadgeTitel(cam) {
 
 function renderList(cams) {
   const el = $("camera-list");
-  if (!cams.length) { el.innerHTML = "<p class='muted'>Noch keine Kameras konfiguriert.</p>"; return; }
+  if (!cams.length) { el.innerHTML = "<p class='muted'>" + t("common.noCamerasConfigured") + "</p>"; return; }
   el.innerHTML = "";
   for (const cam of cams) {
     const row = document.createElement("div");
@@ -1406,7 +1741,7 @@ function stopView() {
   img.style.display = "none";
   img.src = "";
   ph.style.display = "block";
-  ph.textContent = "Stream gestoppt";   // ehrlicher Text statt „keine Auswahl“
+  ph.textContent = t("common.streamStopped");   // ehrlicher Text statt „keine Auswahl“
   // Echtzeit-Audio (12.11.): WebSocket MIT abreissen. Ohne das streamt der
   // Ton der alten Kamera beim Kamerawechsel/Stop weiter — und der Server
   // hält den ffmpeg für einen Client, den es nicht mehr gibt.
@@ -2236,7 +2571,7 @@ async function recordRefresh() {
   try {
     const data = await api("GET", "/api/record/events?limit=10");
     if (!data.events.length) {
-      el.innerHTML = "<p class='muted'>Keine Aufnahmen.</p>";
+      el.innerHTML = "<p class='muted'>" + t("rec.noRecordings") + "</p>";
       return;
     }
     el.innerHTML = "";
@@ -2443,7 +2778,7 @@ if ($("btn-snap-weekly-build")) $("btn-snap-weekly-build").onclick = async () =>
     alert(`Wochen-Clip gebaut: ${r.label} (${r.frames} Frames, ${r.duration_s}s, ${Math.round(r.size/1048576*10)/10} MB)`);
     snapWeeklyRefresh();
   } catch (err) { alert("Wochen-Timelapse-Build: " + err.message); }
-  finally { btn.disabled = false; btn.textContent = "▶ letzte Woche bauen"; }
+  finally { btn.disabled = false; btn.textContent = t("rec.weeklyBuild"); }
 };
 
 // In den bestehden Panel-Refresh-Zyklus einklinken (Kamerawechsel).
@@ -2470,7 +2805,7 @@ async function wttlLoad() {
     wttlState = { cam, clips: data.clips || [] };
     if (meta) meta.textContent = data.enabled ? "· Scheduler an" : "· Scheduler aus";
     if (!wttlState.clips.length) {
-      list.innerHTML = "<p class='muted small'>Noch keine Wochen-Clips. Dauer-Snapshot + Wochen-Timelapse anmachen (Aufnahme-Menü) oder „letzte Woche bauen“.</p>";
+      list.innerHTML = "<p class='muted small'>" + t("wttl.none") + "</p>";
       return;
     }
     list.innerHTML = "";
@@ -2729,7 +3064,7 @@ function zRenderList() {
   const el = $("zones-list");
   if (!el) return;
   if (!zState.zones.length) {
-    el.innerHTML = "<p class='muted'>Keine Zonen – Bewegung wird im ganzen Bild erkannt.</p>";
+    el.innerHTML = "<p class='muted'>" + t("zones.noZones") + "</p>";
     return;
   }
   el.innerHTML = "";
@@ -2821,11 +3156,11 @@ async function gridLoad() {
   const el = $("cam-grid");
   if (!el) return;
   const all = state.cameras || [];
-  if (!all.length) { el.innerHTML = "<p class='muted'>Keine Kameras.</p>"; return; }
+  if (!all.length) { el.innerHTML = "<p class='muted'>" + t("common.noCameras") + "</p>"; return; }
   const cams = gridVisibleCams();
   const hint = $("grid-hidden-hint");
   if (!cams.length) {
-    el.innerHTML = "<p class='muted'>Keine erreichbaren Kameras (alle offline).</p>";
+    el.innerHTML = "<p class='muted'>" + t("common.noReachable") + "</p>";
     if (hint) hint.textContent = "";
     return;
   }
@@ -3129,7 +3464,7 @@ function stRenderEvents(events) {
   const el = $("st-events-list");
   $("st-event-count").textContent = `(${events.length})`;
   if (!events.length) {
-    el.innerHTML = "<p class='muted'>Keine Aufnahmen vorhanden.</p>";
+    el.innerHTML = "<p class='muted'>" + t("common.noRecordingsExist") + "</p>";
     return;
   }
   el.innerHTML = "";
@@ -3756,7 +4091,7 @@ async function kiDrawOverlay() {
 async function kiRefresh() {
   if (!$("ki-start")) return;
   if (!state.selected) {
-    $("ki-events").innerHTML = "<p class='muted'>Keine Kamera ausgewählt.</p>";
+    $("ki-events").innerHTML = "<p class='muted'>" + t("common.noCameraSelected") + "</p>";
     return;
   }
   try {
@@ -4004,7 +4339,7 @@ async function ptzLoadPresets() {
     const cnt = $("ptz-preset-count");
     if (cnt) cnt.textContent = list.length ? `(${list.length})` : "";
     if (!list.length) {
-      box.innerHTML = "<p class='muted'>Keine Presets gespeichert.</p>";
+      box.innerHTML = "<p class='muted'>" + t("common.noPresets") + "</p>";
       return;
     }
     box.innerHTML = "";
@@ -4512,7 +4847,7 @@ function rulesRenderList() {
   const list = $("rules-list");
   if (!list) return;
   if (!rulesState.rules.length) {
-    list.innerHTML = "<p class='muted'>Keine Regeln — mit \u201e+ Neue Regel\u201c anfangen.</p>";
+    list.innerHTML = "<p class='muted'>" + t("rules.noRules") + "</p>";
     return;
   }
   list.innerHTML = "";
@@ -4599,7 +4934,7 @@ function rulesOpenEditor(id) {
     const o = document.createElement("option"); o.value = c; o.textContent = c; camSel.appendChild(o);
   }
   const clsSel = $("rule-class");
-  clsSel.innerHTML = "<option value=''>— keine (alle) —</option>";
+  clsSel.innerHTML = "<option value=''>" + t("common.noSelection") + "</option>";
   for (const c of rulesState.classes) {
     const o = document.createElement("option"); o.value = c; o.textContent = c; clsSel.appendChild(o);
   }
@@ -4680,12 +5015,12 @@ async function tlBuildLoad() {
   const sel = $("tl-event");
   if (!sel) return;
   const cam = state.selected;
-  if (!cam) { sel.innerHTML = "<option value=''>— keine Kamera —</option>"; return; }
+  if (!cam) { sel.innerHTML = "<option value=''>" + t("common.noCamOpt") + "</option>"; return; }
   try {
     const data = await api("GET", `/api/cameras/${cam}/record/events?limit=40`);
     sel.innerHTML = "";
     if (!data.events.length) {
-      sel.innerHTML = "<option value=''>— keine Events —</option>";
+      sel.innerHTML = "<option value=''>" + t("common.noEventsOpt") + "</option>";
       return;
     }
     for (const ev of data.events) {
