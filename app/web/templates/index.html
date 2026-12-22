@@ -476,6 +476,13 @@
           <span class="muted small">Buffer (Rolling)</span>
           <strong id="st-buffer">–</strong>
         </div>
+        <!-- 22.12. (Mikes Wunsch): Snapshots mitzählen (Anzahl + Größe).
+             Live-Snapshots (Dauer alle 15 s + Motion) können schnell
+             tausende werden — die sollten sichtbar sein. -->
+        <div class="usage-item" title="Anzahl + Größe der Snapshots (Dauer-Snapshot + Motion). Beim Aufräumen werden sie mit gelöscht.">
+          <span class="muted small">Snapshots</span>
+          <strong id="st-snaps">–</strong>
+        </div>
         <div class="usage-item">
           <span class="muted small">Limit</span>
           <strong id="st-limit">–</strong>
@@ -2866,6 +2873,12 @@ function stRenderUsage(u) {
   $("st-used").textContent = u.total_gb.toFixed(2) + " GB";
   if ($("st-buffer"))
     $("st-buffer").textContent = (u.buffer_gb || 0).toFixed(2) + " GB";
+  // 22.12. (Mikes Wunsch): Snapshots anzeigen (Anzahl + Größe).
+  if ($("st-snaps")) {
+    const n = u.snapshots || 0;
+    const gb = u.snapshot_gb || 0;
+    $("st-snaps").textContent = n > 0 ? `${n} (${gb.toFixed(2)} GB)` : "0";
+  }
   $("st-limit").textContent = (p.max_total_gb || 0).toFixed(1) + " GB";
   $("st-free").textContent = u.disk_free_gb.toFixed(0) + " GB";
   $("st-locked").textContent = u.locked_events;
@@ -3046,10 +3059,12 @@ $("st-save").onclick = async () => {
 };
 
 $("st-clean-now").onclick = async () => {
-  if (!confirm("Jetzt KOMPLETT aufräumen?\n\nAlle ungeschützten Aufnahmen (Events) UND der gesamte\nRolling-Buffer werden gelöscht.\nGeschützte Events (\u{1F512}) bleiben erhalten.")) return;
+  // 22.12. (Mikes Wunsch): Aufräumen löscht jetzt auch die Snapshots.
+  if (!confirm("Jetzt KOMPLETT aufräumen?\n\nAlle ungeschützten Aufnahmen (Events), der gesamte\nRolling-Buffer UND alle Snapshots werden gelöscht.\nGeschützte Events (\u{1F512}) bleiben erhalten.")) return;
   try {
     const r = await api("POST", "/api/storage/cleanup");
-    alert(`Fertig: ${r.removed} Events gelöscht, ${r.freed_gb} GB frei geworden.`);
+    const snaps = r.snapshots_removed || 0;
+    alert(`Fertig: ${r.removed} Events + ${snaps} Snapshots gelöscht, ${r.freed_gb} GB frei geworden.`);
     stRefresh();
   } catch (err) { alert("Aufräumen fehlgeschlagen: " + err.message); }
 };

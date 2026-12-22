@@ -129,7 +129,7 @@ class StorageManager:
                         size += f.stat().st_size
                     except OSError:
                         continue
-                # Auslöser aus meta.json (Default „motion" für Alt-Events)
+                # Auslöser aus meta.json (Default „motion“ für Alt-Events)
                 reason = "motion"
                 meta = ev / "meta.json"
                 if meta.is_file():
@@ -151,12 +151,53 @@ class StorageManager:
         stats.sort(key=lambda s: s.mtime)
         return stats
 
+    def _snapshot_stats(self) -> dict:
+        """Snapshot-Stats (motion/<cam>/*.jpg) — 22.12., Mikes Wunsch:
+        Anzahl + Größe sollen in der Speicherverwaltung TAUCHEN und beim
+        Aufräumen MITGELÖSCHT werden.
+
+        Snapshots leben in recordings/motion/<cam>/ (Dauer-Snapshots mit
+        _snap_-Marker + Motion-Snapshots). Der Ordner wird von
+        recorder.snapshots_dir / motion.motion_dir genutzt — storage.py
+        kannte ihn bisher NICHT (zählte nur events/ + buffer/).
+
+        Gibt {count, bytes, gb, per_cam: {cam_id: count}} zurück.
+        """
+        motion_dir = self.root / "motion"
+        count = 0
+        total = 0
+        per_cam: Dict[str, int] = {}
+        if not motion_dir.is_dir():
+            return {"count": 0, "bytes": 0, "gb": 0.0, "per_cam": {}}
+        for cam_dir in motion_dir.iterdir():
+            if not cam_dir.is_dir():
+                continue
+            cam_count = 0
+            for f in cam_dir.iterdir():
+                if not f.is_file() or not f.name.lower().endswith((".jpg", ".jpeg")):
+                    continue
+                try:
+                    total += f.stat().st_size
+                except OSError:
+                    continue
+                cam_count += 1
+            if cam_count:
+                per_cam[cam_dir.name] = cam_count
+                count += cam_count
+        return {
+            "count": count,
+            "bytes": total,
+            "gb": round(total / 1024 ** 3, 3),
+            "per_cam": per_cam,
+        }
+
     def usage(self) -> dict:
         stats = self._event_stats()
         total = sum(s.size_bytes for s in stats)
         disk = shutil.disk_usage(self.root)
         locked = sum(1 for s in stats if s.locked)
         buf = self._buffer_stats()
+        snaps = self._snapshot_stats()
         return {
             "events": len(stats),
             "locked_events": locked,
@@ -165,6 +206,11 @@ class StorageManager:
             "buffer_bytes": buf["bytes"],
             "buffer_gb": round(buf["bytes"] / 1024 ** 3, 3),
             "buffer_segments": buf["segments"],
+            # 22.12. (Mikes Wunsch): Snapshots mitzählen
+            "snapshots": snaps["count"],
+            "snapshot_bytes": snaps["bytes"],
+            "snapshot_gb": snaps["gb"],
+            "snapshots_per_cam": snaps["per_cam"],
             "disk_free_gb": round(disk.free / 1024 ** 3, 1),
             "disk_total_gb": round(disk.total / 1024 ** 3, 1),
             "oldest_event": time.strftime("%Y-%m-%d %H:%M", time.localtime(
@@ -434,11 +480,35 @@ class StorageManager:
                     except OSError:
                         pass
 
+        # 22.12. (Mikes Wunsch): Snapshots (motion/<cam>/*.jpg) MIT Löschen.
+        # Der Aufräum-Button räumt jetzt ALLES auf: Events + Buffer +
+        # Snapshots. Snapshots haben kein Lock-Konzept (die sind beliebig
+        # regenerierbar — Dauer-Snapshot schreibt alle 15 s neue).
+        motion_dir = self.root / "motion"
+        snap_removed = 0
+        if motion_dir.is_dir():
+            for cam_dir in motion_dir.iterdir():
+                if not cam_dir.is_dir():
+                    continue
+                for f in cam_dir.iterdir():
+                    if not f.is_file() or not f.name.lower().endswith((".jpg", ".jpeg")):
+                        continue
+                    try:
+                        sz = f.stat().st_size
+                        f.unlink()
+                        freed += sz
+                        snap_removed += 1
+                    except FileNotFoundError:
+                        pass
+                    except OSError:
+                        pass
+
         report = {
             "ts": int(now),
             "reason": reason,
             "removed": removed,
             "buffer_removed": buf_removed,
+            "snapshots_removed": snap_removed,
             "emergency_removed": 0,
             "freed_bytes": freed,
             "freed_gb": round(freed / 1024 ** 3, 3),
@@ -448,8 +518,8 @@ class StorageManager:
             "locked_kept": sum(1 for s in events if s.locked),
         }
         self.last_cleanup = report
-        logger.info("Purge (%s): %d Events + %d Buffer-Segments gelöscht, %.2f GB frei (%d geschützt behalten)",
-                    reason, removed, buf_removed, report["freed_gb"],
+        logger.info("Purge (%s): %d Events + %d Buffer-Segments + %d Snapshots gelöscht, %.2f GB frei (%d geschützt behalten)",
+                    reason, removed, buf_removed, snap_removed, report["freed_gb"],
                     report["locked_kept"])
         return report
 
