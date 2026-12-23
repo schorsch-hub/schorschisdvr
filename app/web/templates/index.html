@@ -1332,6 +1332,11 @@ PANEL_VORBEREITEN.forEach((p) => {
     close.title = "Schließen";
     close.onclick = (ev) => { ev.stopPropagation(); closePanelModal(p.cls); };
     head.appendChild(close);
+    // 23.12. (Mikes Wunsch): Doppelklick auf Titel = maximieren/restorieren.
+    head.addEventListener("dblclick", (ev) => {
+      if (ev.target === close) return;  // nicht beim ×
+      panel.classList.toggle("panel-maximized");
+    });
   }
 });
 
