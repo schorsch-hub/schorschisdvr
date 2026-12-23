@@ -839,6 +839,59 @@ const I18N = {
     "common.searching": "Suche startet…",
     "common.noStreamsFound": "noch keine Streams gefunden — „🔍 Suchen“ nutzen",
     "wttl.none": "Noch keine Wochen-Clips. Dauer-Snapshot + Wochen-Timelapse anmachen (Aufnahme-Menü) oder „letzte Woche bauen“.",
+    // 4. Welle: Dynamische JS-Texte (Statuszeilen, Alerts, Buttons)
+    "st.running": "läuft",
+    "st.runningOk": "läuft ✅",
+    "st.runningPre": "läuft (Pre-Buffer)",
+    "st.stopped": "gestoppt",
+    "st.active": "aktiv",
+    "st.inactive": "inaktiv",
+    "st.checking": "prüfe…",
+    "st.loading": "lädt…",
+    "st.saved": "Gespeichert ✓",
+    "st.error": "Fehler",
+    "st.errorColon": "Fehler: ",
+    "st.statusNA": "Status nicht verfügbar",
+    "st.noImage": "Kein Bild — Kamera liefert keinen Stream ",
+    "st.noRtsp": "kein RTSP ❌",
+    "st.noRtspPath": "kein RTSP-Pfad gefunden",
+    "st.noPtz": "kein PTZ",
+    "st.notSupported": "nicht unterstützt",
+    "st.offline": "offline: ",
+    "st.searching": "Suche startet…",
+    "st.searchRunning": "Suche läuft (echte ffprobe-Prüfung, dauert Sekunden)…",
+    "st.searchFailed": "Suche fehlgeschlagen: ",
+    "st.scanRunning": "Scan läuft…",
+    "st.streamSwitched": "Stream gewechselt.",
+    "st.sparMode": "Sparmodus vorgemerkt (640px / 8 fps) — mit „Übernehmen“ speichern.",
+    "st.navFailed": "Nav fehlgeschlagen",
+    "st.building": "Baut …",
+    "st.movingTo": "▶ fahre an…",
+    "st.allDays": "alle Tage",
+    "st.emptyClasses": "leer = alle 80 Klassen",
+    "st.addClass": "+ Klasse …",
+    "st.searchPath": "sucht Pfad…",
+    "proxy.on": "Proxy aktiv — Kamera-Session steht (eine Verbindung).",
+    "proxy.onNotReady": "Proxy aktiv, Kamera-Session noch nicht bereit (Quelle startet).",
+    "proxy.off": "Proxy aus — Kamera läuft direkt je Verbraucher.",
+    "proxy.unreachable": "MediaMTX nicht erreichbar — Fallback auf Direkt-URL.",
+    "proxy.statusUnreadable": "Proxy-Status nicht lesbar.",
+    "alert.powerFailed": "Power fehlgeschlagen: ",
+    "alert.streamSwitchFailed": "Stream-Wechsel fehlgeschlagen: ",
+    "alert.webAudioUnavailable": "Web Audio API nicht verfügbar (Browser zu alt)",
+    "alert.noAudio": "Diese Kamera liefert kein Audio (video-only).",
+    "alert.probeFirst": "Erst 'RTSP prüfen' klicken — übernommen wird nur eine per ",
+    "alert.applyFailed": "Übernehmen fehlgeschlagen: ",
+    "alert.genericError": "Fehler: ",
+    "alert.motionStartFailed": "Motion-Start fehlgeschlagen: ",
+    "alert.recStartFailed": "Aufnahme-Start fehlgeschlagen: ",
+    "alert.recStopFailed": "Aufnahme-Stop fehlgeschlagen: ",
+    "alert.snapInterval": "Bitte ein Intervall ab 2 s eintragen (0/leer = aus).",
+    "alert.snapStartFailed": "Dauer-Snapshot-Start fehlgeschlagen: ",
+    "alert.snapStopFailed": "Dauer-Snapshot-Stopp fehlgeschlagen: ",
+    "alert.snapFailed": "Snapshot fehlgeschlagen: ",
+    "alert.weeklyToggleFailed": "Wochen-Timelapse-Umschalter fehlgeschlagen: ",
+    "confirm.deleteZones": "Alle Zonen löschen?",
   },
   en: {
     "app.tagline": "Streaming · Motion · Recording · Timeline · Zones · Storage",
@@ -1069,6 +1122,59 @@ const I18N = {
     "common.searching": "Search starting…",
     "common.noStreamsFound": "no streams found yet — use \u201c🔍 Search\u201d",
     "wttl.none": "No weekly clips yet. Turn on snapshot interval + weekly timelapse (Recording menu) or \u201cbuild last week\u201d.",
+    // 4. Welle: Dynamische JS-Texte (Statuszeilen, Alerts, Buttons)
+    "st.running": "running",
+    "st.runningOk": "running ✅",
+    "st.runningPre": "running (pre-buffer)",
+    "st.stopped": "stopped",
+    "st.active": "active",
+    "st.inactive": "inactive",
+    "st.checking": "checking…",
+    "st.loading": "loading…",
+    "st.saved": "Saved ✓",
+    "st.error": "Error",
+    "st.errorColon": "Error: ",
+    "st.statusNA": "Status unavailable",
+    "st.noImage": "No image — camera provides no stream ",
+    "st.noRtsp": "no RTSP ❌",
+    "st.noRtspPath": "no RTSP path found",
+    "st.noPtz": "no PTZ",
+    "st.notSupported": "not supported",
+    "st.offline": "offline: ",
+    "st.searching": "Search starting…",
+    "st.searchRunning": "Search running (real ffprobe check, takes seconds)…",
+    "st.searchFailed": "Search failed: ",
+    "st.scanRunning": "Scan running…",
+    "st.streamSwitched": "Stream switched.",
+    "st.sparMode": "Eco mode queued (640px / 8 fps) — save with \"Apply\".",
+    "st.navFailed": "Nav failed",
+    "st.building": "Building …",
+    "st.movingTo": "▶ moving…",
+    "st.allDays": "all days",
+    "st.emptyClasses": "empty = all 80 classes",
+    "st.addClass": "+ class …",
+    "st.searchPath": "searching path…",
+    "proxy.on": "Proxy active — camera session established (one connection).",
+    "proxy.onNotReady": "Proxy active, camera session not ready yet (source starting).",
+    "proxy.off": "Proxy off — camera runs direct per consumer.",
+    "proxy.unreachable": "MediaMTX unreachable — fallback to direct URL.",
+    "proxy.statusUnreadable": "Proxy status unreadable.",
+    "alert.powerFailed": "Power failed: ",
+    "alert.streamSwitchFailed": "Stream switch failed: ",
+    "alert.webAudioUnavailable": "Web Audio API unavailable (browser too old)",
+    "alert.noAudio": "This camera provides no audio (video-only).",
+    "alert.probeFirst": "Click 'RTSP check' first — only a ",
+    "alert.applyFailed": "Apply failed: ",
+    "alert.genericError": "Error: ",
+    "alert.motionStartFailed": "Motion start failed: ",
+    "alert.recStartFailed": "Recording start failed: ",
+    "alert.recStopFailed": "Recording stop failed: ",
+    "alert.snapInterval": "Please enter an interval of at least 2 s (0/empty = off).",
+    "alert.snapStartFailed": "Snapshot interval start failed: ",
+    "alert.snapStopFailed": "Snapshot interval stop failed: ",
+    "alert.snapFailed": "Snapshot failed: ",
+    "alert.weeklyToggleFailed": "Weekly timelapse toggle failed: ",
+    "confirm.deleteZones": "Delete all zones?",
   },
 };
 
@@ -1346,24 +1452,24 @@ async function camDialogProxyState() {
     const txt = $("camdlg-proxy-status");
     if (txt) {
       if (st.proxy_enabled === false)
-        txt.textContent = "Proxy aus — Kamera läuft direkt je Verbraucher.";
+        txt.textContent = t("proxy.off");
       else if (!st.mmtx_available)
-        txt.textContent = "MediaMTX nicht erreichbar — Fallback auf Direkt-URL.";
+        txt.textContent = t("proxy.unreachable");
       else if (st.ready)
-        txt.textContent = "Proxy aktiv — Kamera-Session steht (eine Verbindung).";
+        txt.textContent = t("proxy.on");
       else
-        txt.textContent = "Proxy aktiv, Kamera-Session noch nicht bereit (Quelle startet).";
+        txt.textContent = t("proxy.onNotReady");
     }
   } catch (e) {
     const txt = $("camdlg-proxy-status");
-    if (txt) txt.textContent = "Proxy-Status nicht lesbar.";
+    if (txt) txt.textContent = t("proxy.statusUnreadable");
   }
 }
 
 function camDialogOpen(camId) {
   camdlgFor = camId;
   const status = $("camdlg-stream-status");
-  if (status) status.textContent = "Suche startet…";
+  if (status) status.textContent = t("st.searching");
   camDialogState();
   camDialogStreams();          // sofort: gemerkte Streams zeigen
   camDialogViewSettings();     // Auflösung/FPS in die Auswahlboxen
@@ -1381,14 +1487,14 @@ async function camDialogScan() {
   if (!camdlgFor || camdlgScanning) return;
   camdlgScanning = true;
   const status = $("camdlg-stream-status");
-  if (status) status.textContent = "Suche läuft (echte ffprobe-Prüfung, dauert Sekunden)…";
+  if (status) status.textContent = t("st.searchRunning");
   try {
     const res = await api("POST", `/api/cameras/${camdlgFor}/streams/discover`);
     if (status) status.textContent = res.found
       ? `${res.found} Stream(s) gefunden.`
       : "Keine weiteren Streams gefunden.";
   } catch (e) {
-    if (status) status.textContent = "Suche fehlgeschlagen: " + e.message;
+    if (status) status.textContent = t("st.searchFailed") + e.message;
   } finally {
     camdlgScanning = false;
     await camDialogStreams();   // Selectbox mit Ergebnis auffrischen
@@ -1439,7 +1545,7 @@ function camDlgWire() {
       camDialogState();
       refresh();
     } catch (e) {
-      alert("Power fehlgeschlagen: " + e.message);
+      alert(t("alert.powerFailed") + e.message);
       btn.disabled = false;
     }
   };
@@ -1452,13 +1558,13 @@ function camDlgWire() {
     btn.disabled = true;
     try {
       await api("POST", `/api/cameras/${camdlgFor}/streams/select`, { url });
-      $("camdlg-stream-status").textContent = "Stream gewechselt.";
+      $("camdlg-stream-status").textContent = t("st.streamSwitched");
       refresh();
       // Autoplay (15.11.): der MJPEG-Stream startet nach dem Wechsel von
       // selbst (12.12.: HLS/WebRTC entfernt).
       if (state.selected === camdlgFor) playMjpeg();
     } catch (e) {
-      alert("Stream-Wechsel fehlgeschlagen: " + e.message);
+      alert(t("alert.streamSwitchFailed") + e.message);
     } finally {
       btn.disabled = false;
     }
@@ -1481,7 +1587,7 @@ function camDlgWire() {
         : "Proxy aus — direkte Verbindung je Verbraucher.";
       refresh();
     } catch (e) {
-      if (st) st.textContent = "Fehler: " + e.message;
+      if (st) st.textContent = t("st.errorColon") + e.message;
     } finally {
       btn.disabled = false;
     }
@@ -1505,7 +1611,7 @@ function camDlgWire() {
         : "Gespeichert — greift beim nächsten Stream-Start.";
       refresh();
     } catch (e) {
-      if (st) st.textContent = "Fehler: " + e.message;
+      if (st) st.textContent = t("st.errorColon") + e.message;
     } finally {
       btn.disabled = false;
     }
@@ -1522,7 +1628,7 @@ function camDlgWire() {
     if (w) w.value = "640";
     if (f) f.value = "8";
     const st = $("camdlg-view-status");
-    if (st) st.textContent = "Sparmodus vorgemerkt (640px / 8 fps) — mit „Übernehmen“ speichern.";
+    if (st) st.textContent = t("st.sparMode");
   };
 }
 
@@ -1602,7 +1708,7 @@ async function refresh() {
       }
     }
   } catch (e) {
-    $("health").textContent = "offline: " + e.message;
+    $("health").textContent = t("st.offline") + e.message;
   }
 }
 
@@ -1815,7 +1921,7 @@ async function audioStart() {
   if (!state.selected) return;
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
   if (!AudioCtx) {
-    alert("Web Audio API nicht verfügbar (Browser zu alt)");
+    alert(t("alert.webAudioUnavailable"));
     return;
   }
   // AudioContext MUSS aus einem User-Gesten-Kontext entstehen — sonst
@@ -2005,7 +2111,7 @@ $("btn-audio-on").onclick = async () => {
     // Erst prüfen ob die Kamera überhaupt Ton liefert — sonst würde
     // würde Mike auf einen toten Pfad starren.
     if (!(await audioAvailable())) {
-      alert("Diese Kamera liefert kein Audio (video-only).");
+      alert(t("alert.noAudio"));
       return;
     }
     // Reihenfolge 27.11.: ERST audioStart() — es legt die AudioContext
@@ -2113,7 +2219,7 @@ async function discStart() {
   const list = $("disc-list");
   const subnet = ($("disc-subnet").value || "").trim();
   $("disc-scan").disabled = true;
-  if (status) status.textContent = "Scan läuft…";
+  if (status) status.textContent = t("st.scanRunning");
   if (list) list.innerHTML = "<p class='muted small'>Suche Kameras…</p>";
   try {
     const scanBody = subnet ? {subnet} : {};
@@ -2132,7 +2238,7 @@ async function discStart() {
     discPoll();          // Fortschritt ab jetzt pollen
   } catch (err) {
     $("disc-scan").disabled = false;
-    if (status) status.textContent = "Fehler";
+    if (status) status.textContent = t("st.error");
     if (list) list.innerHTML =
       `<p class='error'>${discEscape(err.message)}</p>`;
   }
@@ -2167,7 +2273,7 @@ async function discPoll() {
     discStop();                      // Scan fertig
     const s = $("disc-status");
     if (st.error) {
-      if (s) s.textContent = "Fehler";
+      if (s) s.textContent = t("st.error");
       $("disc-list").innerHTML =
         `<p class='error'>${discEscape(st.error)}</p>`;
       return;
@@ -2349,7 +2455,7 @@ function discRender(devs) {
       try {
         if (!url) {
           // Keine ONVIF-URL → Kandidaten echt prüfen (parallel, ~6s)
-          checkBtn.textContent = "sucht Pfad…";
+          checkBtn.textContent = t("st.searchPath");
           const probeBody = { ip: d.ip };
           // ONVIF-Port aus dem Scan (24.11.): ermöglicht den ONVIF-Erst-
           // Pfad — liefert bei exotischen Kameras (.55: RTSP auf :10554)
@@ -2364,11 +2470,11 @@ function discRender(devs) {
           if (!treffer.length) {
             failWhy = `${r.versucht || 0} Kandidaten geprüft — keiner ` +
                       `liefert einen Stream`;
-            checkBtn.textContent = "kein RTSP ❌";
+            checkBtn.textContent = t("st.noRtsp");
             checkBtn.className = "disc-check err";
             checkBtn.title = failWhy;
             if (uriSpan) {
-              uriSpan.textContent = "kein RTSP-Pfad gefunden";
+              uriSpan.textContent = t("st.noRtspPath");
               uriSpan.className = "muted small disc-uri err";
             }
             checkBtn.disabled = false;
@@ -2386,7 +2492,7 @@ function discRender(devs) {
           // zweite verify war der Bug (24.11.): Die Kamera (GLY/NAV .61)
           // verträgt nicht zwei Back-2-Back-RTSP-Sessions und braucht
           // danach ~60s Abkühlzeit → "tot ❌" statt "läuft ✅".
-          checkBtn.textContent = "läuft ✅";
+          checkBtn.textContent = t("st.runningOk");
           checkBtn.className = "disc-check ok";
           checkBtn.title = `${treffer[0].stream || "Stream ok"} (per Pfad-Suche bestätigt)`;
           adoptBtn.disabled = false;
@@ -2409,7 +2515,7 @@ function discRender(devs) {
         if (!v.ok) url = null;
       } catch (err) {
         failWhy = err.message || String(err);
-        checkBtn.textContent = "Fehler";
+        checkBtn.textContent = t("st.error");
         checkBtn.title = failWhy;
       }
       checkBtn.disabled = false;
@@ -2420,7 +2526,7 @@ function discRender(devs) {
     // --- Übernehmen (nur mit bestätigter URL) ---
     adoptBtn.onclick = async () => {
       if (!url) {
-        alert("Erst 'RTSP prüfen' klicken — übernommen wird nur eine per " +
+        alert(t("alert.probeFirst") +
               "ffprobe bestätigte URL.");
         return;
       }
@@ -2444,7 +2550,7 @@ function discRender(devs) {
           closePanelModal("add-panel");
         }
       } catch (err) {
-        alert("Übernehmen fehlgeschlagen: " + err.message);
+        alert(t("alert.applyFailed") + err.message);
       }
     };
     el.appendChild(row);
@@ -2473,7 +2579,7 @@ $("add-form").onsubmit = async (e) => {
     // Vorher blieb die Seitenleiste stehen und der Blick sprang nicht zur
     // neuen Kamera.
     if (typeof closePanelModal === "function") closePanelModal("add-panel");
-  } catch (err) { alert("Fehler: " + err.message); }
+  } catch (err) { alert(t("alert.genericError") + err.message); }
 };
 
 $("btn-probe").onclick = probe;
@@ -2501,7 +2607,7 @@ async function startMotion() {
     $("btn-motion").disabled = true;
     $("btn-motion-stop").disabled = false;
     pollMotion();
-  } catch (err) { alert("Motion-Start fehlgeschlagen: " + err.message); }
+  } catch (err) { alert(t("alert.motionStartFailed") + err.message); }
 }
 
 async function stopMotion() {
@@ -2509,7 +2615,7 @@ async function stopMotion() {
   try {
     await api("POST", `/api/cameras/${state.selected}/motion/stop`);
   } catch (e) { /* Kamera evtl. gelöscht */ }
-  $("motion-state").textContent = "inaktiv";
+  $("motion-state").textContent = t("st.inactive");
   $("motion-state").className = "badge";
   $("btn-motion").disabled = false;
   $("btn-motion-stop").disabled = true;
@@ -2606,23 +2712,23 @@ async function recordStart() {
   if (!state.selected) return;
   try {
     await api("POST", `/api/cameras/${state.selected}/record/rolling/start`);
-    $("rec-state").textContent = "läuft (Pre-Buffer)";
+    $("rec-state").textContent = t("st.runningPre");
     $("rec-state").className = "badge live";
     $("btn-record").disabled = true;
     $("btn-record-stop").disabled = false;
-  } catch (err) { alert("Aufnahme-Start fehlgeschlagen: " + err.message); }
+  } catch (err) { alert(t("alert.recStartFailed") + err.message); }
 }
 
 async function recordStop() {
   if (!state.selected) return;
   try {
     await api("POST", `/api/cameras/${state.selected}/record/rolling/stop`);
-    $("rec-state").textContent = "gestoppt";
+    $("rec-state").textContent = t("st.stopped");
     $("rec-state").className = "badge";
     $("btn-record").disabled = false;
     $("btn-record-stop").disabled = true;
     recordRefresh();
-  } catch (err) { alert("Aufnahme-Stop fehlgeschlagen: " + err.message); }
+  } catch (err) { alert(t("alert.recStopFailed") + err.message); }
 }
 
 $("btn-record").onclick = recordStart;
@@ -2681,10 +2787,10 @@ async function snapRefresh() {
       $("snap-status").textContent =
         `📸 läuft alle ${st.interval_s}s · ${st.count} Bilder · zuletzt ${last}`;
     } else {
-      $("snap-status").textContent = "Dauer-Snapshot aus";
+      $("snap-status").textContent = t("rec.snapOff");
     }
   } catch (e) {
-    $("snap-status").textContent = "Status nicht verfügbar";
+    $("snap-status").textContent = t("st.statusNA");
   }
 }
 
@@ -2694,7 +2800,7 @@ if ($("btn-snap-start")) $("btn-snap-start").onclick = async () => {
   const raw = parseFloat($("snap-interval").value);
   const interval = Number.isFinite(raw) && raw >= 2 ? raw : 0;
   if (!interval) {
-    alert("Bitte ein Intervall ab 2 s eintragen (0/leer = aus).");
+    alert(t("alert.snapInterval"));
     return;
   }
   try {
@@ -2702,7 +2808,7 @@ if ($("btn-snap-start")) $("btn-snap-start").onclick = async () => {
               { interval_s: interval });
     await snapRefresh();
     snapPollStart();
-  } catch (err) { alert("Dauer-Snapshot-Start fehlgeschlagen: " + err.message); }
+  } catch (err) { alert(t("alert.snapStartFailed") + err.message); }
 };
 
 if ($("btn-snap-stop")) $("btn-snap-stop").onclick = async () => {
@@ -2711,7 +2817,7 @@ if ($("btn-snap-stop")) $("btn-snap-stop").onclick = async () => {
   try {
     await api("POST", `/api/cameras/${state.selected}/record/snapshot/stop`);
     await snapRefresh();
-  } catch (err) { alert("Dauer-Snapshot-Stopp fehlgeschlagen: " + err.message); }
+  } catch (err) { alert(t("alert.snapStopFailed") + err.message); }
 };
 
 if ($("btn-snap-now")) $("btn-snap-now").onclick = async () => {
@@ -2719,14 +2825,14 @@ if ($("btn-snap-now")) $("btn-snap-now").onclick = async () => {
   snapEpoch++;
   try {
     const r = await api("POST", `/api/cameras/${state.selected}/record/snapshot/now`);
-    if (!r.ok) { alert("Snapshot fehlgeschlagen: " + (r.error || "")); return; }
+    if (!r.ok) { alert(t("alert.snapFailed") + (r.error || "")); return; }
     $("snap-status").textContent = `📸 ${r.time} gespeichert (${r.name})`;
     // Nach 4s darf der Poll-Status wieder greifen (neue Epoche).
     const myEpoch = ++snapEpoch;
     setTimeout(() => {
       if (myEpoch === snapEpoch) snapRefresh();
     }, 4000);
-  } catch (err) { alert("Snapshot fehlgeschlagen: " + err.message); }
+  } catch (err) { alert(t("alert.snapFailed") + err.message); }
 };
 
 let _snapTimer = null;
@@ -2755,7 +2861,7 @@ async function snapWeeklyRefresh() {
     if (status) status.textContent = data.enabled
       ? `an · ${clips} Clip${clips===1?"":"s"} · letzte Woche ${data.prev_week}`
       : `aus · ${clips} Clip${clips===1?"":"s"}`;
-  } catch (e) { if (status) status.textContent = "Status nicht verfügbar"; }
+  } catch (e) { if (status) status.textContent = t("st.statusNA"); }
 }
 
 if ($("snap-weekly")) $("snap-weekly").onchange = async () => {
@@ -2765,14 +2871,14 @@ if ($("snap-weekly")) $("snap-weekly").onchange = async () => {
     const r = await api("POST", `/api/cameras/${state.selected}/weekly-timelapse`, { enabled: cb.checked });
     cb.checked = r.weekly_timelapse;
     snapWeeklyRefresh();
-  } catch (err) { alert("Wochen-Timelapse-Umschalter fehlgeschlagen: " + err.message); }
+  } catch (err) { alert(t("alert.weeklyToggleFailed") + err.message); }
 };
 
 if ($("btn-snap-weekly-build")) $("btn-snap-weekly-build").onclick = async () => {
   if (!state.selected) return;
   const btn = $("btn-snap-weekly-build");
   btn.disabled = true;
-  btn.textContent = "Baut …";
+  btn.textContent = t("st.building");
   try {
     const r = await api("POST", `/api/cameras/${state.selected}/timelapse/weeks`, {});
     alert(`Wochen-Clip gebaut: ${r.label} (${r.frames} Frames, ${r.duration_s}s, ${Math.round(r.size/1048576*10)/10} MB)`);
@@ -2943,7 +3049,7 @@ async function tlGotoSlot(hour) {
     $("tl-next").disabled = nav.next === null;
     // DVR-Modus aktiv: statt (oder zusätzlich zur) Clip-Liste direkt
     // in das Rolling-Fenster seeken — der wahre DVR-Moment.
-  } catch (e) { $("tl-pos").textContent = "Nav fehlgeschlagen"; }
+  } catch (e) { $("tl-pos").textContent = t("st.navFailed"); }
 }
 
 $("tl-prev").onclick = async () => {
@@ -3136,7 +3242,7 @@ $("zones-close").onclick = () => {
   }
 };
 $("zones-clear").onclick = async () => {
-  if (!confirm("Alle Zonen löschen?")) return;
+  if (!confirm(t("confirm.deleteZones"))) return;
   zState.zones = [];
   await zSave();
 };
@@ -3490,7 +3596,7 @@ function stRenderEvents(events) {
           await api("POST", `/api/storage/events/${cam}/${id}/lock`);
         }
         stRefresh();
-      } catch (err) { alert("Fehler: " + err.message); }
+      } catch (err) { alert(t("alert.genericError") + err.message); }
     };
     el.appendChild(row);
   }
@@ -3508,7 +3614,7 @@ async function logLoad() {
   const lines = $("log-lines") ? $("log-lines").value : "300";
   const level = $("log-level") ? $("log-level").value : "";
   const sz = $("log-size");
-  if (sz) sz.textContent = "lädt…";
+  if (sz) sz.textContent = t("st.loading");
   try {
     // api() parst JSON — für reinen Text nehmen wir fetch direkt.
     const res = await fetch(
@@ -3525,7 +3631,7 @@ async function logLoad() {
     out.scrollTop = out.scrollHeight;
   } catch (err) {
     out.textContent = `Log nicht ladbar: ${err.message}`;
-    if (sz) { sz.textContent = "Fehler"; sz.className = "badge err"; }
+    if (sz) { sz.textContent = t("st.error"); sz.className = "badge err"; }
   }
 }
 
@@ -3686,7 +3792,7 @@ async function setLoad() {
       ).join("");
     }
   } catch (e) {
-    if ($("set-status")) $("set-status").textContent = "Fehler: " + e.message;
+    if ($("set-status")) $("set-status").textContent = t("st.errorColon") + e.message;
   }
 }
 
@@ -3701,10 +3807,10 @@ if ($("set-save")) {
         ki_input_size: parseInt($("set-ki-input")?.value || "640", 10),
       });
       if (newLang !== currentLang) { currentLang = newLang; applyLanguage(); }
-      if (st) st.textContent = "Gespeichert ✓";
+      if (st) st.textContent = t("st.saved");
       setLoad();   // Modell-Status neu prüfen
     } catch (e) {
-      if (st) st.textContent = "Fehler: " + e.message;
+      if (st) st.textContent = t("st.errorColon") + e.message;
     }
   };
 
@@ -3825,13 +3931,13 @@ select = async function(camId) {
     const data = await api("GET", `/api/record/events?limit=10`);
     const hasCam = data.events.some(e => e.cam_id === camId);
     $("rec-state").textContent = hasCam ? "Aufnahmen vorhanden" : "inaktiv";
-  } catch { $("rec-state").textContent = "inaktiv"; }
+  } catch { $("rec-state").textContent = t("st.inactive"); }
   // Rolling-Status spiegeln (27.11.): kann per Motion/KI-Event im
   // Hintergrund laufen — dann Stop frei, Start gesperrt.
   try {
     const st = await api("GET", `/api/cameras/${camId}/record/rolling`);
     if (st.rolling) {
-      $("rec-state").textContent = "läuft (Pre-Buffer)";
+      $("rec-state").textContent = t("st.runningPre");
       $("rec-state").className = "badge live";
       $("btn-record").disabled = true;
       $("btn-record-stop").disabled = false;
@@ -3847,14 +3953,14 @@ select = async function(camId) {
 const _origSelect = select;
 select = async function(camId) {
   await _origSelect(camId);
-  $("motion-state").textContent = "inaktiv";
+  $("motion-state").textContent = t("st.inactive");
   $("motion-state").className = "badge";
   $("btn-motion").disabled = false;
   $("btn-motion-stop").disabled = true;
   try {
     const st = await api("GET", `/api/cameras/${camId}/motion/status`);
     if (st.running) {
-      $("motion-state").textContent = "läuft";
+      $("motion-state").textContent = t("st.running");
       $("motion-state").className = "badge live";
       $("btn-motion").disabled = true;
       $("btn-motion-stop").disabled = false;
@@ -3960,7 +4066,7 @@ function kiRenderTriggerChips() {
     // Hinweis statt leerer Box — und Dokumentation für "leer = alle".
     const h = document.createElement("span");
     h.className = "muted small";
-    h.textContent = "leer = alle 80 Klassen";
+    h.textContent = t("st.emptyClasses");
     el.appendChild(h);
     return;
   }
@@ -3989,7 +4095,7 @@ async function kiInitTriggerSelect() {
     sel.innerHTML = "";
     const ph = document.createElement("option");
     ph.value = "";
-    ph.textContent = "+ Klasse …";
+    ph.textContent = t("st.addClass");
     sel.appendChild(ph);
     // Häufige Alarm-Klassen oben — der Rest sauber gruppiert darunter.
     const gruppe = (name, treffer) => {
@@ -4316,7 +4422,7 @@ async function ptzCheck() {
     ptzState.supported = caps.supported;
     if (el) {
       if (!caps.supported) {
-        el.textContent = "kein PTZ";
+        el.textContent = t("st.noPtz");
         el.className = "badge";
       } else {
         el.textContent = caps.name || "bereit";
@@ -4361,7 +4467,7 @@ async function ptzLoadPresets() {
       }
       b.onclick = async () => {
         const old = b.textContent;
-        b.textContent = "▶ fahre an…";
+        b.textContent = t("st.movingTo");
         b.disabled = true;
         try {
           const r = await api("POST",
@@ -4369,7 +4475,7 @@ async function ptzLoadPresets() {
           b.textContent = noPos ? "⚠ (0,0)" : "✓ angefahren";
           b.classList.add(noPos ? "ptz-preset-warn" : "ptz-preset-ok");
         } catch (e) {
-          b.textContent = "✗ Fehler";
+          b.textContent = "✗ " + t("st.error");
         }
         setTimeout(() => { b.textContent = old; b.disabled = false;
           b.classList.remove("ptz-preset-warn", "ptz-preset-ok"); }, 1800);
@@ -4477,17 +4583,17 @@ function imgInit() {
   const box = $("img-sliders");
   const badge = $("img-state");
   box.innerHTML = '<p class="muted small">Prüfe ONVIF-Imaging…</p>';
-  badge.textContent = "prüfe…";
+  badge.textContent = t("st.checking");
   badge.className = "badge";
   api("GET", `/api/cameras/${state.selected}/imaging`).then((d) => {
     if (!d.supported) {
       box.innerHTML = '<p class="muted small">Diese Kamera unterstützt kein ONVIF-Imaging — ' +
         'Regler ausgegraut. (Unterstützt u. a. von Tapo C500.)</p>';
-      badge.textContent = "nicht unterstützt";
+      badge.textContent = t("st.notSupported");
       $("img-reset").disabled = true;
       return;
     }
-    badge.textContent = "aktiv";
+    badge.textContent = t("st.active");
     badge.className = "badge live";
     $("img-reset").disabled = false;
     imgState.supported = true;
@@ -4509,7 +4615,7 @@ function imgInit() {
     }
   }).catch(() => {
     box.innerHTML = '<p class="muted small">Imaging-Abfrage fehlgeschlagen (Kamera offline?).</p>';
-    badge.textContent = "Fehler";
+    badge.textContent = t("st.error");
   });
 }
 
@@ -4634,7 +4740,7 @@ async function autoSelectStream(camId) {
     if (myGen !== autoPlay.gen) return;
     if (viewStream && viewStream.cam === camId && !img.naturalWidth) {
       ph.style.display = "block";
-      ph.textContent = "Kein Bild — Kamera liefert keinen Stream " +
+      ph.textContent = t("st.noImage") +
         "(offline, falsche URL oder falsches Passwort?)";
       img.style.display = "none";
       viewStream = null;
@@ -4730,7 +4836,7 @@ async function histLoad() {
     const sel = $("hist-day");
     if (sel && sel.options.length === 0) {
       const o0 = document.createElement("option");
-      o0.value = ""; o0.textContent = "alle Tage";
+      o0.value = ""; o0.textContent = t("st.allDays");
       sel.appendChild(o0);
     }
     if (!histState.events.length) {
@@ -5068,7 +5174,7 @@ if ($("tl-build")) $("tl-build").onclick = async () => {
           $("tl-download").href = url;
           $("tl-status").textContent = "Fertig — Video unten, Download rechts.";
         } else {
-          $("tl-status").textContent = "Fehler: " + (st.error || "unbekannt");
+          $("tl-status").textContent = t("st.errorColon") + (st.error || "unbekannt");
         }
       } catch (e) {
         $("tl-status").textContent = "Status-Abfrage fehlgeschlagen: " + e.message;
