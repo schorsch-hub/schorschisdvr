@@ -1600,6 +1600,9 @@ function camDlgWire() {
 
   // View-Einstellungen (16.11.): Auflösung/FPS speichern + laufenden
   // View-Kanal neu starten (Backend macht das nur, wenn er lief).
+  // 23.12. (Mikes Bug): Nach dem Speichern + Backend-Restart den
+  // Live-View im Frontend automatisch neu starten — sonst muss man
+  // manuell Stop+Play klicken, damit die Änderung sichtbar wird.
   const vb = $("camdlg-view-apply");
   if (vb) vb.onclick = async () => {
     if (!camdlgFor) return;
@@ -1615,6 +1618,11 @@ function camDlgWire() {
         ? "Gespeichert — View-Kanal mit neuen Werten neu gestartet."
         : "Gespeichert — greift beim nächsten Stream-Start.";
       refresh();
+      // 23.12.: Wenn diese Kamera die ausgewählte ist UND der Live-View
+      // lief, neu starten — damit die Änderung sofort sichtbar ist.
+      if (state.selected === camdlgFor && viewStream && viewStream.cam === camdlgFor) {
+        await playMjpeg();
+      }
     } catch (e) {
       if (st) st.textContent = t("st.errorColon") + e.message;
     } finally {
