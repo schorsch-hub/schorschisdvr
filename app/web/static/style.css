@@ -1921,3 +1921,56 @@ button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err)
 }
 .settings-path-row code { font-size: 11px; word-break: break-all; }
 .settings-controls { margin-top: 12px; display: flex; gap: 8px; align-items: center; }
+
+/* 23.12. (Mikes Wunsch): Server-Auslastung unten links unter dem
+   Kamera-Menü — kompakte Balken + Werte. */
+.sys-stats {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel, rgba(255,255,255,.02));
+}
+.sys-stats h4 {
+  font-size: 11px;
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.sys-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 5px 0;
+}
+.sys-label {
+  min-width: 34px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.sys-bar {
+  flex: 1;
+  height: 6px;
+  background: rgba(255,255,255,.08);
+  border-radius: 3px;
+  overflow: hidden;
+}
+.sys-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--ok, #4a4);
+  border-radius: 3px;
+  transition: width .4s ease, background .4s ease;
+}
+.sys-fill.warn { background: var(--warn, #da3); }
+.sys-fill.crit { background: var(--danger, #d44); }
+.sys-val {
+  min-width: 74px;
+  text-align: right;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.sys-meta { margin-top: 6px; font-size: 10px; }

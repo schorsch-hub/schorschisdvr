@@ -675,6 +675,67 @@ async def index():
 async def health():
     return {"status": "ok", "cameras": len(manager.cameras), "time": time.time()}
 
+
+@app.get("/api/system/stats")
+async def system_stats():
+    """Server-Auslastung für das UI-Panel (23.12., Mikes Wunsch).
+
+    Liest /proc direkt (kein psutil nötig — Linux-only, aber die App
+    läuft auf Linux-Boxen). Werte: CPU-Load (1/5/15min), RAM (belegt/
+    gesamt), Swap, Disk (root + DVR-Daten), Prozess-Mem (App selbst).
+    """
+    out: dict = {"time": time.time()}
+    try:
+        # CPU-Load (os.getloadavg ist plattformneutral)
+        l1, l5, l15 = os.getloadavg()
+        cores = os.cpu_count() or 1
+        out["cpu"] = {
+            "load1": round(l1, 2), "load5": round(l5, 2), "load15": round(l15, 2),
+            "cores": cores,
+            "pct": round(min(100.0, l1 / cores * 100.0), 1),
+        }
+        # RAM + Swap aus /proc/meminfo
+        mem = {}
+        with open("/proc/meminfo") as f:
+            for line in f:
+                parts = line.split(":")
+                if len(parts) == 2:
+                    mem[parts[0].strip()] = int(parts[1].strip().split()[0])  # kB
+        mem_total = mem.get("MemTotal", 0)
+        mem_avail = mem.get("MemAvailable", mem.get("MemFree", 0))
+        swap_total = mem.get("SwapTotal", 0)
+        swap_free = mem.get("SwapFree", 0)
+        out["mem"] = {
+            "total_mb": round(mem_total / 1024),
+            "used_mb": round((mem_total - mem_avail) / 1024),
+            "used_pct": round((mem_total - mem_avail) / mem_total * 100, 1) if mem_total else 0,
+            "swap_total_mb": round(swap_total / 1024),
+            "swap_used_mb": round((swap_total - swap_free) / 1024),
+        }
+        # Disk (root + Daten-Verzeichnis)
+        st = os.statvfs("/")
+        disk_total = st.f_blocks * st.f_frsize
+        disk_free = st.f_bavail * st.f_frsize
+        out["disk"] = {
+            "total_gb": round(disk_total / 1e9, 1),
+            "free_gb": round(disk_free / 1e9, 1),
+            "used_pct": round((1 - disk_free / disk_total) * 100, 1) if disk_total else 0,
+        }
+        # Eigener Prozess-Mem (RSS aus /proc/self/status)
+        rss_kb = 0
+        try:
+            with open("/proc/self/status") as f:
+                for line in f:
+                    if line.startswith("VmRSS:"):
+                        rss_kb = int(line.split()[1])
+                        break
+        except OSError:
+            pass
+        out["app_mb"] = round(rss_kb / 1024, 1)
+    except Exception as e:  # noqa: BLE001 — Stats sind nice-to-have
+        out["error"] = str(e)
+    return out
+
 def ki_config_dict(cfg: dict) -> dict:
     """KI-Config für die UI/API (6.12.): nur gesetzte Felder.
 
