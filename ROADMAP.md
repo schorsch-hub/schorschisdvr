@@ -1,6 +1,6 @@
 # ROADMAP — SchorschisDVR
 
-**Stand: 12. Dezember 2026** — Standalone-Release läuft produktiv auf zwei Boxen (Homelab + Garten-PC), Public-Repo sauber.
+**Stand: 23. Dezember 2026** — Standalone-Release läuft produktiv auf zwei Boxen (Homelab + Garten-PC), Public-Repo sauber. i18n (DE/EN) komplett, resizebare Panels, Server-Stats, Settings-Panel.
 
 > Für Einsteiger: erst [`README.md`](README.md) lesen. Diese Roadmap hält fest, **was läuft**, **was offen** ist und **wie es dazu kam**.
 
@@ -25,6 +25,49 @@
 | **UI** | **Badges pro Kamera** im Menü (🛡/📺/📡/⏺/🧠/📸), Panels als Modals, Versions-Badge mit Auto-Reload; **Mehrkamera-Raster**: Kachel-Klick = Stream an/aus, nur erreichbare Kameras (18.12., `3485976`); **WebSocket-Canvas-Rendering** (21.12., `1fc076b`), **sig-basiertes gridLoad** (kein Blinzeln, `bc64997`), **Live-State-Header** (hängen nicht fest, `a7471bb`) |
 | **Steuerung** | PTZ (inkl. GLY/NAV-Sonderfälle), ONVIF-Imaging, Audio-WebSocket |
 | **Public-Repo** | `schorsch-hub/schorschisdvr` — saubere Historie, keine echten Geräte-Daten |
+
+### ✅ Erledigt 23.12.: i18n (DE/EN) komplett + resizebare Panels + Server-Stats + Settings-Panel + Bug-Fixes
+
+Mike-Session am 23.12. (Urlaftsbeginn, „vibe coding" — 10 Commits, alle deployed + Browser-/Health-verifiziert):
+
+- **i18n-Framework + Wellen 1–4** (`b71b0c2`/`93f5f2e`/`b472962`/`04c68f4`):
+  `data-i18n`-Attribute + `I18N`-Objekt (de/en) + `applyLanguage()` +
+  `initLanguage()` (lädt aus settings.json) + `t()`-Helper für dynamische
+  JS-Texte. ~200 data-i18n + 165 t()-Aufrufe: Header, alle 14 Panel-Titel,
+  Panel-Inhalte (Labels/Formulare/Hilfetexte), dynamische Statuszeilen/
+  Alerts/Confirm-Dialoge. UI-Durchübersetzung komplett. Sprachwechsel
+  persistiert in settings.json.
+  **Kritische Regel (zweifacher Bug-Fund):** `data-i18n` NIE direkt auf ein
+  Element mit Kind-Elementen setzen — `applyLanguage()` setzt textContent und
+  zerstört sonst Controls (Select/Input) bzw. den Close-Button (Raster-Panel
+  `07b5a04`, add-panel). Text immer in child-`<span data-i18n>` packen.
+- **Settings-Panel** (`6f39aa3` + CSS-Fix `80ac2c6`): ⚙️-Panel mit UI-Sprache
+  (de/en), KI-Modell (Pfad + Inferenz-Auflösung + Live-Status), Server-Pfade
+  (read-only, Env-driven). Persistent in `settings.json` (Bind-Mount).
+  CSS-Fix: Panel fehlte im display:none-Block → war immer sichtbar.
+- **Resizebare Panels** (`16956d8`): `resize: both` + Eck-Griff unten rechts.
+  Maximieren (Doppelklick) auf Mikes Wunsch sofort wieder raus (`5473623`).
+- **Server-Auslastungspanel** (`6501e79`): `GET /api/system/stats` —
+  CPU-Load (os.getloadavg + Cores), RAM/Swap (/proc/meminfo), Disk (statvfs),
+  App-RSS (/proc/self/status). Kein psutil nötig. UI: 3 Balken unter dem
+  Kamera-Menü, 10s-Poll, Farbcodierung <60/85%.
+- **Live-View Auto-Neustart** (`c6b7eae`): Nach „Übernehmen" der
+  View-Einstellungen (Kamera-Dialog) startet der Stream automatisch neu —
+  kein manuelles Stop+Play mehr.
+- **Doku** (`5f0c752`): README + RELEASE-NOTES v1.4.
+
+### ✅ Erledigt 22.12. (Spätabend): Garten-Cam .252 — Direkt-Betrieb + Creds-Fix
+
+- **Stromzyklus** (Mike, morgens 23.12.): Cam sendete seit 21:01 korrupte
+  H265-Frames (13.425 Decode-Errors), Reboot über Web-Viewer brachte sie
+  nicht zurück („cam-server is down"). Nach Stromlos-Zyklus wieder live.
+- **401 am Proxy-Pfad** (23.12. ~18:40): Nach dem Reboot fehlte die
+  Creds-Datei `/data/creds/onvif_192_168_100_252.env` → MediaMTX-Source
+  bekam 401. Mike lieferte User/Pass, Datei neu angelegt. **Wichtig:**
+  creds_store.py liest `USER`/`PW` (nicht RTSP_USER/RTSP_PASS).
+- **Entscheidung Mike:** .252 läuft **direkt** (ohne Proxy) — 2 Streams
+  gefunden, Bild läuft. Proxy-Pfad bleibt auf Eis. Decode-Error-Spam im
+  MediaMTX-Log (~24/min, nur Source-Track) bewusst akzeptiert.
 
 ### ✅ Erledigt 22.12.: Timeline Mehrtages + Snapshots in der Speicherverwaltung + Bug-Fixes
 
@@ -105,6 +148,17 @@ Bereits umgesetzt aus demselben Review (`627bedf`): cam_id-Validierung
 
 ### 🟡 Offene Ideen (nicht beauftragt, priorisiert)
 
+0. **Gemerkt 22./23.12. (Mikes Auftrag, warten auf GO):**
+   - **YOLO-Hebel** (CPU-Optimierung, 3 Schrauben): Inferenz-Auflösung 320px
+     (schon einstellbar im ⚙️-Panel), **ROI pro Kamera** (KI schaut nur auf
+     Ausschnitt — größter Hebel, nächster sinnvoller Schritt), intelligente
+     Frame-Skips (ki-fps existiert schon; „bei Motion mehr Frames, bei Ruhe
+     weniger" verdrahten).
+   - **Frigate-Prio 2-4**: Retain-Tiers, Zonen-Inertia/Loitering, Review-Grid.
+   - **Audio-over-Proxy Live-Test** (WIP-Commit `43d96e5`, nur lokal).
+   - **WS fürs Live-View** (Empfehlung: bleibt auf MJPEG, WS nur fürs Raster).
+   - **Backend-Fehlermeldungen i18n** (ffprobe/ONVIF-Fehler sind noch deutsch
+     —Backend müsste Keys senden; für normale Bednung reicht Frontend-i18n).
 1. **Benachrichtigungen bei Alarm** (Telegram/Push/Webhook) — `on_event`-Callback existiert, Verdrahtung fehlt. *A0-Ranking 6.12.: höchste Priorität.*
 2. ~~**Kamera-Rückkehr-Restart**~~ — ~~Kamera nach LAN-Ausfall automatisch neu starten (Watchdog-Fall „Power zurück, DVR merkt nix“).~~ ✅ **erledigt 10.12. (8a43fed)**: ReachabilityProber erkennt offline→online und startet den MJPEG-Stream automatisch neu, wenn kein Stream läuft und die Kamera enabled ist.
 3. **KI-Slot-Priorität** — bei knappem CPU-Budget: welche Kamera inferiert zuerst.
