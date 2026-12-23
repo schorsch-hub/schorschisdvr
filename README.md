@@ -47,7 +47,8 @@ _Alle Namen und Bilder hier sind neutralisierte Test-Fixtures._
 | **PTZ** | ONVIF-PTZ (Preset, Bewegung, Zoom) — inkl. Special-Cases wie GLY/NAV |
 | **Bild** | ONVIF-Imaging: Helligkeit/Kontrast/Sättigung/Gamma live justierbar |
 | **Ton** | Echtzeit-Audio per WebSocket (s16le 48 kHz, Live-Waveform); über den Zentral-Proxy bei G711-Quellen, direkt bei AAC — Track-Check + No-Data-Fallback |
-| **UI** | Dunkle Web-UI (SPA, Vanilla-JS), Panels als Modals, Versions-Badge mit Auto-Reload, **Status-Badges pro Kamera** (📡 Proxy, ⏺ Rolling, 📸 Dauer-Snapshot, 🧠 KI, 🛡/📺 Watchdog), aggregierte **Chronik** (Motion/Snapshot/Alarm/KI mit eigenen Badges, Vorschaubild, Jump-to-Event) |
+| **UI** | Dunkle Web-UI (SPA, Vanilla-JS), Panels als Modals (**resizebar** + **maximierbar** per Doppelklick), Versions-Badge mit Auto-Reload, **Status-Badges pro Kamera** (📡 Proxy, ⏺ Rolling, 📸 Dauer-Snapshot, 🧠 KI, 🛡/📺 Watchdog), aggregierte **Chronik** (Motion/Snapshot/Alarm/KI mit eigenen Badges, Vorschaubild, Jump-to-Event), **i18n (DE/EN)** — vollständige UI-Übersetzung inkl. dynamischer Statuszeilen/Alerts |
+| **Settings** | ⚙️-Panel: UI-Sprache (de/en), KI-Modell (Pfad + Inferenz-Auflösung), Server-Pfade (read-only). Persistent in `settings.json` |
 
 ## Architektur
 

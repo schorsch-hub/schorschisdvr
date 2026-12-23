@@ -1,8 +1,31 @@
 # SchorschisDVR — Release-Notes
 
-**Stand:** 19. Dezember 2026
+**Stand:** 23. Dezember 2026
 **Status:** Produktiv im Einsatz (Homelab + Garten-PC, Docker, Host-Netz)
 **Ursprung:** Funktionaler Nachbau von [AgentDVR](https://github.com/ispysoftware/agentdvr) mit eigener Vertiefung
+
+---
+
+## Version 1.4 (23.12.2026) — i18n (DE/EN) + Resizebare Panels + Settings-Panel + Live-View-Fix
+
+### Neu (`6f39aa3`/`b71b0c2`/`93f5f2e`/`b472962`/`04c68f4`/`16956d8`/`c6b7eae`, deployed auf beiden Boxen)
+
+| Bereich | Was dazukam |
+|---|---|
+| **Settings-Panel** | ⚙️-Panel mit Sprache (de/en), KI-Modell (Pfad + Inferenz-Auflösung + Status), Server-Pfade (read-only, Env-driven). Persistent in `settings.json` (neben config.json, Bind-Mount). (`6f39aa3`) |
+| **i18n-Framework** | `data-i18n`-Attribute + `I18N`-Objekt (de/en) + `applyLanguage()` + `initLanguage()` (lädt aus settings.json). Sprach-Dropdown wechselt sofort, Speichern persistiert. (`b71b0c2`) |
+| **i18n Welle 1–2** | 51 Strings: Header, Kameras/Live-View, Haupt-Buttons, Settings-Panel, alle 14 MODAL_PANELS-Titel + Panel-Hauptüberschriften (h3) + 13 Buttons (Übernehmen/Aktualisieren/Speichern/Abbrechen/Hinzufügen). (`b71b0c2`/`93f5f2e`) |
+| **i18n Welle 3** | ~150 Strings: Panel-Inhalte (Labels, Formulare, Hilfetexte, KI/Motion/Storage/Timeline/Zonen/Raster-Details). `t()`-Helper für dynamische JS-Texte. Wichtige Regel: `<label>` mit Kind-Control → Text in `<span data-i18n>`. (`b472962`) |
+| **i18n Welle 4** | ~54 dynamische JS-Texte: Statuszeilen (läuft/gestoppt/aktiv/inaktiv), Proxy-Status, Alerts, Confirm-Dialoge. UI-Durchübersetzung komplett. (`04c68f4`) |
+| **Settings-Panel CSS-Fix** | `settings-panel` fehlte im `display:none`-Block → war immer sichtbar inline. Fix: wie alle anderen Panels (Modal + h3/h4-Stil). (`80ac2c6`) |
+| **Resizebare Panels** | `resize: both` + Eck-Griff (unten rechts) + Doppelklick auf Titel = maximieren/restorieren. (`16956d8`) |
+| **Live-View Auto-Neustart** | Nach „Übernehmen" im Kamera-Dialog (Live-View) startet der Stream automatisch neu — kein manuelles Stop+Play mehr. (`c6b7eae`) |
+
+### Stolpersteine (für künftige Pflege)
+
+- **i18n + Controls**: Bei `<label>` mit Kind-Control (select/input) muss der Text in `<span data-i18n>` — sonst zerstört `applyLanguage()` (textContent) das Control.
+- **Settings-Panel display:none**: Neue Panels müssen im CSS-`display:none`-Block registered werden, sonst sind sie immer sichtbar.
+- **Backend-Fehlermeldungen**: Noch deutsch (ffprobe/ONVIF) — für Voll-i18n müsste das Backend Keys senden.
 
 ---
 
