@@ -1429,7 +1429,6 @@ button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err)
 
 /* 23.12. (Mikes Wunsch): Panels größenveränderlich.
    - resize: both + overflow hidden → Browser-Eck-Griff (unten rechts)
-   - .panel-maximized: füllt den Viewport (Doppelklick auf Titel)
    - Resize-Handle sichtbar + dezent */
 .panel-modal.open {
   resize: both;
@@ -1454,26 +1453,7 @@ button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err)
   opacity: .5;
 }
 .panel-modal.open:hover::after { opacity: .9; }
-/* Maximiert-Zustand (Doppelklick auf h3-Titel) */
-.panel-modal.open.panel-maximized {
-  width: calc(100vw - 24px) !important;
-  height: calc(100vh - 24px) !important;
-  max-height: calc(100vh - 24px);
-  top: 12px;
-  left: 12px;
-  transform: none;
-  resize: none;
-}
-.panel-modal.open.panel-maximized::after { display: none; }
-/* Titelzeile: Doppelklick-Markierung (cursor hint) */
-.panel-modal.open > h3 { cursor: default; }
-.panel-modal.open > h3::after {
-  content: " ⤢";
-  font-size: .8em;
-  opacity: 0;
-  transition: opacity .15s;
-}
-.panel-modal.open > h3:hover::after { opacity: .5; }
+/* Titelzeile: kein Doppelklick-Maximize mehr (Mikes Wunsch 23.12.) */
 
 /* 27.11.: Bildparameter-Panel (ONVIF-Imaging, A0-Mehrwert) */
 .imaging-panel label {
