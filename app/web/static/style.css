@@ -898,7 +898,14 @@ button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err)
 }
 
 .timeline-panel {
-  margin-top: 14px;
+  /* 24.12. (Mikes Wunsch, wie im Aufnahmen-Panel): Panel bleibt FEST
+     (overflow hidden via .panel-modal.open), NUR die Clip-Liste scrollt.
+     Flex-Spalte: alle Kinder außer .tl-clips bleiben fixe Höhe, die
+     Liste frisst den Restplatz (flex:1 + min-height:0) und scrollt
+     intern (overflow-y:auto + max-height als Obergrenze). */
+  display: flex;
+  flex-direction: column;
+}  margin-top: 14px;
   border-top: 1px solid var(--border);
   padding-top: 12px;
 }
@@ -1007,15 +1014,24 @@ button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err)
   flex-direction: column;
   gap: 6px;
   margin-top: 12px;
-  /* 24.12. (Mikes Wunsch, wie beim Aufnahmen-Panel): scrollbare Liste —
-     feste max-Höhe, damit das Panel nicht unbegrenzt wächst.
-     420px ≈ 7 Clips mit GIF-Vorschau (60px pro Clip) — Mike-Bug:
-     .66 hatte 7 Clips, passten nicht in 300px →列表 scrollte nicht
-     sichtbar. Höhere Grenze + die Liste ist der einzige Scroll
-     Container (Panel overflow bleibt hidden). */
+  /* 24.12. (Mikes Wunsch): NUR die Clip-Liste scrollt (Panel bleibt
+     fest). flex:1 + min-height:0 → Liste frisst den Restplatz im
+     Flex-Panel und scrollt intern. max-height als harte Obergrenze
+     (> Panel-Höhe) wenn das Panel nicht mitwächst. */
+  flex: 1;
+  min-height: 0;
   max-height: 420px;
   overflow-y: auto;
   padding-right: 4px;
+}
+/* Fixe Kinder im Flex-Panel: nicht schrumpfen lassen */
+.timeline-panel > h3,
+.timeline-panel > .tl-day-tabs,
+.timeline-panel > .tl-strip,
+.timeline-panel > .tl-actions,
+.timeline-panel > .tl-viewer,
+.timeline-panel > .tl-pager {
+  flex-shrink: 0;
 }
 
 .tl-clip {
@@ -1467,12 +1483,7 @@ button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err)
    - Resize-Handle sichtbar + dezent */
 .panel-modal.open {
   resize: both;
-  /* 24.12. Bugfix (Mikes .66-Bug): overflow hidden schnitt Inhalte ab,
-     ohne dass scrollbar war (Panel 357px + innere Liste 300px beißen
-     sich). overflow-y: auto → Panel scrollt wenn Inhalt größer;
-     resize-Handle bleibt via ::after sichtbar (unten rechts). */
-  overflow-y: auto;
-  overflow-x: hidden;
+  overflow: hidden;
   min-width: 320px;
   min-height: 200px;
 }
