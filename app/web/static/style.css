@@ -1001,7 +1001,11 @@ button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err)
   margin-top: 12px;
   background: #05070a;
   border-radius: 8px;
-  min-height: 120px;
+  /* 24.12. (Option 1, Mikes Wahl): Panel bleibt FEST — der Viewer darf
+     mit schrumpfen (statt das Pager abzuschneiden), min 60px + clippen. */
+  flex-shrink: 1;
+  min-height: 60px;
+  overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1010,6 +1014,9 @@ button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err)
 .tl-viewer video {
   width: 100%;
   max-height: 220px;
+  /* Schrumpft mit dem Viewer (flex-Child im Viewer) */
+  max-width: 100%;
+  object-fit: contain;
 }
 
 .tl-clips {
@@ -1017,22 +1024,22 @@ button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err)
   flex-direction: column;
   gap: 6px;
   margin-top: 12px;
-  /* 24.12. (Mikes Wunsch): NUR die Clip-Liste scrollt (Panel bleibt
-     fest). flex:1 + min-height → Liste frisst den Restplatz im
-     Flex-Panel und scrollt intern. min-height:120px hält sie sichtbar
-     (nicht auf 0 geschrumpft), max-height als harte Obergrenze. */
+  /* 24.12. (Option 1, Mikes Wahl): NUR die Clip-Liste scrollt — Panel
+     bleibt fest. flex:1 frisst den Restplatz, min-height:0 erlaubt
+     Schrumpfen auf null (dann ist die Liste虽 kurz aber das Pager
+     bleibt sichtbar), max-height als Obergrenze. */
   flex: 1;
-  min-height: 120px;
+  min-height: 0;
   max-height: 420px;
   overflow-y: auto;
   padding-right: 4px;
 }
-/* Fixe Kinder im Flex-Panel: nicht schrumpfen lassen */
+/* Fixe Kinder im Flex-Panel: NICHT schrumpfen (nur der Viewer darf
+   mit schrumpfen, damit das Pager unten immer sichtbar bleibt) */
 .timeline-panel > h3,
 .timeline-panel > .tl-day-tabs,
 .timeline-panel > .tl-strip,
 .timeline-panel > .tl-actions,
-.timeline-panel > .tl-viewer,
 .timeline-panel > .tl-pager {
   flex-shrink: 0;
 }
