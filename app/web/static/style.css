@@ -1008,8 +1008,12 @@ button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err)
   gap: 6px;
   margin-top: 12px;
   /* 24.12. (Mikes Wunsch, wie beim Aufnahmen-Panel): scrollbare Liste —
-     feste max-Höhe, damit das Panel nicht unbegrenzt wächst. */
-  max-height: 300px;
+     feste max-Höhe, damit das Panel nicht unbegrenzt wächst.
+     420px ≈ 7 Clips mit GIF-Vorschau (60px pro Clip) — Mike-Bug:
+     .66 hatte 7 Clips, passten nicht in 300px →列表 scrollte nicht
+     sichtbar. Höhere Grenze + die Liste ist der einzige Scroll
+     Container (Panel overflow bleibt hidden). */
+  max-height: 420px;
   overflow-y: auto;
   padding-right: 4px;
 }
@@ -1463,7 +1467,12 @@ button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err)
    - Resize-Handle sichtbar + dezent */
 .panel-modal.open {
   resize: both;
-  overflow: hidden;
+  /* 24.12. Bugfix (Mikes .66-Bug): overflow hidden schnitt Inhalte ab,
+     ohne dass scrollbar war (Panel 357px + innere Liste 300px beißen
+     sich). overflow-y: auto → Panel scrollt wenn Inhalt größer;
+     resize-Handle bleibt via ::after sichtbar (unten rechts). */
+  overflow-y: auto;
+  overflow-x: hidden;
   min-width: 320px;
   min-height: 200px;
 }
