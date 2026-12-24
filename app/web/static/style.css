@@ -1001,7 +1001,7 @@ button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err)
   margin-top: 12px;
   background: #05070a;
   border-radius: 8px;
-  min-height: 180px;
+  min-height: 120px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1018,11 +1018,11 @@ button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err)
   gap: 6px;
   margin-top: 12px;
   /* 24.12. (Mikes Wunsch): NUR die Clip-Liste scrollt (Panel bleibt
-     fest). flex:1 + min-height:0 → Liste frisst den Restplatz im
-     Flex-Panel und scrollt intern. max-height als harte Obergrenze
-     (> Panel-Höhe) wenn das Panel nicht mitwächst. */
+     fest). flex:1 + min-height → Liste frisst den Restplatz im
+     Flex-Panel und scrollt intern. min-height:120px hält sie sichtbar
+     (nicht auf 0 geschrumpft), max-height als harte Obergrenze. */
   flex: 1;
-  min-height: 0;
+  min-height: 120px;
   max-height: 420px;
   overflow-y: auto;
   padding-right: 4px;
