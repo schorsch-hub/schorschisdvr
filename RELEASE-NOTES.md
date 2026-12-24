@@ -1,8 +1,30 @@
 # SchorschisDVR — Release-Notes
 
-**Stand:** 23. Dezember 2026
+**Stand:** 24. Dezember 2026
 **Status:** Produktiv im Einsatz (Homelab + Garten-PC, Docker, Host-Netz)
 **Ursprung:** Funktionaler Nachbau von [AgentDVR](https://github.com/ispysoftware/agentdvr) mit eigener Vertiefung
+
+---
+
+## Version 1.5 (24.12.2026) — Event-GIFs in der Timeline + Background-Prebuild
+
+### Neu (`9bdca79`/`e21e44c`/`a30d760`/`db96041`, deployed auf beiden Boxen)
+
+| Bereich | Was dazukam |
+|---|---|
+| **Event-GIFs** | Timeline-Clips zeigen **animierte Mini-Vorschaubilder** (3–5 s, 160 px, 8 fps, loopend) statt nur ▶-Button. Endpoint `/api/record/events/{cam_id}/{event_id}/gif` rendert via ffmpeg-Palette-Pipeline (zwei-Pass: palettegen → paletteuse), cached als `preview.gif` im Event-Verzeichnis. Erster Build ~1.3 s, danach instant. |
+| **Background-Prebuild** | Hintergrund-Task (alle 60 s) baut die GIFs der neuesten N Events pro Kamera vor → Timeline hat sie instant. Settings: `gif_prebuild` (an/aus, default an) + `gif_prebuild_count` (1–50, default 10), persistent in settings.json. Sequentiell (ein ffmpeg-Paar nach dem anderen) → CPU-schonend. |
+| **Routing-Fix** | GIF-Endpoint matchte auch das breitere `{file}`-Pattern von `record_event_file` → `gif` wurde als Datei-Name interpretiert (404). FastAPI matcht in Registrierungsreihenfolge; GIF-Endpoint jetzt davor. |
+| **AgentZero-Backlog** | 4 weitere Ideen ins Roadmap-Backlog (Mikes Entscheidung: GIFs first): Privacy-Masken/Datenschutzzonen, zeitgesteuerte Aufnahme-Fenster, eingehende Webhook-Trigger, Kamera-Standby (Deep Sleep). |
+
+### Stolpersteine (für künftige Pflege)
+
+- **FastAPI-Routing-Reihenfolge:** Endpoints mit speziellem letztem Segment (`/gif`)
+  MÜSSEN vor generischen Path-Endpunkten (`/{file}`) registriert sein —
+  sonst frisst das generische Pattern den Spezialfall.
+- **IntersectionObserver im Panel-Modal:** Der Scroll-Container ist das Panel
+  selbst, nicht der Viewport → Observer feuert nicht. Bei kleinen Listen
+  (≤20) direkter gestapelter Load besser.
 
 ---
 

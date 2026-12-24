@@ -503,6 +503,19 @@ Record Event File
 | `event_id` | path | `string` | ✅ | – |
 | `file` | path | `string` | ✅ | – |
 
+### `GET /api/record/events/{cam_id}/{event_id}/gif`
+
+Animierte Mini-Vorschau (GIF, 24.12.) für einen Timeline-Clip. Baut das
+GIF beim ersten Aufruf (3–5 s, 160 px, 8 fps, ffmpeg-Palette-Pipeline)
+und cached es als `preview.gif` im Event-Verzeichnis. Ein Background-
+Prebuild (alle 60 s, Settings `gif_prebuild`/`gif_prebuild_count`) baut
+die GIFs der neuesten Events vor. 404, wenn keine Clip-Quelle existiert.
+
+| Parameter | Ort | Typ | Pflicht | Beschreibung |
+|---|---|---|---|---|
+| `cam_id` | path | `string` | ✅ | – |
+| `event_id` | path | `string` | ✅ | – |
+
 ## Zeitraffer
 
 ### `GET /api/cameras/{cam_id}/timelapse/weeks`

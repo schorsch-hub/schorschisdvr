@@ -173,9 +173,16 @@ Bereits umgesetzt aus demselben Review (`627bedf`): cam_id-Validierung
      - **Kamera-Standby (Deep Sleep)** (manueller Schalter pro Kamera:
        Decode + YOLO + Recording pausieren, optional nur MediaMTX-Proxy
        bleibt; CPU freischaufeln, z. B. Garten-PC nachts). Mittel/Hoch.
-   - **Event-GIFs in der Timeline** (24.12., Mikes GO — IN ARBEIT):
-     animierte Mini-Vorschau (3–5 s) pro Timeline-Clip statt nur
-     ▶-Button; Backend rendert via ffmpeg-Palette-Pipeline, gecached.
+   - **Event-GIFs in der Timeline** (24.12., Mikes GO — ✅ erledigt,
+     `9bdca79`/`e21e44c`/`a30d760`/`db96041`): animierte Mini-Vorschau
+     (3–5 s, 160 px, 8 fps) pro Timeline-Clip statt nur ▶-Button.
+     Backend: `/api/record/events/{cam_id}/{event_id}/gif` (ffmpeg-
+     Palette-Pipeline, cached als preview.gif im Event-Verzeichnis).
+     **Background-Prebuild** (`db96041`): alle 60 s werden die GIFs der
+     neuesten N Events pro Kamera vorgebaut (Settings `gif_prebuild` +
+     `gif_prebuild_count`, default an/10) → Timeline hat sie instant.
+     Routing-Fix (`e21e44c`): GIF-Endpoint muss VOR dem {file}-Pattern
+     registriert sein (FastAPI matcht in Reihenfolge).
 1. **Benachrichtigungen bei Alarm** (Telegram/Push/Webhook) — `on_event`-Callback existiert, Verdrahtung fehlt. *A0-Ranking 6.12.: höchste Priorität.*
 2. ~~**Kamera-Rückkehr-Restart**~~ — ~~Kamera nach LAN-Ausfall automatisch neu starten (Watchdog-Fall „Power zurück, DVR merkt nix“).~~ ✅ **erledigt 10.12. (8a43fed)**: ReachabilityProber erkennt offline→online und startet den MJPEG-Stream automatisch neu, wenn kein Stream läuft und die Kamera enabled ist.
 3. **KI-Slot-Priorität** — bei knappem CPU-Budget: welche Kamera inferiert zuerst.

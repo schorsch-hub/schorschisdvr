@@ -39,7 +39,7 @@ _Alle Namen und Bilder hier sind neutralisierte Test-Fixtures._
 | **Motion** | Bildvergleich pro Kamera, Konfiguration (Schwelle, Bereiche), Snapshot-Events |
 | **KI (YOLO)** | 80 COCO-Klassen (Person, Auto, Hund …), Live-Overlay auf dem Kamerabild, konfigurierbare Confidence/Cooldown/FPS/Auslöser-Klassen **pro Kamera** (persistiert in config.json, überlebt Neustart), Alarm-Aufnahmen (Pre/Post-Buffer), parallele Slots mit CPU-Budget |
 | **Aufnahme** | Rolling-Recording (Buffer, rotierend) + Event-Trigger (Pre/Post), Merged-Clips, Download; **Dauer-Snapshot** (Standbild im Intervall, 📸-Badge im Kamera-Menü) + **Wochen-Timelapse**: 1×/Woche automatisch ein kompakter H.264-Clip aus den Standbildern (Schalter pro Kamera, Archiv mit Vorschau + Download) |
-| **Timeline** | Slot-Ansicht mit **Mehrtages-Tabs (Heute/Gestern/Woche)**, Clips navigieren, Zeitorf-Export |
+| **Timeline** | Slot-Ansicht mit **Mehrtages-Tabs (Heute/Gestern/Woche)**, Clips navigieren, Zeitorf-Export; **animierte GIF-Vorschaubilder** pro Clip (Background-Prebuild, 24.12.) |
 | **Zonen** | Polygon-Zonen pro Kamera, Zonen-basierte Auswertung |
 | **Speicher** | Speicherverwaltung mit Policy (Retention, inkl. **Snapshot-Alter-Limit**, default 30 Tage), Storage-Übersicht (inkl. **Snapshot-Anzahl/Größe**), Cleanup (Events + Buffer + Snapshots) |
 | **Regeln** | Ereignis-Regeln (z. B. Zeitfenster, Kamera-Kopplung) |
