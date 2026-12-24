@@ -2148,6 +2148,90 @@ async def record_event_file(cam_id: str, event_id: str, file: str):
     return FileResponse(path, media_type=media)
 
 
+# ------------------------------------------------------------------ Event-GIFs
+# 24.12. (Mikes GO: "Event-GIFs wären in der timeline gut"): Animierter
+# Mini-Vorschauer (3–5 s, ~160px, ~8 fps) pro Timeline-Clip. Rendered via
+# ffmpeg-Palette-Pipeline (zwei-Pass für gute Farben bei kleiner Datei),
+# liegt als preview.gif IM Event-Verzeichnis → wird nur einmal gebaut,
+# danach cached (wie die Clip-Datei selbst). Bei fehlender Quelle oder
+# ffmpeg-Fehler: 404, Frontend fällt dann auf den ▶-Button zurück.
+
+async def _build_event_gif(src: Path, gif_path: Path) -> bool:
+    """Rendert ein kleines Loop-GIF aus einem Clip (Palette-Pipeline).
+
+    Zwei-Pass: pass 1 erzeugt die Palette (stats_mode=diff für kleine
+    Änderung), pass 2 nutzt sie. Ergebnis: ~160px breit, 8 fps, erste
+    5 s (oder Clip-Länge falls kürzer), optimiert für Vorschau (nicht
+    Qualität). Läuft im Subprocess (blockiert nicht den Event-Loop).
+    """
+    palette = gif_path.with_suffix(".png")
+    # Pass 1: Palette
+    cmd1 = [
+        "ffmpeg", "-y", "-v", "error",
+        "-i", str(src), "-t", "5",
+        "-vf", "fps=8,scale=160:-2:flags=lanczos,palettegen=stats_mode=diff",
+        str(palette),
+    ]
+    # Pass 2: GIF mit Palette
+    cmd2 = [
+        "ffmpeg", "-y", "-v", "error",
+        "-i", str(src), "-t", "5", "-i", str(palette),
+        "-lavfi", "fps=8,scale=160:-2:flags=lanczos [x]; [x][1:v] paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle",
+        "-loop", "0",
+        str(gif_path),
+    ]
+    try:
+        for cmd in (cmd1, cmd2):
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            _, err = await asyncio.wait_for(proc.communicate(), timeout=60)
+            if proc.returncode != 0:
+                logging.getLogger("gif").warning(
+                    "GIF-Pass fehlgeschlagen (%s): %s",
+                    cmd[0], err.decode()[-200:])
+                return False
+        return gif_path.is_file() and gif_path.stat().st_size > 0
+    except asyncio.TimeoutError:
+        return False
+    except Exception as e:  # noqa: BLE001
+        logging.getLogger("gif").warning("GIF-Bau Fehler: %s", e)
+        return False
+    finally:
+        palette.unlink(missing_ok=True)
+
+
+@app.get("/api/record/events/{cam_id}/{event_id}/gif")
+async def record_event_gif(cam_id: str, event_id: str):
+    """Animierte Mini-Vorschau (GIF) für einen Timeline-Clip.
+
+    Baut das GIF beim ersten Aufruf (preview.gif im Event-Verzeichnis)
+    und liefert es dann cached aus. 404, wenn keine Clip-Quelle oder
+    ffmpeg fehlt — das Frontend zeigt dann nur den ▶-Button.
+    """
+    if not manager.get_camera(cam_id):
+        raise HTTPException(404, "Kamera nicht gefunden")
+    safe_event = Path(event_id).name
+    ev_dir = recorder.events_dir / cam_id / safe_event
+    if not ev_dir.is_dir():
+        raise HTTPException(404, "Event nicht gefunden")
+    gif_path = ev_dir / "preview.gif"
+    if gif_path.is_file() and gif_path.stat().st_size > 0:
+        return FileResponse(gif_path, media_type="image/gif")
+    # Noch kein GIF → aus der Clip-Quelle bauen
+    src = ev_dir / "event_full.mp4"
+    if not (src.is_file() and src.stat().st_size > 2048):
+        src = ev_dir / "post_buffer.mp4"
+    if not (src.is_file() and src.stat().st_size > 2048):
+        raise HTTPException(404, "Keine Clip-Quelle für GIF")
+    ok = await _build_event_gif(src, gif_path)
+    if not ok or not gif_path.is_file():
+        raise HTTPException(500, "GIF-Rendern fehlgeschlagen")
+    return FileResponse(gif_path, media_type="image/gif")
+
+
 # ------------------------------------------------------------------ Baustein 4
 # Timeline-Wiedergabe
 # ------------------------------------------------------------------

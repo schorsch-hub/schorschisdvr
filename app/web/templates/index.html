@@ -3098,8 +3098,13 @@ async function tlLoadClips() {
     for (const c of data.clips) {
       const row = document.createElement("div");
       row.className = "tl-clip";
+      // 24.12. (Mikes GO: Event-GIFs): animierte Mini-Vorschau pro Clip.
+      // Laedt lazy via IntersectionObserver (nicht alle 20 auf einmal —
+      // jedes GIF wird beim ersten View serverseitig gerendert). Fällt
+      // auf den ▶-Button zurück, wenn das GIF 404't (keine Quelle).
+      const gifUrl = `/api/record/events/${encodeURIComponent(c.cam_id || state.selected)}/${encodeURIComponent(c.event_id)}/gif`;
       row.innerHTML = `
-        <button class="tl-clip-play" data-url="${c.url}">▶</button>
+        <span class="tl-clip-thumb" data-gif="${gifUrl}"><button class="tl-clip-play" data-url="${c.url}">▶</button></span>
         <span class="tl-clip-time">${c.time}</span>
         <span class="muted small">${c.duration}s · ${c.kind === "merged" ? "voll" : "Post"}</span>`;
       row.querySelector(".tl-clip-play").onclick = async (ev) => {
@@ -3114,9 +3119,41 @@ async function tlLoadClips() {
       };
       el.appendChild(row);
     }
+    // Lazy-Load der GIFs: sobald eine Thumbnail-Zeile sichtbar wird,
+    // das GIF laden ( ersetzt den ▶-Button durch das animierte Bild).
+    tlGifObserve();
   } catch (err) {
     if ($("tl-clips")) $("tl-clips").innerHTML = `<p class="error">${escapeHtml(err.message)}</p>`;
   }
+}
+
+// 24.12. (Mikes GO: Event-GIFs): Lazy-Load der Timeline-GIFs. Sobald eine
+// Thumbnail-Zeile im Viewport erscheint, wird das GIF geladen und ersetzt
+// den ▶-Button. Ein Klick auf das GIF startet trotzdem den Clip-Player
+// (das GIF ist nur die Vorschau, nicht der Player). 404 → Button bleibt.
+let tlGifObserver = null;
+function tlGifObserve() {
+  if (!tlGifObserver) {
+    tlGifObserver = new IntersectionObserver((entries) => {
+      for (const e of entries) {
+        if (!e.isIntersecting) continue;
+        const span = e.target;
+        tlGifObserver.unobserve(span);
+        const url = span.dataset.gif;
+        if (!url) continue;
+        const img = new Image();
+        img.className = "tl-clip-gif";
+        img.alt = "";
+        img.onload = () => { span.innerHTML = ""; span.appendChild(img); };
+        img.onerror = () => { /* 404 → ▶-Button bleibt */ };
+        img.src = url;
+      }
+    }, { rootMargin: "120px" });
+  }
+  document.querySelectorAll(".tl-clip-thumb:not([data-gif-observed])").forEach((span) => {
+    span.dataset.gifObserved = "1";
+    tlGifObserver.observe(span);
+  });
 }
 
 async function tlGotoSlot(hour) {

@@ -1026,6 +1026,26 @@ button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err)
   font-size: 13px;
 }
 
+/* 24.12. (Mikes GO: Event-GIFs): animierte Mini-Vorschau pro Timeline-Clip.
+   Thumbnail-Span ersetzt den ▶-Button, sobald das GIF geladen ist. */
+.tl-clip-thumb {
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.tl-clip-gif {
+  width: 80px;
+  height: 45px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: #000;
+  cursor: pointer;
+}
+
 .zones-panel {
   margin-top: 14px;
   border-top: 1px solid var(--border);
