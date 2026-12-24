@@ -1009,7 +1009,7 @@ button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err)
 
 .tl-viewer video {
   width: 100%;
-  max-height: 360px;
+  max-height: 220px;
 }
 
 .tl-clips {
