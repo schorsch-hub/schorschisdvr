@@ -158,7 +158,24 @@ Bereits umgesetzt aus demselben Review (`627bedf`): cam_id-Validierung
    - **Audio-over-Proxy Live-Test** (WIP-Commit `43d96e5`, nur lokal).
    - **WS fürs Live-View** (Empfehlung: bleibt auf MJPEG, WS nur fürs Raster).
    - **Backend-Fehlermeldungen i18n** (ffprobe/ONVIF-Fehler sind noch deutsch
-     —Backend müsste Keys senden; für normale Bednung reicht Frontend-i18n).
+     —Backend müsste Keys senden; für normale Bedienung reicht Frontend-i18n).
+   - **AgentZero-Sparring 24.12. — backlog:**
+     - **Privacy-Masken / Datenschutzzonen** (Rechtecke ins Live-Bild, von
+       YOLO/Aufnahme ausgenommen oder verwischt; DSGVO + weniger Fehlalarme
+       + CPU-Sparung). Mittel/Hoch. Baut auf Zonen-Editor + Overlay.
+     - **Zeitgesteuerte Aufnahme-/Detektionsfenster** (pro Kamera planbar,
+       z. B. Mo–Fr 22–06; außerhalb Leerlauf → CPU-/Speicher-Entlastung).
+       Niedrig–Mittel/Hoch. Überschneidung mit Kontext-Regeln (die steuern
+       schon Zeitfenster für Alarmierung — auf Aufnahme/KI erweitern).
+     - **Eingehende Webhook-Trigger** (geschützter /webhook/trigger-Endpoint
+       für externe Sensoren: Türkontakt, Taster, Home Assistant → Snapshot
+       oder kurze Aufnahme). Niedrig/Mittel.
+     - **Kamera-Standby (Deep Sleep)** (manueller Schalter pro Kamera:
+       Decode + YOLO + Recording pausieren, optional nur MediaMTX-Proxy
+       bleibt; CPU freischaufeln, z. B. Garten-PC nachts). Mittel/Hoch.
+   - **Event-GIFs in der Timeline** (24.12., Mikes GO — IN ARBEIT):
+     animierte Mini-Vorschau (3–5 s) pro Timeline-Clip statt nur
+     ▶-Button; Backend rendert via ffmpeg-Palette-Pipeline, gecached.
 1. **Benachrichtigungen bei Alarm** (Telegram/Push/Webhook) — `on_event`-Callback existiert, Verdrahtung fehlt. *A0-Ranking 6.12.: höchste Priorität.*
 2. ~~**Kamera-Rückkehr-Restart**~~ — ~~Kamera nach LAN-Ausfall automatisch neu starten (Watchdog-Fall „Power zurück, DVR merkt nix“).~~ ✅ **erledigt 10.12. (8a43fed)**: ReachabilityProber erkennt offline→online und startet den MJPEG-Stream automatisch neu, wenn kein Stream läuft und die Kamera enabled ist.
 3. **KI-Slot-Priorität** — bei knappem CPU-Budget: welche Kamera inferiert zuerst.
