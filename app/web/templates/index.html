@@ -2755,7 +2755,9 @@ async function recordRefresh() {
   const el = $("record-events");
   if (!el) return;
   try {
-    const data = await api("GET", "/api/record/events?limit=10");
+    // 24.12. (Mikes Wunsch: scrollbare Liste): mehr Events laden (50 statt 10),
+    // die Liste ist jetzt scrollbar (max-height + overflow-y im CSS).
+    const data = await api("GET", "/api/record/events?limit=50");
     if (!data.events.length) {
       el.innerHTML = "<p class='muted'>" + t("rec.noRecordings") + "</p>";
       return;
