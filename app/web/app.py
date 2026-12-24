@@ -505,6 +505,76 @@ async def on_ki_event(cam_id: str, objects: list) -> None:
 yolo_mgr.on_event = on_ki_event
 
 
+# ------------------------------------------------------------------ GIF-Prebuild
+# 24.12. (Mikes GO: "bau einen Background-Prebuild ein"): Die GIFs der
+# neuesten Events werden im Hintergrund vorgerbaut, damit die Timeline
+# sie instant hat (statt ~1.3s pro Clip beim ersten View). Läuft als
+# Task im Lifespan, prüft regelmäßig (alle 60s) und baut nur fehlende
+# GIFs der jüngsten N Events pro Kamera (Settings: gif_prebuild +
+# gif_prebuild_count). CPU-schonend: nur 1 ffmpeg-Paar pro Event, sequentiell.
+
+async def _gif_prebuild_once() -> int:
+    """Ein Prebuild-Durchlauf: fehlende GIFs der neuesten Events bauen.
+
+    Gibt die Anzahl neu gebauter GIFs zurück. Läuft sequentiell (ein
+    ffmpeg-Paar nach dem anderen), damit die CPU nicht überlastet wird.
+    """
+    s = _load_settings()
+    if not s.get("gif_prebuild", True):
+        return 0
+    try:
+        limit = max(1, min(50, int(s.get("gif_prebuild_count", 10))))
+    except (TypeError, ValueError):
+        limit = 10
+    built = 0
+    events_root = recorder.events_dir
+    if not events_root.is_dir():
+        return 0
+    for cam_dir in sorted(events_root.iterdir()):
+        if not cam_dir.is_dir():
+            continue
+        cam_id = cam_dir.name
+        if not manager.get_camera(cam_id):
+            continue
+        # Neueste Events zuerst (Name endet auf _<epoch> — sortiert chronologisch)
+        ev_dirs = sorted(
+            (d for d in cam_dir.iterdir() if d.is_dir()),
+            key=lambda d: d.name.rsplit("_", 1)[-1] if "_" in d.name else "0",
+            reverse=True,
+        )
+        for ev_dir in ev_dirs[:limit]:
+            gif_path = ev_dir / "preview.gif"
+            if gif_path.is_file() and gif_path.stat().st_size > 0:
+                continue  # schon gebaut
+            src = ev_dir / "event_full.mp4"
+            if not (src.is_file() and src.stat().st_size > 2048):
+                src = ev_dir / "post_buffer.mp4"
+            if not (src.is_file() and src.stat().st_size > 2048):
+                continue
+            ok = await _build_event_gif(src, gif_path)
+            if ok:
+                built += 1
+    return built
+
+
+async def _gif_prebuild_loop() -> None:
+    """Hintergrund-Schleife: alle 60s einen Prebuild-Durchlauf."""
+    # Starte 30s nach App-Start (damit MediaMTX/Recorder bereit sind)
+    await asyncio.sleep(30)
+    while True:
+        try:
+            n = await _gif_prebuild_once()
+            if n:
+                logger.info("GIF-Prebuild: %d neue GIFs gebaut", n)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — Loop darf nie sterben
+            logger.warning("GIF-Prebuild-Fehler: %s", exc)
+        await asyncio.sleep(60)
+
+
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     for entry in load_config():
@@ -599,8 +669,12 @@ async def lifespan(app: FastAPI):
             except Exception as exc:
                 logger.warning("Autostart %s fehlgeschlagen: %s", cam.id, exc)
     asyncio.create_task(_autostart())
+    # 24.12. (Mikes GO): GIF-Prebuild im Hintergrund — baut die GIFs der
+    # neuesten Events vor, damit die Timeline sie instant hat.
+    _gif_prebuild_task = asyncio.create_task(_gif_prebuild_loop())
 
     yield
+    _gif_prebuild_task.cancel()
     await manager.stop_all()
     await audio_mgr.stop_all()
     await motion.stop_all()
@@ -2207,7 +2281,6 @@ async def record_event_gif(cam_id: str, event_id: str):
     return FileResponse(gif_path, media_type="image/gif")
 
 
-
 @app.get("/api/record/events/{cam_id}/{event_id}/{file}")
 async def record_event_file(cam_id: str, event_id: str, file: str):
     # 22.12. (Code-Review): cam_id wird nur über Path(x).name für event_id/
@@ -3240,6 +3313,8 @@ DEFAULT_SETTINGS = {
     "language": "de",          # UI-Sprache (de/en)
     "model_path": "",          # leer = Default (models/yolo11n_opset21.onnx)
     "ki_input_size": 640,      # YOLO-Inferenz-Auflösung
+    "gif_prebuild": True,      # 24.12.: GIFs der neuesten Events im Hintergrund vorbauen
+    "gif_prebuild_count": 10,  # wie viele der neuesten Events pro Kamera prebuilden
 }
 
 
@@ -3318,6 +3393,15 @@ async def settings_set(payload: dict):
             sz = int(payload["ki_input_size"])
             if 160 <= sz <= 1280:
                 s["ki_input_size"] = sz
+        except (TypeError, ValueError):
+            pass
+    if "gif_prebuild" in payload:
+        s["gif_prebuild"] = bool(payload["gif_prebuild"])
+    if "gif_prebuild_count" in payload:
+        try:
+            n = int(payload["gif_prebuild_count"])
+            if 1 <= n <= 50:
+                s["gif_prebuild_count"] = n
         except (TypeError, ValueError):
             pass
     _save_settings(s)
