@@ -902,10 +902,13 @@ button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err)
      (overflow hidden via .panel-modal.open), NUR die Clip-Liste scrollt.
      Flex-Spalte: alle Kinder außer .tl-clips bleiben fixe Höhe, die
      Liste frisst den Restplatz (flex:1 + min-height:0) und scrollt
-     intern (overflow-y:auto + max-height als Obergrenze). */
+     intern (overflow-y:auto + max-height als Obergrenze).
+     display:flex MUSS stärker sein als .panel-modal.open{display:block}
+     → .timeline-panel.panel-modal.open (höhere Spezifizität). */
   display: flex;
   flex-direction: column;
-}  margin-top: 14px;
+}
+.timeline-panel.panel-modal.open { display: flex; }  margin-top: 14px;
   border-top: 1px solid var(--border);
   padding-top: 12px;
 }
