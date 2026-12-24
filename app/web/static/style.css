@@ -1007,6 +1007,11 @@ button.danger:hover:not(:disabled) { border-color: var(--err); color: var(--err)
   flex-direction: column;
   gap: 6px;
   margin-top: 12px;
+  /* 24.12. (Mikes Wunsch, wie beim Aufnahmen-Panel): scrollbare Liste —
+     feste max-Höhe, damit das Panel nicht unbegrenzt wächst. */
+  max-height: 300px;
+  overflow-y: auto;
+  padding-right: 4px;
 }
 
 .tl-clip {
