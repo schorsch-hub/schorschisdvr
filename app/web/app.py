@@ -2123,31 +2123,6 @@ async def record_events_all(limit: int = 30):
     return {"events": recorder.list_events(limit=limit)}
 
 
-@app.get("/api/record/events/{cam_id}/{event_id}/{file}")
-async def record_event_file(cam_id: str, event_id: str, file: str):
-    # 22.12. (Code-Review): cam_id wird nur über Path(x).name für event_id/
-    # file gesäubert — cam_id selbst landet ungeprüft in
-    # events_dir / cam_id / ... . Ein fremdes cam_id ("../../etc") würde
-    # nach außerhalb des Data-Roots zeigen. Konsistent zu allen anderen
-    # Endpunkten: erst prüfen, dass die Kamera existiert (get_camera),
-    # dann den Pfad bauen.
-    if not manager.get_camera(cam_id):
-        raise HTTPException(404, "Kamera nicht gefunden")
-    safe_event = Path(event_id).name
-    safe_file = Path(file).name
-    path = recorder.events_dir / cam_id / safe_event / safe_file
-    if not path.is_file():
-        raise HTTPException(404, "Event-Datei nicht gefunden")
-    suffix = path.suffix.lower()
-    media = (
-        "video/mp4" if suffix == ".mp4"
-        else "video/mp2t" if suffix == ".ts"
-        else "image/jpeg" if suffix in (".jpg", ".jpeg")
-        else "application/octet-stream"
-    )
-    return FileResponse(path, media_type=media)
-
-
 # ------------------------------------------------------------------ Event-GIFs
 # 24.12. (Mikes GO: "Event-GIFs wären in der timeline gut"): Animierter
 # Mini-Vorschauer (3–5 s, ~160px, ~8 fps) pro Timeline-Clip. Rendered via
@@ -2230,6 +2205,32 @@ async def record_event_gif(cam_id: str, event_id: str):
     if not ok or not gif_path.is_file():
         raise HTTPException(500, "GIF-Rendern fehlgeschlagen")
     return FileResponse(gif_path, media_type="image/gif")
+
+
+
+@app.get("/api/record/events/{cam_id}/{event_id}/{file}")
+async def record_event_file(cam_id: str, event_id: str, file: str):
+    # 22.12. (Code-Review): cam_id wird nur über Path(x).name für event_id/
+    # file gesäubert — cam_id selbst landet ungeprüft in
+    # events_dir / cam_id / ... . Ein fremdes cam_id ("../../etc") würde
+    # nach außerhalb des Data-Roots zeigen. Konsistent zu allen anderen
+    # Endpunkten: erst prüfen, dass die Kamera existiert (get_camera),
+    # dann den Pfad bauen.
+    if not manager.get_camera(cam_id):
+        raise HTTPException(404, "Kamera nicht gefunden")
+    safe_event = Path(event_id).name
+    safe_file = Path(file).name
+    path = recorder.events_dir / cam_id / safe_event / safe_file
+    if not path.is_file():
+        raise HTTPException(404, "Event-Datei nicht gefunden")
+    suffix = path.suffix.lower()
+    media = (
+        "video/mp4" if suffix == ".mp4"
+        else "video/mp2t" if suffix == ".ts"
+        else "image/jpeg" if suffix in (".jpg", ".jpeg")
+        else "application/octet-stream"
+    )
+    return FileResponse(path, media_type=media)
 
 
 # ------------------------------------------------------------------ Baustein 4
