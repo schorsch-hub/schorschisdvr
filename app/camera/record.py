@@ -199,10 +199,17 @@ class RecordingManager:
                            rtsp_args: Optional[List[str]] = None) -> dict:
         """Einmal-Standbild sofort (11.12., Mikes Auftrag).
 
-        Unabhängig vom Dauer-Snapshot: ein ffmpeg-Aufruf, ein JPEG,
-        gespeichert im Snapshot-Store (motion/<cam>/). Rückgabe:
-        {ok, name} oder {ok:false, error}.
+        Zuerst aus dem Ring-Buffer extrahieren (keine Kamera-Session
+        nötig, funktioniert auch ohne MediaMTX-Proxy).
+        Bei fehlendem/leeren Buffer: RTSP-Direktabfrage als Fallback.
+        Rückgabe: {ok, name} oder {ok:false, error}.
         """
+        # 1. Puffer-Versuch (keine eigene Kamera-Session)
+        res = await self.snapshot_from_buffer(cam_id)
+        if res.get("ok"):
+            res["source"] = "buffer"
+            return res
+        # 2. RTSP-Fallback
         transport = "tcp"
         if rtsp_args:
             for k, a in enumerate(rtsp_args):
@@ -250,45 +257,126 @@ class RecordingManager:
             except OSError:
                 pass
 
+    async def snapshot_from_buffer(self, cam_id: str) -> dict:
+        """Einzelnes Standbild aus dem Ring-Buffer extrahieren (24.12.).
+
+        Nutzt das neueste verfügbare TS-Segment im Rolling-Buffer
+        (<recordings>/buffer/<cam>/) statt eine eigene Kamera-Session
+        zu öffnen. Damit läuft der Snapshot auch ohne
+        MediaMTX-Proxy / ohne parallele RTSP-Session.
+
+        Rückgabe: {ok, name} oder {ok:false, error}.
+        """
+        buf_dir = self.cam_buffer_dir(cam_id)
+        segs = sorted(buf_dir.glob("seg_*.ts"), key=lambda p: p.stat().st_mtime)
+        if not segs:
+            return {"ok": False, "error": "Kein Buffer-Segment vorhanden"}
+        src = segs[-1]  # neustes Segment
+        out_dir = self.snap_dir(cam_id)
+        tmp = Path("/tmp") / f"snapnow_{cam_id}_{int(time.time()*1000)}.jpg"
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                FFMPEG, "-hide_banner", "-loglevel", "error",
+                "-i", str(src),
+                "-frames:v", "1", "-q:v", "4", str(tmp),
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE)
+            try:
+                _, err = await asyncio.wait_for(proc.communicate(), timeout=15)
+            except asyncio.TimeoutError:
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
+                return {"ok": False, "error": "Zeitüberschreitung (Buffer?)"}
+            if not tmp.exists() or tmp.stat().st_size < 100:
+                detail = (err or b"").decode(errors="replace").strip()[:200]
+                return {"ok": False,
+                        "error": "Kein Frame aus Buffer erhalten" +
+                                 (f" ({detail})" if detail else "")}
+            now = time.time()
+            name = (f"{cam_id}_"
+                    f"{time.strftime('%Y%m%d_%H%M%S', time.localtime(now))}"
+                    f"_snap_{int(now)}.jpg")
+            (out_dir / name).write_bytes(tmp.read_bytes())
+            self.snap_counts[cam_id] = self.snap_counts.get(cam_id, 0) + 1
+            self.snap_last[cam_id] = now
+            return {"ok": True, "name": name, "cam_id": cam_id,
+                    "time": time.strftime("%d.%m. %H:%M:%S",
+                                          time.localtime(now)),
+                    "source": "buffer"}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)[:200]}
+        finally:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+
     async def _snapshot_loop(self, cam_id: str, interval: float) -> None:
-        """MJPEG-Pipe lesen, JPEGs trennen, im Intervall ablegen."""
-        proc = self.snap_processes.get(cam_id)
-        if proc is None:
-            return
-        buf = b""
+        """Dauer-Snapshot: bevorzugt aus Ring-Buffer (keine eigene
+        Kamera-Session nötig). Wenn kein Buffer verfügbar, Fallback auf
+        MJPEG-Pipe (alte Logik, setzt laufenden ffmpeg-Prozess voraus)."""
         last_saved = 0.0
         try:
-            while proc.returncode is None:
-                chunk = await proc.stdout.read(8192)
-                if not chunk:
-                    break
-                buf += chunk
-                while True:
-                    start = buf.find(b"\xff\xd8")
-                    end = buf.find(b"\xff\xd9", start + 2) if start >= 0 else -1
-                    if start < 0 or end < 0:
-                        break
-                    frame = buf[start:end + 2]
-                    buf = buf[end + 2:]
-                    if len(frame) < 100:
-                        continue
-                    now = time.time()
-                    if now - last_saved < interval:
-                        continue
+            while True:
+                now = time.time()
+                if now - last_saved < interval:
+                    await asyncio.sleep(0.5)
+                    continue
+
+                # 1. Puffer-Versuch (keine eigene Kamera-Session)
+                res = await self.snapshot_from_buffer(cam_id)
+                if res.get("ok"):
                     last_saved = now
-                    name = (f"{cam_id}_"
-                            f"{time.strftime('%Y%m%d_%H%M%S', time.localtime(now))}"
-                            f"_snap_{int(now)}.jpg")
-                    try:
-                        (self.snap_dir(cam_id) / name).write_bytes(frame)
-                        self.snap_counts[cam_id] = \
-                            self.snap_counts.get(cam_id, 0) + 1
-                        self.snap_last[cam_id] = now
-                    except OSError as exc:
-                        logger.warning("Dauer-Snapshot %s: Schreiben "
-                                       "fehlgeschlagen: %s", name, exc)
-                if len(buf) > 2_000_000:
-                    buf = b""
+                    continue
+
+                # 2. Fallback: MJPEG-Pipe (nur wenn ffmpeg läuft)
+                proc = self.snap_processes.get(cam_id)
+                if proc is None:
+                    # Weder Buffer noch Pipe – warte auf Buffer
+                    await asyncio.sleep(1.0)
+                    continue
+
+                buf = b""
+                try:
+                    while proc.returncode is None:
+                        chunk = await proc.stdout.read(8192)
+                        if not chunk:
+                            break
+                        buf += chunk
+                        while True:
+                            start = buf.find(b"\xff\xd8")
+                            end = buf.find(b"\xff\xd9", start + 2) if start >= 0 else -1
+                            if start < 0 or end < 0:
+                                break
+                            frame = buf[start:end + 2]
+                            buf = buf[end + 2:]
+                            if len(frame) < 100:
+                                continue
+                            now = time.time()
+                            if now - last_saved < interval:
+                                continue
+                            last_saved = now
+                            name = (f"{cam_id}_"
+                                    f"{time.strftime('%Y%m%d_%H%M%S', time.localtime(now))}"
+                                    f"_snap_{int(now)}.jpg")
+                            try:
+                                (self.snap_dir(cam_id) / name).write_bytes(frame)
+                                self.snap_counts[cam_id] = \
+                                    self.snap_counts.get(cam_id, 0) + 1
+                                self.snap_last[cam_id] = now
+                            except OSError as exc:
+                                logger.warning("Dauer-Snapshot %s: Schreiben "
+                                               "fehlgeschlagen: %s", name, exc)
+                        if len(buf) > 2_000_000:
+                            buf = b""
+                    break  # Pipe-Ende → Schleife beenden (Buffer-Versuch läuft weiter)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.warning("Dauer-Snapshot-Loop %s: %s", cam_id, exc)
+                    await asyncio.sleep(1.0)
         except asyncio.CancelledError:
             pass
         except Exception as exc:
