@@ -1,6 +1,6 @@
 # ROADMAP — SchorschisDVR
 
-**Stand: 23. Dezember 2026** — Standalone-Release läuft produktiv auf zwei Boxen (Homelab + Garten-PC), Public-Repo sauber. i18n (DE/EN) komplett, resizebare Panels, Server-Stats, Settings-Panel.
+**Stand: 26. Dezember 2026** — Standalone-Release läuft produktiv auf zwei Boxen (Homelab + Garten-PC), Public-Repo sauber. i18n (DE/EN) komplett, resizebare Panels, Server-Stats, Settings-Panel, Event-GIFs mit Background-Prebuild, Dauer-Snapshot aus Ring-Buffer.
 
 > Für Einsteiger: erst [`README.md`](README.md) lesen. Diese Roadmap hält fest, **was läuft**, **was offen** ist und **wie es dazu kam**.
 
@@ -25,6 +25,24 @@
 | **UI** | **Badges pro Kamera** im Menü (🛡/📺/📡/⏺/🧠/📸), Panels als Modals, Versions-Badge mit Auto-Reload; **Mehrkamera-Raster**: Kachel-Klick = Stream an/aus, nur erreichbare Kameras (18.12., `3485976`); **WebSocket-Canvas-Rendering** (21.12., `1fc076b`), **sig-basiertes gridLoad** (kein Blinzeln, `bc64997`), **Live-State-Header** (hängen nicht fest, `a7471bb`) |
 | **Steuerung** | PTZ (inkl. GLY/NAV-Sonderfälle), ONVIF-Imaging, Audio-WebSocket |
 | **Public-Repo** | `schorsch-hub/schorschisdvr` — saubere Historie, keine echten Geräte-Daten |
+
+### ✅ Erledigt 26.12.: Dauer-Snapshot aus Ring-Buffer + Code-Optimierung
+
+Mikes Auftrag (26.12.): „können wir auch einen dauer-snapshot ohne mediamtx-proxy bewerkstelligen (z. B. frame ausm ring-buffer?)"
+
+- **Dauer-Snapshot aus Ring-Buffer** (`19ff799`): `snapshot_now` und der
+  Dauer-Snapshot-Loop ziehen Frames zuerst aus dem neuesten
+  TS-Segment im Rolling-Buffer (`<recordings>/buffer/<cam>/`) statt
+  einer eigenen RTSP-Session. Fallback auf RTSP-Direktabfrage bei
+  fehlendem Buffer. Vorteil: keine Kollision mit Live-View/Aufnahme
+  auf Ein-Session-Kameras (z. B. Garten-.252), funktioniert ohne
+  MediaMTX-Proxy. Nachteil: ~1 Segment (~2–5 s) Lag — für Dauer-
+  Snapshots vernachlässigbar.
+- **Code-Optimierung** (`664181c`): `_gif_prebuild_once` File-IO
+  (glob/stat/is_dir) in `asyncio.to_thread` ausgelagert (Event-Loop
+  blockiert nicht mehr bei vielen Events); `snapshot_from_buffer` +
+  `snapshot_now` schreiben direkt ins Zielverzeichnis (kein tmp +
+  read_bytes/write_bytes mehr). Beide Boxen deployed, Health ok.
 
 ### ✅ Erledigt 23.12.: i18n (DE/EN) komplett + resizebare Panels + Server-Stats + Settings-Panel + Bug-Fixes
 
