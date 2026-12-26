@@ -217,13 +217,17 @@ class RecordingManager:
                     transport = rtsp_args[k + 1]
                     break
         out_dir = self.snap_dir(cam_id)
-        tmp = Path("/tmp") / f"snapnow_{cam_id}_{int(time.time()*1000)}.jpg"
+        now = time.time()
+        name = (f"{cam_id}_"
+                f"{time.strftime('%Y%m%d_%H%M%S', time.localtime(now))}"
+                f"_snap_{int(now)}.jpg")
+        dest = out_dir / name
         try:
             proc = await asyncio.create_subprocess_exec(
                 FFMPEG, "-hide_banner", "-loglevel", "error",
                 "-rtsp_transport", transport, "-i", rtsp_url,
                 "-vf", f"scale={SNAPSHOT_WIDTH}:-2",
-                "-frames:v", "1", "-q:v", "4", str(tmp),
+                "-frames:v", "1", "-q:v", "4", str(dest),
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.PIPE)
             try:
@@ -234,28 +238,19 @@ class RecordingManager:
                 except ProcessLookupError:
                     pass
                 return {"ok": False, "error": "Zeitüberschreitung (Kamera?)"}
-            if not tmp.exists() or tmp.stat().st_size < 100:
+            if not dest.exists() or dest.stat().st_size < 100:
                 detail = (err or b"").decode(errors="replace").strip()[:200]
                 return {"ok": False,
                         "error": "Kein Frame erhalten" +
                                  (f" ({detail})" if detail else "")}
-            now = time.time()
-            name = (f"{cam_id}_"
-                    f"{time.strftime('%Y%m%d_%H%M%S', time.localtime(now))}"
-                    f"_snap_{int(now)}.jpg")
-            (out_dir / name).write_bytes(tmp.read_bytes())
             self.snap_counts[cam_id] = self.snap_counts.get(cam_id, 0) + 1
             self.snap_last[cam_id] = now
             return {"ok": True, "name": name, "cam_id": cam_id,
                     "time": time.strftime("%d.%m. %H:%M:%S",
-                                          time.localtime(now))}
+                                          time.localtime(now)),
+                    "source": "rtsp"}
         except Exception as exc:
             return {"ok": False, "error": str(exc)[:200]}
-        finally:
-            try:
-                tmp.unlink(missing_ok=True)
-            except OSError:
-                pass
 
     async def snapshot_from_buffer(self, cam_id: str) -> dict:
         """Einzelnes Standbild aus dem Ring-Buffer extrahieren (24.12.).
@@ -273,12 +268,16 @@ class RecordingManager:
             return {"ok": False, "error": "Kein Buffer-Segment vorhanden"}
         src = segs[-1]  # neustes Segment
         out_dir = self.snap_dir(cam_id)
-        tmp = Path("/tmp") / f"snapnow_{cam_id}_{int(time.time()*1000)}.jpg"
+        now = time.time()
+        name = (f"{cam_id}_"
+                f"{time.strftime('%Y%m%d_%H%M%S', time.localtime(now))}"
+                f"_snap_{int(now)}.jpg")
+        dest = out_dir / name
         try:
             proc = await asyncio.create_subprocess_exec(
                 FFMPEG, "-hide_banner", "-loglevel", "error",
                 "-i", str(src),
-                "-frames:v", "1", "-q:v", "4", str(tmp),
+                "-frames:v", "1", "-q:v", "4", str(dest),
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.PIPE)
             try:
@@ -289,16 +288,11 @@ class RecordingManager:
                 except ProcessLookupError:
                     pass
                 return {"ok": False, "error": "Zeitüberschreitung (Buffer?)"}
-            if not tmp.exists() or tmp.stat().st_size < 100:
+            if not dest.exists() or dest.stat().st_size < 100:
                 detail = (err or b"").decode(errors="replace").strip()[:200]
                 return {"ok": False,
                         "error": "Kein Frame aus Buffer erhalten" +
                                  (f" ({detail})" if detail else "")}
-            now = time.time()
-            name = (f"{cam_id}_"
-                    f"{time.strftime('%Y%m%d_%H%M%S', time.localtime(now))}"
-                    f"_snap_{int(now)}.jpg")
-            (out_dir / name).write_bytes(tmp.read_bytes())
             self.snap_counts[cam_id] = self.snap_counts.get(cam_id, 0) + 1
             self.snap_last[cam_id] = now
             return {"ok": True, "name": name, "cam_id": cam_id,
@@ -307,11 +301,6 @@ class RecordingManager:
                     "source": "buffer"}
         except Exception as exc:
             return {"ok": False, "error": str(exc)[:200]}
-        finally:
-            try:
-                tmp.unlink(missing_ok=True)
-            except OSError:
-                pass
 
     async def _snapshot_loop(self, cam_id: str, interval: float) -> None:
         """Dauer-Snapshot: bevorzugt aus Ring-Buffer (keine eigene

@@ -526,34 +526,42 @@ async def _gif_prebuild_once() -> int:
         limit = max(1, min(50, int(s.get("gif_prebuild_count", 10))))
     except (TypeError, ValueError):
         limit = 10
-    built = 0
-    events_root = recorder.events_dir
-    if not events_root.is_dir():
-        return 0
-    for cam_dir in sorted(events_root.iterdir()):
-        if not cam_dir.is_dir():
-            continue
-        cam_id = cam_dir.name
-        if not manager.get_camera(cam_id):
-            continue
-        # Neueste Events zuerst (Name endet auf _<epoch> — sortiert chronologisch)
-        ev_dirs = sorted(
-            (d for d in cam_dir.iterdir() if d.is_dir()),
-            key=lambda d: d.name.rsplit("_", 1)[-1] if "_" in d.name else "0",
-            reverse=True,
-        )
-        for ev_dir in ev_dirs[:limit]:
-            gif_path = ev_dir / "preview.gif"
-            if gif_path.is_file() and gif_path.stat().st_size > 0:
-                continue  # schon gebaut
-            src = ev_dir / "event_full.mp4"
-            if not (src.is_file() and src.stat().st_size > 2048):
-                src = ev_dir / "post_buffer.mp4"
-            if not (src.is_file() and src.stat().st_size > 2048):
+
+    def _collect_candidates() -> list[tuple[Path, Path]]:
+        """Sync-Sync: Kandidaten-Liste sammeln (ohne Event-Loop zu blockieren)."""
+        jobs = []
+        events_root = recorder.events_dir
+        if not events_root.is_dir():
+            return jobs
+        for cam_dir in sorted(events_root.iterdir()):
+            if not cam_dir.is_dir():
                 continue
-            ok = await _build_event_gif(src, gif_path)
-            if ok:
-                built += 1
+            cam_id = cam_dir.name
+            if not manager.get_camera(cam_id):
+                continue
+            ev_dirs = sorted(
+                (d for d in cam_dir.iterdir() if d.is_dir()),
+                key=lambda d: d.name.rsplit("_", 1)[-1] if "_" in d.name else "0",
+                reverse=True,
+            )
+            for ev_dir in ev_dirs[:limit]:
+                gif_path = ev_dir / "preview.gif"
+                if gif_path.is_file() and gif_path.stat().st_size > 0:
+                    continue  # schon gebaut
+                src = ev_dir / "event_full.mp4"
+                if not (src.is_file() and src.stat().st_size > 2048):
+                    src = ev_dir / "post_buffer.mp4"
+                if not (src.is_file() and src.stat().st_size > 2048):
+                    continue
+                jobs.append((src, gif_path))
+        return jobs
+
+    jobs = await asyncio.to_thread(_collect_candidates)
+    built = 0
+    for src, gif_path in jobs:
+        ok = await _build_event_gif(src, gif_path)
+        if ok:
+            built += 1
     return built
 
 
