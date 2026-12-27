@@ -34,7 +34,7 @@ _Alle Namen und Bilder hier sind neutralisierte Test-Fixtures._
 
 | Bereich | Details |
 |---|---|
-| **Kameras** | RTSP (TCP/UDP), ONVIF-Autodiscovery (Scan → Identifikation → Stream-URL), Token-basierte URIs mit Auto-Refresh, Credentials pro Kamera (Datei, `chmod 600`) |
+| **Kameras** | RTSP (TCP/UDP), ONVIF-Autodiscovery (Scan → Identifikation → Stream-URL), Token-basierte URIs mit Auto-Refresh, Credentials pro Kamera (Datei, `chmod 600`, `cred_file` als absoluter Pfad — sonst baut die App keine Creds in die RTSP-URLs ein) |
 | **Streaming** | **MediaMTX-Zentral-Proxy**: eine RTSP-Session pro Kamera, alle Consumer (Live-View, KI, Motion, Aufnahme, Ton) lesen lokal davon — pro Kamera abschaltbar. MJPEG-Relay (Ansicht) + Echtzeit-Ton per WebSocket, Idle-Freigabe: unbeobachtete Streams geben die Kamera automatisch frei |
 | **Motion** | Bildvergleich pro Kamera, Konfiguration (Schwelle, Bereiche), Snapshot-Events |
 | **KI (YOLO)** | 80 COCO-Klassen (Person, Auto, Hund …), Live-Overlay auf dem Kamerabild, konfigurierbare Confidence/Cooldown/FPS/Auslöser-Klassen **pro Kamera** (persistiert in config.json, überlebt Neustart), Alarm-Aufnahmen (Pre/Post-Buffer), parallele Slots mit CPU-Budget |

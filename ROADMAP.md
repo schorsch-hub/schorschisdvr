@@ -1,6 +1,6 @@
 # ROADMAP — SchorschisDVR
 
-**Stand: 26. Dezember 2026** — Standalone-Release läuft produktiv auf zwei Boxen (Homelab + Garten-PC), Public-Repo sauber. i18n (DE/EN) komplett, resizebare Panels, Server-Stats, Settings-Panel, Event-GIFs mit Background-Prebuild, Dauer-Snapshot aus Ring-Buffer.
+**Stand: 27. Dezember 2026** — Standalone-Release läuft produktiv auf zwei Boxen (Homelab + Garten-PC), Public-Repo sauber. i18n (DE/EN) komplett, resizebare Panels, Server-Stats, Settings-Panel, Event-GIFs mit Background-Prebuild, Dauer-Snapshot aus Ring-Buffer, Firmware-Analyse .252 (V5.04 → V5.07 verfügbar).
 
 > Für Einsteiger: erst [`README.md`](README.md) lesen. Diese Roadmap hält fest, **was läuft**, **was offen** ist und **wie es dazu kam**.
 
@@ -25,6 +25,30 @@
 | **UI** | **Badges pro Kamera** im Menü (🛡/📺/📡/⏺/🧠/📸), Panels als Modals, Versions-Badge mit Auto-Reload; **Mehrkamera-Raster**: Kachel-Klick = Stream an/aus, nur erreichbare Kameras (18.12., `3485976`); **WebSocket-Canvas-Rendering** (21.12., `1fc076b`), **sig-basiertes gridLoad** (kein Blinzeln, `bc64997`), **Live-State-Header** (hängen nicht fest, `a7471bb`) |
 | **Steuerung** | PTZ (inkl. GLY/NAV-Sonderfälle), ONVIF-Imaging, Audio-WebSocket |
 | **Public-Repo** | `schorsch-hub/schorschisdvr` — saubere Historie, keine echten Geräte-Daten |
+
+### ✅ Erledigt 27.12.: Firmware-Analyse .252 + Creds-Fix (Proxy/Rolling-Buffer wieder live)
+
+- **Firmware-Analyse (XM535_X6E-WEQ_8M, V5.07.X02.20250906):** ZIP mit
+  6 separaten u-boot-Images (Linux 3.10.103+, ARM; mtdparts boot/kernel/
+  romfs/user/custom/mtd; `verify=n` → keine Signaturprüfung; TFTP-Flash-
+  Befehle in u-boot.env). user-x = squashfs mit Sofia-ARM-ELF + Web-Viewer
+  + Squirrel-Skripte (PTZ/RS485). ONVIF komplett. AgentZero/ARTEX-Sparring:
+  FW-Update per Web-Admin möglich (nur Original-FW für Hardware-Revision,
+  vorher mtd-Backup), Umbau nur für erfahrene Reverse-Engineer (Brick-Gefahr).
+- **Live-ONVIF-Check:** .252 läuft auf **V5.04.R02 (21.06.2021)** — die
+  V5.07-Datei (06.09.2025) ist die neueste bekannte. `identify()` mit den
+  neuen Creds (Tecci123) liefert GetDeviceInformation + GetStreamUri
+  (admin/tlJwpbo6-Token-URL). Beide Streams sind 2304×2592 HEVC (kein
+  echter Substream) — erklärt die CPU-Last.
+- **Creds-Fix (Proxy/Rolling-Buffer):** Nach Creds-Wechsel stand die
+  Config-URL noch auf `admin:@` (leeres Passwort) und `cred_file` war
+  `None` → `rtsp_url_with_creds` gab die URL unverändert zurück →
+  Proxy `ready: false`, Rolling-Buffer `ok: false`. Fix: `admin:@` aus
+  allen 4 URLs entfernt + `cred_file` auf absoluten Pfad
+  `/data/creds/onvif_192_168_100_252.env` gesetzt → Proxy `ready: true`,
+  Rolling-Buffer läuft. **Lektion:** `cred_file` muss absoluter Pfad sein
+  (`creds_store.save` gibt `str(path)` zurück); nach Creds-Wechsel muss
+  die Config-URL frei von Userinfo sein, sonst greift der Creds-Einbau nicht.
 
 ### ✅ Erledigt 26.12.: Dauer-Snapshot aus Ring-Buffer + Code-Optimierung
 
