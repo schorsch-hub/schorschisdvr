@@ -98,35 +98,44 @@ class NpuDetector:
 
     def _postprocess_yolov8(self, outs: list, r: float, pad, w0: int, h0: int,
                             classes=None) -> list:
-        """YOLOv8-Output (9 Tensoren) → Detection-Liste (Dicts)."""
+        """YOLOv8-Output (9 Tensoren) → Detection-Liste (Dicts).
+
+        DFL-Decode: box-Tensor (1, 64, S, S) = 4 Kanten × 16 Bins
+        (logits). Distanz = Softmax über die 16 Bins × Bin-Indizes
+        (erwartete Distanz in Zellen, dann × Stride).
+        """
         strides = [8, 16, 32]
+        bins = np.arange(16, dtype=np.float32)
         all_boxes, all_confs, all_ids = [], [], []
         for si, stride in enumerate(strides):
             box_t = outs[si * 3]      # (1, 64, S, S)
             cls_t = outs[si * 3 + 1]  # (1, 80, S, S)
             obj_t = outs[si * 3 + 2]  # (1, 1, S, S)
             S = box_t.shape[2]
-            box = box_t[0].transpose(1, 2, 0).reshape(S, S, 16, 4)
-            cls = cls_t[0].transpose(1, 2, 0)
-            obj = obj_t[0, 0]
+            # 64 Kanäle → 4 Kanten × 16 Bins, Layout (S, S, 4, 16)
+            box = box_t[0].transpose(1, 2, 0).reshape(S, S, 4, 16)
+            # Softmax über die 16 Bins → erwartete Distanz
+            e = np.exp(box - box.max(axis=-1, keepdims=True))
+            prob = e / e.sum(axis=-1, keepdims=True)
+            dist = (prob * bins).sum(axis=-1)  # (S, S, 4): l, t, r, b
+            cls = cls_t[0].transpose(1, 2, 0)  # (S, S, 80)
+            obj = obj_t[0, 0]  # (S, S)
             gx, gy = np.meshgrid(np.arange(S), np.arange(S))
-            for a in range(16):
-                lt = box[:, :, a, :2]
-                rb = box[:, :, a, 2:]
-                x1 = (gx - lt[:, :, 0]) * stride
-                y1 = (gy - lt[:, :, 1]) * stride
-                x2 = (gx + rb[:, :, 0]) * stride
-                y2 = (gy + rb[:, :, 1]) * stride
-                confs = cls.max(axis=2) * obj
-                ids = cls.argmax(axis=2)
-                mask = confs >= self.conf_threshold
-                if not np.any(mask):
-                    continue
-                ys, xs = np.where(mask)
-                for y, x in zip(ys, xs):
-                    all_boxes.append([x1[y, x], y1[y, x], x2[y, x], y2[y, x]])
-                    all_confs.append(float(confs[y, x]))
-                    all_ids.append(int(ids[y, x]))
+            # Zellenzentrum (gx+0.5, gy+0.5) minus/plus Distanz × Stride
+            x1 = ((gx + 0.5) - dist[:, :, 0]) * stride
+            y1 = ((gy + 0.5) - dist[:, :, 1]) * stride
+            x2 = ((gx + 0.5) + dist[:, :, 2]) * stride
+            y2 = ((gy + 0.5) + dist[:, :, 3]) * stride
+            confs = cls.max(axis=2) * obj
+            ids = cls.argmax(axis=2)
+            mask = confs >= self.conf_threshold
+            if not np.any(mask):
+                continue
+            ys, xs = np.where(mask)
+            for y, x in zip(ys, xs):
+                all_boxes.append([x1[y, x], y1[y, x], x2[y, x], y2[y, x]])
+                all_confs.append(float(confs[y, x]))
+                all_ids.append(int(ids[y, x]))
         if not all_boxes:
             return []
         boxes = np.array(all_boxes, dtype=np.float32)
