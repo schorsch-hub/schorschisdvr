@@ -9,6 +9,7 @@ import ipaddress
 import json
 import logging
 import os
+import socket
 import re
 import time
 from dataclasses import asdict
@@ -3735,10 +3736,32 @@ async def config_import(request: Request):
 
 @app.get("/api/ki/status")
 async def ki_status():
+    # Backend-Auswahl (31.12., Rock 3C-NPU): Im NPU-Modus zählt das
+    # .rknn-Modell (im Sidecar auf dem Host), nicht die ONNX-Datei.
+    # Das Badge soll "bereit" zeigen, wenn der Sidecar erreichbar ist.
+    if os.environ.get("DVR_KI_BACKEND", "").lower() == "npu":
+        host = os.environ.get("NPU_SIDECAR_HOST", "127.0.0.1")
+        port = int(os.environ.get("NPU_SIDECAR_PORT", "8181"))
+        try:
+            sock = socket.create_connection((host, port), timeout=2.0)
+            sock.close()
+            sidecar_ok = True
+        except OSError:
+            sidecar_ok = False
+        return {
+            "model": "yolov8n (RKNN, NPU-Sidecar)",
+            "model_available": sidecar_ok,
+            "backend": "npu",
+            "sidecar": f"{host}:{port}",
+            "classes": len(COCO_CLASSES),
+            "running_cameras": [c for c in yolo_mgr.tasks if yolo_mgr.is_running(c)],
+            "capacity": yolo_mgr.capacity(),
+        }
     has_model = (BASE_DIR.parent / "models" / "yolo11n_opset21.onnx").exists()
     return {
         "model": "yolo11n (opset 21, onnxruntime CPU)",
         "model_available": has_model,
+        "backend": "onnx",
         "classes": len(COCO_CLASSES),
         "running_cameras": [c for c in yolo_mgr.tasks if yolo_mgr.is_running(c)],
         # Multi-KI-Kapazität (8.11.): Limit, Belegung, Threadverteilung.
