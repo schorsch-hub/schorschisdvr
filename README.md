@@ -73,7 +73,7 @@ WebRTC/USB/RTMP/JPEG-Quelle ──→ go2rtc-Adapter ──→ rtsp://…:8556/<
 
 - **Backend:** Python 3.12, FastAPI + Uvicorn, async
 - **Frontend:** einzelne HTML-SPA (Jinja2-Template) + Vanilla JS
-- **KI:** YOLO-ONNX-Modell (COCO 80), CPU-optimiert (ONNX Runtime), Framerate-Limitierung per ffmpeg-`fps`-Filter
+- **KI:** YOLO-ONNX-Modell (COCO 80), CPU-optimiert (ONNX Runtime), Framerate-Limitierung per ffmpeg-`fps`-Filter. **NPU-Backend (31.12.):** auf RK3566-Boards (Radxa Rock 3C) läuft YOLOv8n (RKNN, INT8) über einen Host-Sidecar (`tools/npu_sidecar.py`, Python 3.11, systemd-Service `npu-sidecar`) — die App schickt Frames per TCP-Socket, Inferenz ~169 ms ohne CPU-Last. Aktivierung: `DVR_KI_BACKEND=npu` (+ optional `NPU_SIDECAR_HOST/PORT`, Default `127.0.0.1:8181`).
 - **Container:** `python:3.12-slim` + ffmpeg; Code im Image, **Daten als Bind-Mounts** (überleben Rebuilds/Recreates)
 - **go2rtc (seit 19.12.):** schlafender **Quell-Adapter** für Kamera-Protokolle, die der MediaMTX-Stack nicht kann (WebRTC/WHEP, USB/V4L2, HTTP-JPEG, RTMP, Datei, private Protokolle — Details `docs/kamera-protokolle-analyse.md`). Eigener Prozess im Container (Ports 8556 RTSP-Output, 1984 API loopback), liest Quellen aus `app/go2rtc.yml`, stellt sie als RTSP bereit. **Kein Ersatz für MediaMTX** — die 6 produktiven Kameras liefern alle RTSP/ONVIF.
 - **WebSocket-MJPEG (seit 21.12.):** `/ws/mjpeg/<cam_id>` — MJPEG-Stream über WebSocket statt multipart/x-mixed-replace. Umgeht das ~6er-Verbindungslimit von HTTP/1.1 in Chromium (WS zählen NICHT gegen dieses Limit) — therefore skaliert das Mehrkamera-Raster auf beliebig viele Kacheln ohne Quemen. Gleiche Fan-out-Queue-Logik + Idle-/Stall-Guard wie der REST-Endpoint. Der MJPEG-REST-Endpoint bleibt für Nicht-WS-Clients + API-Kompatibilität.
@@ -92,6 +92,8 @@ Alle optional, Defaults sind für normale Kameras richtig:
 | `DVR_PROXY_RELAY_CAMS` | Kameras (kommagetrennt), deren Quelle ein ffmpeg-Relay übernimmt, weil MediaMTX deren SDP ablehnt (z. B. `macrovideo59`). Das Relay kopiert nur das Video (kein Re-Encode) in `relay_cam_<id>`. |
 | `DVR_GO2RTC_API_PORT` | go2rtc-API-Port (Default `1984`, loopback). Nur relevant, wenn eine go2rtc-Quelle konfiguriert wird. |
 | `DVR_GO2RTC_RTSP_PORT` | go2rtc-RTSP-Output-Port (Default `8556`). Bewusst ≠ MediaMTX (8554), damit beide Koexistieren. |
+| `DVR_KI_BACKEND` | KI-Backend: `onnx` (Default, CPU via ONNX Runtime) oder `npu` (RK3566/Rock 3C via NPU-Sidecar, 31.12.). Bei `npu` wird das `.rknn`-Modell im Sidecar geladen, das Container-Modell-Verzeichnis bleibt leer. |
+| `NPU_SIDECAR_HOST` / `NPU_SIDECAR_PORT` | Adresse des NPU-Sidecars (Defaults `127.0.0.1` / `8181`). Der Sidecar läuft als Host-Prozess (nicht im Container), weil die rknnlite-C-Extensions für Python 3.11 kompiliert sind. |
 
 Beide pro-Kamera-Variablen stehen in `standalone/.env` und werden über
 `docker-compose.yml` in den Container gereicht.

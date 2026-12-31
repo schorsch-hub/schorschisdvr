@@ -1,8 +1,34 @@
 # SchorschisDVR — Release-Notes
 
-**Stand:** 24. Dezember 2026
-**Status:** Produktiv im Einsatz (Homelab + Garten-PC, Docker, Host-Netz)
+**Stand:** 31. Dezember 2026
+**Status:** Produktiv im Einsatz (Homelab + Garten-PC + Radxa Rock 3C, Docker, Host-Netz)
 **Ursprung:** Funktionaler Nachbau von [AgentDVR](https://github.com/ispysoftware/agentdvr) mit eigener Vertiefung
+
+---
+
+## Version 1.6 (31.12.2026) — NPU-Backend (RK3566/Rock 3C) + Ring-Buffer-Snapshot
+
+### Neu (`64594ea`/`e8d7a60`/`b9405f4`/`dfc20b5`/`1383925`/`8021839`/`4a8aa74`/`9069ce3`/`2ede294`/`c68f433`)
+
+| Bereich | Was dazukam |
+|---|---|
+| **NPU-Backend** | YOLOv8n (RKNN, INT8) läuft auf der RK3566-Hardware-NPU des Radxa Rock 3C — ~169 ms/Inferenz, 0.9 Inferenzen/s live, ohne CPU-Last. Backend-Auswahl per `DVR_KI_BACKEND=npu` (Default bleibt ONNX-CPU). (`64594ea`/`9069ce3`) |
+| **NPU-Sidecar** | Inferenz als Host-Prozess (`tools/npu_sidecar.py`, Python 3.11, systemd-Service `npu-sidecar`): die rknnlite-C-Extensions sind für 3.11 kompiliert, das Docker-Image nutzt 3.12 → die App schickt JPEG-Frames per TCP-Socket (Längen-präfixiert) und erhält Detections als JSON. Fallback auf ONNX bei Sidecar-Fehler. (`1383925`) |
+| **DFL-Postprocessing** | Box-Tensor = 4 Kanten × 16 Bins (Logits) → Softmax × Bin-Indizes = erwartete Distanz. Vorher 333 spuriose Detections (negative Boxen), danach saubere Boxes. (`8021839`) |
+| **Model-Badge** | Der KI-Status-Endpoint prüft im NPU-Modus die Sidecar-Erreichbarkeit statt der `.onnx`-Datei — das Badge zeigt auf der Rock 3C korrekt „bereit“ (`model_available: true`, `backend: npu`). (`4a8aa74`/`2ede294`) |
+| **Dockerfile** | Radxa-Repo (`bookworm`) für `python3-rknnlite2` + `rknpu2-rk356x` (fault-tolerant, x86-Build läuft trotzdem); venv mit `--system-site-packages`. (`e8d7a60`/`b9405f4`/`dfc20b5`) |
+| **Compose-Env** | `DVR_KI_BACKEND` + `NPU_SIDECAR_HOST/PORT` durchgereicht in den Container (vorher lief das Backend-Fallback-Loch ein: leerer Env → ONNX-Pfad). (`9069ce3`) |
+| **Ring-Buffer-Snapshot** | Dauer-Snapshot holt den Frame aus dem neuesten `seg_*.ts` im Ring-Buffer (`snapshot_from_buffer()`) statt eine eigene Kamera-Session zu öffnen — läuft auch ohne MediaMTX-Proxy und kollidiert nicht mit Ein-Session-Kameras (Garten-.252). RTSP/MJPEG-Fallback bei fehlendem Buffer. (`19ff799`) |
+| **Code-Optimierung** | Event-Loop-Schutz + tmp-IO entfernt (weniger Datei-Schmutz, sauberere Events). (`664181c`) |
+
+### Stolpersteine (für künftige Pflege)
+
+- **RK3566 hat kein `/dev/rknpu*`** — die NPU wird über `rknn_server`/`librknnrt`
+  (devfreq `fde40000.npu`, 600–1000 MHz) angesprochen. Kein Device-Node nötig.
+- **`core_mask` nur für RK3588/3576** — ohne `core_mask` initialisieren.
+- **systemd `Restart=on-failure` startet nicht nach `pkill`/SIGTERM** —
+  nach Sidecar-Kills immer `systemctl restart npu-sidecar`.
+- **Radxa-Repo heißt `bookworm`**, nicht `rk3566-bookworm` (404 sonst).
 
 ---
 
