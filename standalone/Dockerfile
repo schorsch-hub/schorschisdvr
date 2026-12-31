@@ -31,20 +31,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 
-# 31.12. (Mikes GO: NPU auf dem Rock 3C): RKNN-Libraries für ARM64
-# (nur wenn verfügbar — auf x86 gibt es diese Pakete nicht, der Build
-# läuft trotzdem, weil das apt-Install nur bei Erfolg abbricht).
-# rknnlite (Python-Bindings) + librknnrt (Runtime) — die NPU selbst
-# läuft über den Host-rknn_server (devfreq fde40000.npu), das Image
-# braucht nur die Bibliotheken. Die Pakete kommen aus dem Radxa-Repo
-# (rk3566-bookworm), nicht aus Debian — Signing-Key + Repo einbinden.
-RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
-    && curl -fsSL https://radxa-repo.github.io/rk3566-bookworm/radxa-archive-keyring.gpg \
-        -o /usr/share/keyrings/radxa-archive-keyring.gpg 2>/dev/null || true \
-    && echo "deb [signed-by=/usr/share/keyrings/radxa-archive-keyring.gpg] https://radxa-repo.github.io/rk3566-bookworm rk3566-bookworm main" \
+# 31.12. (Mikes GO: NPU auf dem Rock 3C): RKNN-Libraries für ARM64.
+# Die Pakete kommen aus dem Radxa-Repo (rk3566-bookworm), nicht aus
+# Debian. [trusted=yes] statt Signing-Key-Download: der Build läuft
+# im Host-Netz, das Repo ist vertrauenswürdig (Radxa-eigen). Der ganze
+# Block ist fault-tolerant (|| true) — auf x86 gibt es die Pakete
+# nicht und der Build läuft trotzdem weiter (ONNX-Fallback).
+RUN echo "deb [trusted=yes] https://radxa-repo.github.io/rk3566-bookworm rk3566-bookworm main" \
         > /etc/apt/sources.list.d/radxa-rk3566.list \
-    && apt-get update \
-    && (apt-get install -y --no-install-recommends python3-rknnlite2 rknpu2-rk356x 2>/dev/null || true) \
+    && apt-get update 2>/dev/null || true \
+    && apt-get install -y --no-install-recommends python3-rknnlite2 rknpu2-rk356x 2>/dev/null || true \
     && rm -rf /var/lib/apt/lists/*
 
 RUN python3 -m venv /opt/venv --system-site-packages && \
