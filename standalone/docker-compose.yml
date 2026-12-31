@@ -65,6 +65,11 @@ services:
       # AnyPort (12.12.): Kameras, deren Server die RTP-Ports nicht im SDP
       # nennt (Garten-.252). MediaMTX handelt sie dann selbst aus.
       DVR_PROXY_ANYPORT_CAMS: "${DVR_PROXY_ANYPORT_CAMS:-}"
+      # Transcode (31.12.): Kameras, deren HEVC-Stream über Relay+MediaMTX
+      # zu H264 gewandelt wird (XM535/.252: Decode-Fehler → Bildmüll).
+      # MediaMTX kann nicht transkodieren — das Relay-ffmpeg übernimmt.
+      # Format: "kamera_id[/preset]" (kommagetrennt, preset = x264-Preset).
+      DVR_PROXY_TRANSCODE_CAMS: "${DVR_PROXY_TRANSCODE_CAMS:-}"
       KI_MAX_CONCURRENT: "${DVR_KI_MAX_CONCURRENT:-2}"
       # 31.12. (Mikes GO: NPU auf dem Rock 3C): KI-Backend-Auswahl.
       # "npu" = NPU-Sidecar (Python 3.11 auf dem Host, tools/npu_sidecar.py),

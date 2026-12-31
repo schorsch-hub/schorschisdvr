@@ -311,10 +311,40 @@ RELAY_CAMS = {x.strip()
               for x in os.environ.get("DVR_PROXY_RELAY_CAMS", "").split(",")
               if x.strip()}
 
+# Transcode-Kameras (31.12.): ffmpeg-Relay mit H265→H264-Wandlung statt
+# Stream-Copy. Für Kameras, deren HEVC-Stream über MediaMTX Decode-Fehler
+# macht bzw. consumers mit HEVC-Problemen laufen (XM535/.252: "2 decode
+# errors"/Min + verlorene Referenzframes → Bildmüll). MediaMTX selbst kann
+# nicht transkodieren — das Relay übernimmt. Format:
+#   DVR_PROXY_TRANSCODE_CAMS = "cam_id[/H264-ID[:preset]]" (kommagetrennt)
+#   z. B. "onvif_192_168_100_252/veryfast" — Pfad-ID weglassbar.
+TRANSCODE_CAMS: dict = {}
+for _entry in os.environ.get("DVR_PROXY_TRANSCODE_CAMS", "").split(","):
+    _entry = _entry.strip()
+    if not _entry:
+        continue
+    _parts = _entry.split("/")
+    _cid = _parts[0].strip()
+    if not _cid:
+        continue
+    _preset = "veryfast"
+    if len(_parts) > 1 and _parts[1].strip():
+        # "H264" als ersten Teil tolerieren (Menschen schreiben das oft)
+        _preset = _parts[1].strip() if _parts[1].strip().upper() != "H264" \
+            else (_parts[2].strip() if len(_parts) > 2 and _parts[2].strip() else "veryfast")
+    TRANSCODE_CAMS[_cid] = _preset
+
+
+def needs_transcode(cam_id: str) -> bool:
+    """Soll die Quelle transkodiert (H265→H264) werden? (31.12.)"""
+    return proxy_enabled() and str(cam_id) in TRANSCODE_CAMS
+
 
 def needs_relay(cam_id: str) -> bool:
-    """Muss die Quelle über ffmpeg umgeleitet werden? (SDP-Rettung)"""
-    return proxy_enabled() and str(cam_id) in RELAY_CAMS
+    """Muss die Quelle über ffmpeg umgeleitet werden? (SDP-Rettung
+    oder Transcode — beides läuft über dasselbe Relay-ffmpeg.)"""
+    return proxy_enabled() and (str(cam_id) in RELAY_CAMS
+                                or str(cam_id) in TRANSCODE_CAMS)
 
 
 def internal_relay_url(cam_id: str) -> str:
@@ -532,12 +562,24 @@ _FFMPEG = os.environ.get("FFMPEG_BIN", "ffmpeg")
 def _relay_cmd(cam) -> list:
     transport = transport_for(cam.id)
     args = [] if transport == "automatic" else ["-rtsp_transport", transport]
+    # Transcode (31.12.): H265→H264 via libx264 statt Stream-Copy.
+    # Für HEVC-Quellen, deren Stream über MediaMTX/consumers problems macht.
+    # preset veryfast + baseline-tauglich, CRF 26 ≈ visuell verlustfrei bei
+    # deutlich niedrigerer Last als copy+Re-Encode in jedem Consumer.
+    if needs_transcode(cam.id):
+        preset = TRANSCODE_CAMS.get(str(cam.id), "veryfast")
+        vcodec = ["-c:v", "libx264", "-preset", preset,
+                  "-crf", "26", "-g", "50", "-pix_fmt", "yuv420p"]
+    else:
+        # Nur der video-Track, kopiert (kein Re-Encode), saubere Zeitbasis.
+        vcodec = ["-map", "0:v:0", "-c:v", "copy"]
     return [
         _FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin",
         "-err_detect", "ignore_err", "-fflags", "+genpts+discardcorrupt+igndts",
         *args, "-i", _source_for(cam),
-        # Nur der video-Track, kopiert (kein Re-Encode), saubere Zeitbasis.
-        "-map", "0:v:0", "-c:v", "copy", "-an",
+        *(["-map", "0:v:0"] if needs_transcode(cam.id) else []),
+        *vcodec,
+        "-an",
         "-f", "rtsp", "-rtsp_transport", "tcp",
         internal_relay_url(cam.id),
     ]
@@ -596,8 +638,10 @@ def start_relay(cam) -> None:
         _relay_backoff_until[cam.id] = time.time() + RELAY_BACKOFF_S
         return
     _relays[cam.id] = proc
-    logger.info("Relay gestartet: %s (Video-copy → %s)",
-                cam.id, internal_relay_url(cam.id))
+    mode = (f"Transcode H264/{TRANSCODE_CAMS.get(str(cam.id), 'veryfast')}"
+            if needs_transcode(cam.id) else "Video-copy")
+    logger.info("Relay gestartet: %s (%s → %s)",
+                cam.id, mode, internal_relay_url(cam.id))
 
 
 def stop_relay(cam_id: str) -> None:
