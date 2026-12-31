@@ -27,6 +27,12 @@ try:
 except ImportError:
     HAS_ORT = False
 
+try:
+    from rknnlite.api.rknn_lite import RKNNLite
+    HAS_RKNN = True
+except ImportError:
+    HAS_RKNN = False
+
 logger = logging.getLogger("yolo")
 
 # COCO-Klassen (YOLO11 trainiert auf COCO)
@@ -193,6 +199,166 @@ class YoloDetector:
         out[:, 2] = np.clip(out[:, 2], 1, w0 - out[:, 0])
         out[:, 3] = np.clip(out[:, 3], 1, h0 - out[:, 1])
         return out
+
+
+class YoloNpuDetector:
+    """RK3566-NPU-Detector (RKNNLite, INT8-quantisiert).
+
+    31.12. (Mikes GO: NPU auf dem Rock 3C nutzen): Dieselbe detect()-
+    Schnittstelle wie YoloDetector, aber Inferenz auf der Rockchip-NPU
+    statt CPU. Modell muss im RKNN-Format vorliegen (.rknn, z. B.
+    yolov8n.rknn aus dem rknn_model_zoo). Input: NHWC uint8 (quantisiert),
+    Output: 9 Tensoren (3 Skalen × box/cls/obj) — eigenes Postprocessing
+    (YOLOv8-Style, nicht die ONNX-84-Kanal-Form).
+
+    Thread-Sicherheit: RKNNLite ist nicht thread-safe → ein Detector
+    pro Kamera, Inference über einen eigenen Lock serialisiert.
+    """
+
+    def __init__(
+        self,
+        model_path: str,
+        input_size: int = 640,
+        conf_threshold: float = 0.4,
+        nms_threshold: float = 0.45,
+    ):
+        if not HAS_RKNN:
+            raise RuntimeError("rknnlite nicht installiert")
+        self.model_path = model_path
+        self.input_size = input_size
+        self.conf_threshold = conf_threshold
+        self.nms_threshold = nms_threshold
+        self._lock = threading.Lock()
+        self._rknn = RKNNLite()
+        ret = self._rknn.load_rknn(model_path)
+        if ret != 0:
+            raise RuntimeError(f"RKNN-Modell laden fehlgeschlagen: {ret}")
+        # RK3566 hat nur einen NPU-Core — core_mask ist nur für
+        # RK3588/RK3576; ohne ihn initialisieren.
+        ret = self._rknn.init_runtime()
+        if ret != 0:
+            raise RuntimeError(f"RKNN-Runtime init fehlgeschlagen: {ret}")
+        logger.info("YOLO-NPU bereit: %s (input %d)", model_path, input_size)
+
+    def release(self):
+        try:
+            self._rknn.release()
+        except Exception:
+            pass
+
+    def detect(self, frame_bgr: np.ndarray,
+               classes: Optional[set] = None) -> Tuple[List[Detection], float]:
+        """Objekterkennung auf einem Frame (NPU). (Detections, Inferenz-ms)."""
+        if frame_bgr is None or frame_bgr.size == 0:
+            return [], 0.0
+        t0 = time.time()
+        h0, w0 = frame_bgr.shape[:2]
+        blob, ratio, pad = self._preprocess(frame_bgr)
+        with self._lock:
+            outs = self._rknn.inference(inputs=[blob])
+        ms = (time.time() - t0) * 1000
+        if not outs:
+            return [], ms
+        # YOLOv8-Postprocessing: 3 Skalen (80, 40, 20) × (box, cls, obj)
+        results = self._postprocess_yolov8(outs, ratio, pad, w0, h0, classes)
+        return results, ms
+
+    def _preprocess(self, img: np.ndarray) -> Tuple[np.ndarray, float, Tuple[float, float]]:
+        """BGR → RGB, Letterbox, NHWC uint8 (quantisiert für NPU)."""
+        h0, w0 = img.shape[:2]
+        r = self.input_size / max(h0, w0)
+        nw, nh = int(round(w0 * r)), int(round(h0 * r))
+        resized = cv2.resize(img, (nw, nh), interpolation=cv2.INTER_LINEAR)
+        pad_w = (self.input_size - nw) / 2
+        pad_h = (self.input_size - nh) / 2
+        top, bottom = int(round(pad_h - 0.1)), int(round(pad_h + 0.1))
+        left, right = int(round(pad_w - 0.1)), int(round(pad_w + 0.1))
+        padded = cv2.copyMakeBorder(
+            resized, top, bottom, left, right,
+            cv2.BORDER_CONSTANT, value=(114, 114, 114))
+        rgb = cv2.cvtColor(padded, cv2.COLOR_BGR2RGB)
+        blob = np.expand_dims(rgb, axis=0)  # NHWC: 1x640x640x3, uint8
+        return np.ascontiguousarray(blob), r, (pad_w, pad_h)
+
+    def _postprocess_yolov8(self, outs: list, r: float, pad, w0: int, h0: int,
+                            classes: Optional[set]) -> List[Detection]:
+        """YOLOv8-Output (9 Tensoren) → Detection-Liste.
+
+        Layout (rk3566 yolov8n.rknn): je Skala (80, 40, 20):
+          box (1, 64, S, S) — distanz-codiert (4 Werte × 16 Anker)
+          cls (1, 80, S, S) — Klassen-Scores (sigmoid)
+          obj (1, 1, S, S)  — Objektivität
+        Stride: 80→8, 40→16, 20→32.
+        """
+        strides = [8, 16, 32]
+        all_boxes, all_confs, all_ids = [], [], []
+        for si, stride in enumerate(strides):
+            box_t = outs[si * 3]      # (1, 64, S, S)
+            cls_t = outs[si * 3 + 1]  # (1, 80, S, S)
+            obj_t = outs[si * 3 + 2]  # (1, 1, S, S)
+            S = box_t.shape[2]
+            # Box: 64 Kanäle = 4 (l,t,r,b) × 16 Anker
+            box = box_t[0].transpose(1, 2, 0).reshape(S, S, 16, 4)
+            cls = cls_t[0].transpose(1, 2, 0)  # (S, S, 80)
+            obj = obj_t[0, 0]  # (S, S)
+            # Anker-Positionen (Zellenzentren)
+            gx, gy = np.meshgrid(np.arange(S), np.arange(S))
+            for a in range(16):
+                lt = box[:, :, a, :2]  # left, top (distanz)
+                rb = box[:, :, a, 2:]  # right, bottom
+                # YOLOv8-Distanz → xyxy in Pixel (Input-Koordinaten)
+                x1 = (gx - lt[:, :, 0]) * stride
+                y1 = (gy - lt[:, :, 1]) * stride
+                x2 = (gx + rb[:, :, 0]) * stride
+                y2 = (gy + rb[:, :, 1]) * stride
+                confs = cls.max(axis=2) * obj  # (S, S)
+                ids = cls.argmax(axis=2)
+                mask = confs >= self.conf_threshold
+                if not np.any(mask):
+                    continue
+                ys, xs = np.where(mask)
+                for y, x in zip(ys, xs):
+                    all_boxes.append([x1[y, x], y1[y, x], x2[y, x], y2[y, x]])
+                    all_confs.append(float(confs[y, x]))
+                    all_ids.append(int(ids[y, x]))
+        if not all_boxes:
+            return []
+        boxes = np.array(all_boxes, dtype=np.float32)
+        # Input → Original-Koordinaten (Letterbox zurückrechnen)
+        boxes[:, 0] = (boxes[:, 0] - pad[0]) / r
+        boxes[:, 1] = (boxes[:, 1] - pad[1]) / r
+        boxes[:, 2] = (boxes[:, 2] - pad[0]) / r
+        boxes[:, 3] = (boxes[:, 3] - pad[1]) / r
+        boxes[:, 0] = np.clip(boxes[:, 0], 0, w0 - 1)
+        boxes[:, 1] = np.clip(boxes[:, 1], 0, h0 - 1)
+        boxes[:, 2] = np.clip(boxes[:, 2], 1, w0)
+        boxes[:, 3] = np.clip(boxes[:, 3], 1, h0)
+        # xyxy → xywh
+        xywh = np.stack([boxes[:, 0], boxes[:, 1],
+                         boxes[:, 2] - boxes[:, 0], boxes[:, 3] - boxes[:, 1]], axis=1)
+        # Klassen-Filter
+        if classes:
+            allowed = {COCO_CLASSES.index(c) for c in classes if c in COCO_CLASSES}
+            keep = [i for i, cid in enumerate(all_ids) if cid in allowed]
+            if not keep:
+                return []
+            xywh = xywh[keep]
+            all_confs = [all_confs[i] for i in keep]
+            all_ids = [all_ids[i] for i in keep]
+        idxs = cv2.dnn.NMSBoxes(
+            xywh.tolist(), all_confs,
+            self.conf_threshold, self.nms_threshold)
+        results = []
+        if len(idxs):
+            for i in np.array(idxs).flatten():
+                x, y, w, h = xywh[i]
+                results.append(Detection(
+                    cls_id=int(all_ids[i]),
+                    cls_name=COCO_CLASSES[int(all_ids[i])],
+                    confidence=float(all_confs[i]),
+                    x=int(x), y=int(y), w=int(w), h=int(h),
+                ))
+        return results
 
 
 class YoloManager:
@@ -457,17 +623,46 @@ class YoloManager:
         # zusätzlich alles Tote, damit die Zaeinteilung nicht auf einem
         # veralteten Stand beruht.
         threads = self._thread_share(running + 1)
+        # Backend-Auswahl (31.12., Rock 3C-NPU): DVR_KI_BACKEND=npu nutzt
+        # den RKNN-NPU-Detector, wenn rknnlite verfügbar ist und ein
+        # .rknn-Modell im models-Verzeichnis liegt (z. B. yolov8n.rknn).
+        # Sonst ONNX-CPU (Standard). Fallback: NPU-Init-Fehler → ONNX.
+        npu_model = self.models_dir / "yolov8n.rknn"
+        use_npu = (os.environ.get("DVR_KI_BACKEND", "").lower() == "npu"
+                   and HAS_RKNN and npu_model.exists())
         try:
-            det = YoloDetector(
-                str(self.model_path), input_size=640,
-                conf_threshold=cfg["conf"],
-                nms_threshold=0.45,
-                threads=threads,
-            )
+            if use_npu:
+                det = YoloNpuDetector(
+                    str(npu_model), input_size=640,
+                    conf_threshold=cfg["conf"],
+                    nms_threshold=0.45,
+                )
+                logger.info("KI-Backend: NPU (RKNN) für %s", cam_id)
+            else:
+                det = YoloDetector(
+                    str(self.model_path), input_size=640,
+                    conf_threshold=cfg["conf"],
+                    nms_threshold=0.45,
+                    threads=threads,
+                )
             self.detectors[cam_id] = det
         except Exception as exc:
-            logger.error("Detector-Init fehlgeschlagen %s: %s", cam_id, exc)
-            return False
+            if use_npu and HAS_ORT and self.model_path.exists():
+                logger.warning("NPU-Init fehlgeschlagen (%s) — Fallback auf ONNX", exc)
+                try:
+                    det = YoloDetector(
+                        str(self.model_path), input_size=640,
+                        conf_threshold=cfg["conf"],
+                        nms_threshold=0.45,
+                        threads=threads,
+                    )
+                    self.detectors[cam_id] = det
+                except Exception as exc2:
+                    logger.error("Detector-Init fehlgeschlagen %s: %s", cam_id, exc2)
+                    return False
+            else:
+                logger.error("Detector-Init fehlgeschlagen %s: %s", cam_id, exc)
+                return False
         self.events.setdefault(cam_id, deque(maxlen=self.max_events))
 
         # fps-Filter (16.11., Dauerbetrieb): ki_fps reduziert die Framerate
