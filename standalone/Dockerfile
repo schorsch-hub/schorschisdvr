@@ -37,8 +37,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # im Host-Netz, das Repo ist vertrauenswürdig (Radxa-eigen). Der ganze
 # Block ist fault-tolerant (|| true) — auf x86 gibt es die Pakete
 # nicht und der Build läuft trotzdem weiter (ONNX-Fallback).
-RUN echo "deb [trusted=yes] https://radxa-repo.github.io/rk3566-bookworm rk3566-bookworm main" \
-        > /etc/apt/sources.list.d/radxa-rk3566.list \
+RUN echo "deb [trusted=yes] https://radxa-repo.github.io/bookworm bookworm main" \
+        > /etc/apt/sources.list.d/radxa.list \
     && apt-get update 2>/dev/null || true \
     && apt-get install -y --no-install-recommends python3-rknnlite2 rknpu2-rk356x 2>/dev/null || true \
     && rm -rf /var/lib/apt/lists/*
