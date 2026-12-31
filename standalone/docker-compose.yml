@@ -66,6 +66,12 @@ services:
       # nennt (Garten-.252). MediaMTX handelt sie dann selbst aus.
       DVR_PROXY_ANYPORT_CAMS: "${DVR_PROXY_ANYPORT_CAMS:-}"
       KI_MAX_CONCURRENT: "${DVR_KI_MAX_CONCURRENT:-2}"
+      # 31.12. (Mikes GO: NPU auf dem Rock 3C): KI-Backend-Auswahl.
+      # "npu" = NPU-Sidecar (Python 3.11 auf dem Host, tools/npu_sidecar.py),
+      # sonst ONNX-CPU (Standard). Sidecar lauscht auf NPU_SIDECAR_HOST:PORT.
+      DVR_KI_BACKEND: "${DVR_KI_BACKEND:-onnx}"
+      NPU_SIDECAR_HOST: "${NPU_SIDECAR_HOST:-127.0.0.1}"
+      NPU_SIDECAR_PORT: "${NPU_SIDECAR_PORT:-8181}"
       # Ports (12.12.): App + MediaMTX konfigurierbar — nötig für eine
       # ZWEITE Instanz auf derselben Box (Fresh-Install-Test neben der
       # produktiven) und für Hosts, wo 8091/8554 belegt sind.
