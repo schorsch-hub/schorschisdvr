@@ -1,6 +1,6 @@
 # ROADMAP — SchorschisDVR
 
-**Stand: 27. Dezember 2026** — Standalone-Release läuft produktiv auf zwei Boxen (Homelab + Garten-PC), Public-Repo sauber. i18n (DE/EN) komplett, resizebare Panels, Server-Stats, Settings-Panel, Event-GIFs mit Background-Prebuild, Dauer-Snapshot aus Ring-Buffer, Firmware-Analyse .252 (V5.04 → V5.07 verfügbar).
+**Stand: 31. Dezember 2026** — Standalone-Release läuft produktiv auf drei Boxen (Homelab + Garten-PC + Rock 3C), Public-Repo sauber. i18n (DE/EN) komplett, resizebare Panels, Server-Stats, Settings-Panel, Event-GIFs mit Background-Prebuild, Dauer-Snapshot aus Ring-Buffer, Firmware-Analyse .252, **NPU-Backend (RK3566/Rock 3C, YOLOv8n auf der Hardware-NPU via Sidecar)**.
 
 > Für Einsteiger: erst [`README.md`](README.md) lesen. Diese Roadmap hält fest, **was läuft**, **was offen** ist und **wie es dazu kam**.
 
@@ -25,6 +25,29 @@
 | **UI** | **Badges pro Kamera** im Menü (🛡/📺/📡/⏺/🧠/📸), Panels als Modals, Versions-Badge mit Auto-Reload; **Mehrkamera-Raster**: Kachel-Klick = Stream an/aus, nur erreichbare Kameras (18.12., `3485976`); **WebSocket-Canvas-Rendering** (21.12., `1fc076b`), **sig-basiertes gridLoad** (kein Blinzeln, `bc64997`), **Live-State-Header** (hängen nicht fest, `a7471bb`) |
 | **Steuerung** | PTZ (inkl. GLY/NAV-Sonderfälle), ONVIF-Imaging, Audio-WebSocket |
 | **Public-Repo** | `schorsch-hub/schorschisdvr` — saubere Historie, keine echten Geräte-Daten |
+
+### ✅ Erledigt 31.12.: NPU-Backend (RK3566/Rock 3C) — YOLOv8n auf der Hardware-NPU
+
+Mikes GO: „kannst du die NPU des Rock 3C für SchorschisDVR nutzbar machen?"
+AgentZero hatte die NPU schon getestet (devfreq fde40000.npu, 600–900 MHz,
+rknn_server läuft, kein /dev/rknpu-Node nötig).
+
+- **NPU-Sidecar** (`tools/npu_sidecar.py`, Python 3.11 auf dem Host):
+  Die rknnlite-C-Extensions sind für Python 3.11 kompiliert, das
+  Docker-Image nutzt 3.12 → Inferenz läuft in einem Sidecar-Prozess
+  (RKNNLite + rknn_server), die App schickt JPEG-Frames per TCP-Socket
+  (Längen-präfixiert) und erhält Detections als JSON. YOLOv8-Postprocessing
+  mit DFL-Decode (Softmax über 16 Bins). systemd-Service
+  `npu-sidecar.service` (auto-start, restart on failure).
+- **Backend-Auswahl** (`YoloNpuSidecarDetector`): `DVR_KI_BACKEND=npu`
+  + `NPU_SIDECAR_HOST/PORT` (Default 127.0.0.1:8181) → Sidecar, sonst
+  ONNX-CPU. Fallback auf ONNX bei Sidecar-Fehler.
+- **Dockerfile**: Radxa-Repo (`bookworm`, nicht `rk3566-bookworm`) für
+  `python3-rknnlite2` + `rknpu2-rk356x` (fault-tolerant, `|| true` —
+  auf x86 läuft der Build trotzdem). venv mit `--system-site-packages`.
+- **Verifiziert auf dem Rock 3C:** Inferenz 0.149 s (Test-Bild, 6.7 fps),
+  live: 0.9 Inferenzen/s, Ø 169 ms, KI läuft auf der .59. Das Modell
+  `yolov8n.rknn` kommt aus dem rknn_model_zoo (INT8, rk3566).
 
 ### ✅ Erledigt 27.12.: Firmware-Analyse .252 + Creds-Fix (Proxy/Rolling-Buffer wieder live)
 
