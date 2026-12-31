@@ -537,7 +537,14 @@ class YoloManager:
             trigger_classes=config.get("trigger_classes"),
             ki_fps=config.get("ki_fps"),
         )
-        if not self.model_path.exists():
+        # Backend-Auswahl (31.12., Rock 3C-NPU): DVR_KI_BACKEND=npu nutzt
+        # den NPU-Sidecar (Python 3.11 auf dem Host, RKNNLite + rknn_server).
+        # Sonst ONNX-CPU (Standard). Der Sidecar läuft als separater
+        # Prozess (tools/npu_sidecar.py) — kein rknnlite im Container nötig.
+        # Der ONNX-Modell-Check gilt nur für den CPU-Pfad (NPU braucht
+        # kein .onnx im Container — das .rknn liegt im Sidecar).
+        use_npu = os.environ.get("DVR_KI_BACKEND", "").lower() == "npu"
+        if not use_npu and not self.model_path.exists():
             logger.error("KI-Modell fehlt: %s", self.model_path)
             return False
         # Faire Thread-Zuteilung: inklusive der KAMERA, die jetzt dazukommt.
@@ -545,11 +552,6 @@ class YoloManager:
         # zusätzlich alles Tote, damit die Zaeinteilung nicht auf einem
         # veralteten Stand beruht.
         threads = self._thread_share(running + 1)
-        # Backend-Auswahl (31.12., Rock 3C-NPU): DVR_KI_BACKEND=npu nutzt
-        # den NPU-Sidecar (Python 3.11 auf dem Host, RKNNLite + rknn_server).
-        # Sonst ONNX-CPU (Standard). Der Sidecar läuft als separater
-        # Prozess (tools/npu_sidecar.py) — kein rknnlite im Container nötig.
-        use_npu = os.environ.get("DVR_KI_BACKEND", "").lower() == "npu"
         try:
             if use_npu:
                 det = YoloNpuSidecarDetector(
