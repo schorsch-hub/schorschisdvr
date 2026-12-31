@@ -90,6 +90,7 @@ Alle optional, Defaults sind für normale Kameras richtig:
 | `DVR_PROXY` | Zentral-Proxy global an/aus (`on`/`off`). Aus = jede Kamera direkt, kein MediaMTX. |
 | `DVR_PROXY_CAM_TRANSPORT` | RTSP-Transport **pro Kamera** zur Kamera hin, z. B. `onvif_192_168_178_55=tcp`. Nötig, wenn MediaMTX mit `automatic` „unexpected interleaved frame“ meldet und der Pfad flattert. |
 | `DVR_PROXY_RELAY_CAMS` | Kameras (kommagetrennt), deren Quelle ein ffmpeg-Relay übernimmt, weil MediaMTX deren SDP ablehnt (z. B. `macrovideo59`). Das Relay kopiert nur das Video (kein Re-Encode) in `relay_cam_<id>`. |
+| `DVR_PROXY_TRANSCODE_CAMS` | Kameras (kommagetrennt), deren HEVC-Stream das Relay-ffmpeg zu **H264 wandelt** (libx264, preset veryfast, CRF 26). Für Quellen mit Decode-Problemen über MediaMTX/consumers (z. B. Garten-.252 XM535: „2 decode errors“/Min → Bildmüll). Format `cam_id[/preset]`. MediaMTX selbst kann nicht transkodieren — das Relay übernimmt. (31.12.) |
 | `DVR_GO2RTC_API_PORT` | go2rtc-API-Port (Default `1984`, loopback). Nur relevant, wenn eine go2rtc-Quelle konfiguriert wird. |
 | `DVR_GO2RTC_RTSP_PORT` | go2rtc-RTSP-Output-Port (Default `8556`). Bewusst ≠ MediaMTX (8554), damit beide Koexistieren. |
 | `DVR_KI_BACKEND` | KI-Backend: `onnx` (Default, CPU via ONNX Runtime) oder `npu` (RK3566/Rock 3C via NPU-Sidecar, 31.12.). Bei `npu` wird das `.rknn`-Modell im Sidecar geladen, das Container-Modell-Verzeichnis bleibt leer. |
@@ -191,6 +192,7 @@ bei belegtem Hauptstream fällt der Check automatisch auf den Substream zurück.
 | `DVR_PROXY_RTSP_TRANSPORT` | `automatic` | Transport MediaMTX→Kamera (`automatic`/`tcp`/`udp`) |
 | `DVR_PROXY_CAM_TRANSPORT` | — | Pro Kamera überschreiben, z. B. `onvif_192_168_178_55=tcp` |
 | `DVR_PROXY_RELAY_CAMS` | — | Kameras mit SDP-Relay (kommagetrennt), z. B. `macrovideo59` |
+| `DVR_PROXY_TRANSCODE_CAMS` | — | Kameras mit H265→H264-Relay-Transcode, z. B. `onvif_192_168_100_252/veryfast` (31.12.) |
 
 **Netzwerk: Host-Modus.** Der Container teilt die Host-Netzwerk-Schnittstelle — dadurch offeriert MediaMTX die echte LAN-IP statt `127.0.0.1` (Bridge-Modus) und die App-Ports lauschen direkt auf dem Host. **Offene Host-Ports:**
 
