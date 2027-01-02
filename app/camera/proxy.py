@@ -589,16 +589,21 @@ def _relay_cmd(cam) -> list:
         _scale = TRANSCODE_SCALE.get(str(cam.id), 0)
         if _scale > 0:
             vcodec = ["-vf", f"scale={_scale}:-2", *vcodec]
+        # Audio (02.01.): Video wird transkodiert, aber Audio durchgereicht
+        # (copy) — die Kamera liefert G711, das MediaMTX sauber passt.
+        # Vorher gab's -an → kein Ton über den Proxy-Pfad.
+        acodec = ["-map", "0:a:0?", "-c:a", "copy"]
     else:
         # Nur der video-Track, kopiert (kein Re-Encode), saubere Zeitbasis.
         vcodec = ["-map", "0:v:0", "-c:v", "copy"]
+        acodec = ["-an"]
     return [
         _FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin",
         "-err_detect", "ignore_err", "-fflags", "+genpts+discardcorrupt+igndts",
         *args, "-i", _source_for(cam),
         *(["-map", "0:v:0"] if needs_transcode(cam.id) else []),
         *vcodec,
-        "-an",
+        *acodec,
         "-f", "rtsp", "-rtsp_transport", "tcp",
         internal_relay_url(cam.id),
     ]
