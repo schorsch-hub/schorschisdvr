@@ -1055,6 +1055,17 @@ async def probe_camera(cam_id: str):
     else:
         info = await probe_stream(rtsp_url_with_creds(cam))
         source = "main"
+    # 02.01. (HomeLab .59): Der lokale Proxy-Pfad hat oft KEINEN Audio-
+    # Track (Relay kopiert nur Video oder MediaMTX lehnt das AAC-SDP ab),
+    # die Kamera liefert aber AAC. Vor dem Fix sah die App "kein Audio"
+    # und deaktivier den Ton-Button. Wenn der Proxy-Pfad keinen Audio
+    # hat, wird ZUSÄTZLICH die Direkt-Kamera-URL auf Audio geprüft —
+    # nur für has_audio, Codec/Auflösung bleiben vom Proxy (den sieht
+    # der User im Live-View).
+    if not info.has_audio:
+        direct_info = await probe_stream(rtsp_url_with_creds(cam))
+        if direct_info.has_audio:
+            info.has_audio = True
     # 5.12. (Garten .252): Kameras wie die Hikvision-Klasse erlauben auf dem
     # HAUPTstream (stream=0) nur eine RTSP-Session — hält die Vorschau
     # (MJPEG) ihn, wird der Probe mit „Operation not permitted"
