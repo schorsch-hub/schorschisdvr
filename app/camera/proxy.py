@@ -316,9 +316,14 @@ RELAY_CAMS = {x.strip()
 # macht bzw. consumers mit HEVC-Problemen laufen (XM535/.252: "2 decode
 # errors"/Min + verlorene Referenzframes → Bildmüll). MediaMTX selbst kann
 # nicht transkodieren — das Relay übernimmt. Format:
-#   DVR_PROXY_TRANSCODE_CAMS = "cam_id[/H264-ID[:preset]]" (kommagetrennt)
-#   z. B. "onvif_192_168_100_252/veryfast" — Pfad-ID weglassbar.
+#   DVR_PROXY_TRANSCODE_CAMS = "cam_id[/preset[:scale]]" (kommagetrennt)
+#   z. B. "onvif_192_168_100_252/veryfast:1280" — Preset + Zielbreite.
+#   scale (02.01.): Zielbreite in px (Höhe proportional, -2 für gerade
+#   Höhe). 0/leer = keine Skalierung (volle Quelle). Der 2304×2592-
+#   Hauptstream der .252 kostet auf 4 Kernen ~1 Kern Vollast — 1280px
+#   senkt das um ~70-80 %.
 TRANSCODE_CAMS: dict = {}
+TRANSCODE_SCALE: dict = {}
 for _entry in os.environ.get("DVR_PROXY_TRANSCODE_CAMS", "").split(","):
     _entry = _entry.strip()
     if not _entry:
@@ -328,11 +333,19 @@ for _entry in os.environ.get("DVR_PROXY_TRANSCODE_CAMS", "").split(","):
     if not _cid:
         continue
     _preset = "veryfast"
+    _scale = 0
     if len(_parts) > 1 and _parts[1].strip():
         # "H264" als ersten Teil tolerieren (Menschen schreiben das oft)
-        _preset = _parts[1].strip() if _parts[1].strip().upper() != "H264" \
-            else (_parts[2].strip() if len(_parts) > 2 and _parts[2].strip() else "veryfast")
+        _second = _parts[1].strip() if _parts[1].strip().upper() != "H264" \
+            else (_parts[2].strip() if len(_parts) > 2 and _parts[2].strip() else "")
+        if _second:
+            # "preset[:scale]" — z. B. "veryfast:1280"
+            _sp = _second.split(":")
+            _preset = _sp[0].strip() or "veryfast"
+            if len(_sp) > 1 and _sp[1].strip().isdigit():
+                _scale = int(_sp[1].strip())
     TRANSCODE_CAMS[_cid] = _preset
+    TRANSCODE_SCALE[_cid] = _scale
 
 
 def needs_transcode(cam_id: str) -> bool:
@@ -570,6 +583,12 @@ def _relay_cmd(cam) -> list:
         preset = TRANSCODE_CAMS.get(str(cam.id), "veryfast")
         vcodec = ["-c:v", "libx264", "-preset", preset,
                   "-crf", "26", "-g", "50", "-pix_fmt", "yuv420p"]
+        # Skalierung (02.01.): Riesige Hauptstreams (z. B. .252: 2304×2592)
+        # kosten auf kleinen Boxen ~1 Kern Vollast im Transcode. Zielbreite
+        # in px setzen → Höhe proportional (-2 = gerade). 0/leer = ohne Skalierung (Original)
+        _scale = TRANSCODE_SCALE.get(str(cam.id), 0)
+        if _scale > 0:
+            vcodec = ["-vf", f"scale={_scale}:-2", *vcodec]
     else:
         # Nur der video-Track, kopiert (kein Re-Encode), saubere Zeitbasis.
         vcodec = ["-map", "0:v:0", "-c:v", "copy"]
