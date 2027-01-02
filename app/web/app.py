@@ -1037,8 +1037,24 @@ async def probe_camera(cam_id: str):
     cam = manager.get_camera(cam_id)
     if not cam:
         raise HTTPException(404, "Kamera nicht gefunden")
-    info = await probe_stream(rtsp_url_with_creds(cam))
-    source = "main"
+    # 02.01. (Garten .252): Bei aktiven Proxy-Pfad den LOKALEN Pfad
+    # proben statt der Kamera-URL. Ein-Session-Kameras (XM535/.252)
+    # blockieren jede zweite Verbindung mit "Operation not permitted",
+    # wenn der Live-View die Session hält — der lokale MediaMTX-Pfad
+    # hat aber immer Platz (MediaMTX hält DIE eine Kamera-Session,
+    # alle Consumer lesen davon).
+    use_proxy_path = False
+    if stream_proxy._proxy_path_configured(cam.id):
+        probe_url = stream_proxy.consumer_rtsp_url(
+            cam, rtsp_url_with_creds(cam))
+        if probe_url != rtsp_url_with_creds(cam):
+            use_proxy_path = True
+    if use_proxy_path:
+        info = await probe_stream(probe_url)
+        source = "proxy"
+    else:
+        info = await probe_stream(rtsp_url_with_creds(cam))
+        source = "main"
     # 5.12. (Garten .252): Kameras wie die Hikvision-Klasse erlauben auf dem
     # HAUPTstream (stream=0) nur eine RTSP-Session — hält die Vorschau
     # (MJPEG) ihn, wird der Probe mit „Operation not permitted"
